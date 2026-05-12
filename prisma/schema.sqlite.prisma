@@ -3,10 +3,9 @@ generator client {
 }
 
 datasource db {
-  provider = "sqlite"
-  url      = "file:./dev.db"
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
 }
-
 
 model Admin {
   id           String   @id @default(cuid())
@@ -31,33 +30,20 @@ model Emails {
 
 model TravelService {
   id                String   @id @default(cuid())
-  taxonomyType      String   @map("typeForm")
-  category          Json
-  typeProfile       Json?
-  email             String
-  phone             String?
-  name              String?
-  status            String   @default("pendiente")
-  isOfrezco         Boolean? @default(false)
-  isIntermediario   Boolean? @default(false)
-  country           String?
+  taxonomyType           String   @map("typeForm")
+  category           String
+  typeProfile        String?
+  email              String
+  isOfrezco          Boolean? @default(false)
+  isIntermediario    Boolean? @default(false)
+  country            String?
   destinationCountry String
-  city              String?
-  headquarterCountry String?
-  whatSearching     String?
-  whatStop          String?
-  contanos          String?
-  website           String?
-  activity          Json?
-  modality          Json?
-  languages         Json?
-  passports         Json?
-  venues            Json?
-  price             String?
-  currency          String?
-  images            Json?
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
+  whatSearching      String?
+  whatStop           String?
+  contanos           String?
+  website            String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
 
   @@map("travel_services")
 }
@@ -65,20 +51,17 @@ model TravelService {
 model Category {
   id          String   @id @default(cuid())
   description String
-  descriptionI18n Json?
   taxonomyType    String   @map("typeForm")
-  blockId     String?
-  block       FilterGroup? @relation(fields: [blockId], references: [id], onDelete: SetNull)
+  order       Int      @default(0)
+  isPublicVisible Boolean @default(true)
+  isPrimaryCategory Boolean @default(false)
   parentId    String?
   parent      Category?  @relation("CategoryTree", fields: [parentId], references: [id], onDelete: SetNull)
   children    Category[] @relation("CategoryTree")
-  isPublicVisible Boolean @default(true)
-  isPrimaryCategory Boolean @default(false)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
   @@index([taxonomyType, parentId])
-  @@index([blockId, parentId])
   @@map("categories")
 }
 
@@ -97,7 +80,6 @@ model FilterGroup {
   updatedAt DateTime @updatedAt
 
   options   FilterOption[]
-  categories Category[]
 
   @@map("filter_groups")
 }
@@ -108,7 +90,6 @@ model FilterOption {
   group       FilterGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
 
   label       String
-  labelI18n   Json?
   value       String
   order       Int      @default(0)
 
@@ -152,20 +133,15 @@ model Publication {
   featured    Boolean  @default(false)
 
   title       String
-  titleI18n   Json?
   description String
-  descriptionI18n Json?
   primaryGroupKey String?
   contentLanguage String?
   publisherName String?
 
   category    String?
-  categoryI18n Json?
   subcategory String?
-  subcategoryI18n Json?
 
   country     String?
-  headquarterCountry String?
   city        String?
   location    Json?
 
