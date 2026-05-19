@@ -1,0 +1,265 @@
+import { prisma } from '@/app/lib/prisma'
+import { NextResponse } from 'next/server'
+import { sendTravelServiceReceivedEmail, sendTravelServiceStatusEmail } from '@/app/api/_lib/adminMail';
+
+type ServiceSchema = {
+  typeCol: 'typeForm' | 'taxonomyType';
+  statusCol: 'whatStop' | 'status';
+  searchingCol: 'whatSearching' | 'whatSearching';
+};
+
+async function detectServiceSchema(): Promise<ServiceSchema> {
+  try {
+    const cols = await prisma.$queryRaw<Array<{ column_name: string }>>`
+      SELECT column_name
+      FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'travel_services'
+    `;
+    const names = new Set(cols.map((c) => String(c.column_name)));
+    return {
+      typeCol: names.has('typeForm') ? 'typeForm' : 'taxonomyType',
+      statusCol: names.has('whatStop') ? 'whatStop' : 'status',
+      searchingCol: 'whatSearching',
+    };
+  } catch {
+    return { typeCol: 'typeForm', statusCol: 'whatStop', searchingCol: 'whatSearching' };
+  }
+}
+
+const q = (identifier: string) => `"${identifier.replace(/"/g, '""')}"`;
+
+function parseExtraData(value: unknown): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(String(value ?? "{}"));
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+export async function GET() {
+  try {
+    const schema = await detectServiceSchema();
+    const rows = await prisma.$queryRawUnsafe<Array<Record<string, unknown>>>(`
+      SELECT
+        id,
+        ${q(schema.typeCol)} as "taxonomyType",
+        category,
+        ${q('typeProfile')} as "typeProfile",
+        email,
+        ${q('isOfrezco')} as "isOfrezco",
+        ${q('isIntermediario')} as "isIntermediario",
+        country,
+        ${q('destinationCountry')} as "destinationCountry",
+        ${q(schema.searchingCol)} as "whatSearching",
+        ${q(schema.statusCol)} as "whatStop",
+        contanos,
+        website,
+        ${q('createdAt')} as "createdAt",
+        ${q('updatedAt')} as "updatedAt"
+      FROM ${q('travel_services')}
+      ORDER BY ${q('createdAt')} DESC
+      LIMIT 300
+    `);
+
+    const items = rows.map((row) => {
+      const extra = parseExtraData(row.whatSearching);
+      return {
+        id: String(row.id ?? ''),
+        taxonomyType: String(row.taxonomyType ?? ''),
+        category: extra.category ?? row.category ?? '',
+        typeProfile: extra.typeProfile ?? row.typeProfile ?? '',
+        email: String(row.email ?? ''),
+        name: String(extra.name ?? ''),
+        phone: String(extra.phone ?? ''),
+        isOfrezco: Boolean(row.isOfrezco),
+        isIntermediario: Boolean(row.isIntermediario),
+        country: String(row.country ?? ''),
+        destinationCountry: String(row.destinationCountry ?? ''),
+        headquarterCountry: String(extra.headquarterCountry ?? row.destinationCountry ?? ''),
+        city: String(extra.city ?? ''),
+        headquarterMapUrl: String(extra.headquarterMapUrl ?? ''),
+        venues: extra.venues ?? [],
+        whatSearching: String(row.whatSearching ?? ''),
+        whatStop: String(row.whatStop ?? ''),
+        contanos: String(row.contanos ?? ''),
+        website: String(row.website ?? ''),
+        activity: extra.activity ?? [],
+        modality: extra.modality ?? [],
+        languages: extra.languages ?? [],
+        passports: extra.receivingCountries ?? [],
+        receivingCountriesMode: String(extra.receivingCountriesMode ?? 'all'),
+        images: extra.images ?? [],
+        providerLogo: String(extra.providerLogo ?? ''),
+        included: String(extra.included ?? ''),
+        notIncluded: String(extra.notIncluded ?? ''),
+        professionalLink: String(extra.professionalLink ?? ''),
+        whatsappLink: String(extra.whatsappLink ?? ''),
+        travelerContactLink: String(extra.travelerContactLink ?? ''),
+        socialLinks: extra.socialLinks ?? [],
+        price: String(extra.price ?? ''),
+        currency: String(extra.currency ?? ''),
+        priceByCurrency: extra.priceByCurrency ?? [],
+        priceNegotiable: Boolean(extra.priceNegotiable),
+        promoCode: String(extra.promoCode ?? ''),
+        publicationPlan: String(extra.publicationPlan ?? ''),
+        acceptedTerms: Boolean(extra.acceptedTerms),
+        createdAt: String(row.createdAt ?? ''),
+        updatedAt: String(row.updatedAt ?? ''),
+      };
+    });
+
+    return NextResponse.json({ ok: true, items });
+  } catch (error) {
+    return NextResponse.json({ ok: false, error: error instanceof Error ? error.message : "unknown" }, { status: 500 });
+  }
+}
+
+export async function POST(request: Request) {
+  try {
+    const body = await request.json()
+    const id = crypto.randomUUID();
+    const schema = await detectServiceSchema();
+
+    const extraData = {
+      name: body.name ?? "",
+      phone: body.phone ?? "",
+      city: body.city ?? "",
+      destinationMapUrl: body.destinationMapUrl ?? "",
+      whatSearching: body.whatSearching ?? "",
+      whatStop: body.whatStop ?? "",
+      headquarterCountry: body.headquarterCountry ?? "",
+      headquarterCity: body.headquarterCity ?? "",
+      headquarterMapUrl: body.headquarterMapUrl ?? "",
+      activity: body.activity ?? [],
+      modality: body.modality ?? [],
+      languages: body.languages ?? [],
+      receivingCountriesMode: body.receivingCountriesMode ?? "all",
+      receivingCountries: body.receivingCountries ?? [],
+      venues: body.venues ?? [],
+      images: body.images ?? [],
+      imageAssets: body.imageAssets ?? [],
+      providerLogo: body.providerLogo ?? "",
+      providerLogoAsset: body.providerLogoAsset ?? null,
+      included: body.included ?? "",
+      notIncluded: body.notIncluded ?? "",
+      professionalLink: body.professionalLink ?? "",
+      whatsappLink: body.whatsappLink ?? "",
+      travelerContactLink: body.travelerContactLink ?? "",
+      socialLinks: body.socialLinks ?? [],
+      price: body.price ?? "",
+      currency: body.currency ?? "",
+      priceByCurrency: body.priceByCurrency ?? [],
+      priceNegotiable: body.priceNegotiable === true,
+      promoCode: body.promoCode ?? "",
+      category: body.category ?? [],
+      typeProfile: body.typeProfile ?? [],
+      publicationPlan: body.publicationPlan ?? "basic_free",
+      acceptedTerms: body.acceptedTerms === true,
+      locale: body.locale ?? "es",
+    };
+
+    await prisma.$executeRawUnsafe(`
+      INSERT INTO ${q('travel_services')} (
+        id, ${q(schema.typeCol)}, category, ${q('typeProfile')}, email, ${q('isOfrezco')}, ${q('isIntermediario')},
+        country, ${q('destinationCountry')}, ${q(schema.searchingCol)}, ${q(schema.statusCol)}, contanos, website, ${q('createdAt')}, ${q('updatedAt')}
+      ) VALUES (
+        $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15
+      )
+    `,
+      id,
+      String(body.taxonomyType || 'oferente'),
+      String(Array.isArray(body.category) ? body.category[0] ?? '' : body.category ?? ''),
+      String(Array.isArray(body.typeProfile) ? body.typeProfile[0] ?? '' : body.typeProfile ?? ''),
+      String(body.email ?? ''),
+      Boolean(body.isOfrezco),
+      Boolean(body.isIntermediario),
+      String(body.country ?? ''),
+      String(body.destinationCountry ?? ''),
+      JSON.stringify(extraData),
+      String(body.status ?? 'pendiente'),
+      String(body.contanos ?? ''),
+      String(body.website ?? ''),
+      new Date().toISOString(),
+      new Date().toISOString(),
+    );
+
+    if (String(body.email ?? "").trim()) {
+      await sendTravelServiceReceivedEmail({
+        email: String(body.email).trim(),
+        locale: String(body.locale ?? "es"),
+      }).catch(() => null);
+    }
+
+    return NextResponse.json({ ok: true, id }, { status: 201 })
+  } catch (error) {
+    return NextResponse.json(
+      { error: 'Error creating travel service', details: error instanceof Error ? error.message : 'unknown' },
+      { status: 500 }
+    )
+  }
+}
+
+export async function PUT(request: Request) {
+  try {
+    const body = await request.json();
+    const id = String(body?.id ?? "").trim();
+    const status = String(body?.status ?? "").trim().toLowerCase();
+    const reason = String(body?.reason ?? "").trim();
+    if (!id || !status) return NextResponse.json({ ok: false, error: 'id and status are required' }, { status: 400 });
+
+    const schema = await detectServiceSchema();
+    const current = await prisma.$queryRawUnsafe<Array<{ email: string; whatSearching: string | null }>>(`
+      SELECT email, ${q(schema.searchingCol)} as "whatSearching"
+      FROM ${q('travel_services')}
+      WHERE id = $1
+      LIMIT 1
+    `, id);
+    const target = current[0];
+    if (!target) return NextResponse.json({ ok: false, error: "Travel service not found" }, { status: 404 });
+
+    let extra: Record<string, unknown> = {};
+    try {
+      const parsed = JSON.parse(String(target.whatSearching ?? "{}"));
+      if (parsed && typeof parsed === "object") extra = parsed as Record<string, unknown>;
+    } catch {
+      extra = {};
+    }
+    extra.statusReason = reason || null;
+
+    await prisma.$executeRawUnsafe(`
+      UPDATE ${q('travel_services')}
+      SET ${q(schema.statusCol)} = $1, ${q(schema.searchingCol)} = $2, ${q('updatedAt')} = $3
+      WHERE id = $4
+    `, status, JSON.stringify(extra), new Date().toISOString(), id);
+
+    if (target.email) {
+      const baseUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim() || process.env.APP_URL?.trim() || "";
+      await sendTravelServiceStatusEmail({
+        email: target.email,
+        status: status as "aprobado" | "rechazado" | "falta info" | "pendiente",
+        reason: ["rechazado", "falta info"].includes(status) ? reason : "",
+        reapplyUrl: baseUrl ? `${baseUrl.replace(/\/$/, "")}/` : "",
+        locale: String(extra.locale ?? "es"),
+        recipientName: String(extra.name ?? ""),
+      });
+    }
+
+    return NextResponse.json({ ok: true, item: { id, status } });
+  } catch (error) {
+    return NextResponse.json({ ok: false, error: error instanceof Error ? error.message : 'unknown' }, { status: 500 });
+  }
+}
+
+export async function DELETE(request: Request) {
+  try {
+    const { searchParams } = new URL(request.url);
+    const id = String(searchParams.get("id") ?? "").trim();
+    if (!id) return NextResponse.json({ ok: false, error: "id is required" }, { status: 400 });
+
+    await prisma.$executeRawUnsafe(`DELETE FROM ${q('travel_services')} WHERE id = $1`, id);
+    return NextResponse.json({ ok: true });
+  } catch (error) {
+    return NextResponse.json({ ok: false, error: error instanceof Error ? error.message : "unknown" }, { status: 500 });
+  }
+}
