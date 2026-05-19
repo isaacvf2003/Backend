@@ -172,6 +172,34 @@ function i18nValues(value: any): string[] {
   return Object.values(value).map((v) => String(v)).filter(Boolean);
 }
 
+function collectPublicationDestinations(publications: any[]) {
+  const values = new Map<string, string>();
+  const addDestination = (value: unknown) => {
+    const raw = String(value ?? "").trim();
+    if (!raw) return;
+    const label = raw.replace(/^[A-Za-z]{2}\s+/, "").trim() || raw;
+    const key = norm(label);
+    if (!key || values.has(key)) return;
+    values.set(key, label);
+  };
+
+  publications.forEach((publication) => {
+    addDestination((publication as any)?.country);
+
+    const destinationCountries = Array.isArray((publication as any)?.fields?.destinationCountries)
+      ? (publication as any).fields.destinationCountries
+      : [];
+    destinationCountries.forEach((entry: unknown) => addDestination(entry));
+
+    const travelDestinations = Array.isArray((publication as any)?.fields?.travelDestinations)
+      ? (publication as any).fields.travelDestinations
+      : [];
+    travelDestinations.forEach((entry: any) => addDestination(entry?.country));
+  });
+
+  return Array.from(values.values()).sort((a, b) => a.localeCompare(b, "es"));
+}
+
 export async function GET(req: Request) {
   const url = new URL(req.url);
   const page = toInt(url.searchParams.get("page"), 1);
@@ -418,6 +446,10 @@ export async function GET(req: Request) {
       },
     },
   });
+
+  if (url.searchParams.get("destinationsOnly")) {
+    return NextResponse.json({ items: collectPublicationDestinations(all) });
+  }
 
   const filtered = all.filter((p) => {
     const publicationPrimaryGroupKey = norm((p as any).primaryGroupKey);
