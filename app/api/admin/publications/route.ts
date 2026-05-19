@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/app/lib/prisma";
+import { upsertDashboardPublicationHistory } from "@/app/api/_lib/dashboardHistory";
 
 export async function GET() {
   const items = await prisma.publication.findMany({
@@ -60,6 +61,18 @@ export async function POST(req: Request) {
           include: { filterOption: true },
         },
       },
+    });
+
+    await upsertDashboardPublicationHistory({
+      sourceId: created.id,
+      status: created.status,
+      isDeleted: false,
+      featured: created.featured,
+      price: created.price,
+      country: created.country,
+      headquarterCountry: created.headquarterCountry,
+      createdAt: created.createdAt,
+      updatedAt: created.updatedAt,
     });
 
     return NextResponse.json({ ok: true, item: created });
@@ -127,6 +140,18 @@ export async function PUT(req: Request) {
       },
     });
 
+    await upsertDashboardPublicationHistory({
+      sourceId: updated.id,
+      status: updated.status,
+      isDeleted: false,
+      featured: updated.featured,
+      price: updated.price,
+      country: updated.country,
+      headquarterCountry: updated.headquarterCountry,
+      createdAt: updated.createdAt,
+      updatedAt: updated.updatedAt,
+    });
+
     return NextResponse.json({ ok: true, item: updated });
   } catch (e: unknown) {
     const err = e as { message?: string; code?: string; meta?: unknown };
@@ -142,6 +167,35 @@ export async function DELETE(req: Request) {
   const url = new URL(req.url);
   const id = url.searchParams.get("id");
   if (!id) return NextResponse.json({ ok: false, error: "Missing id" }, { status: 400 });
+
+  const current = await prisma.publication.findUnique({
+    where: { id },
+    select: {
+      id: true,
+      status: true,
+      featured: true,
+      price: true,
+      country: true,
+      headquarterCountry: true,
+      createdAt: true,
+      updatedAt: true,
+    },
+  });
+
+  if (current) {
+    await upsertDashboardPublicationHistory({
+      sourceId: current.id,
+      status: current.status,
+      isDeleted: true,
+      featured: current.featured,
+      price: current.price,
+      country: current.country,
+      headquarterCountry: current.headquarterCountry,
+      createdAt: current.createdAt,
+      updatedAt: new Date(),
+      deletedAt: new Date(),
+    });
+  }
 
   await prisma.publication.delete({ where: { id } });
   return NextResponse.json({ ok: true });

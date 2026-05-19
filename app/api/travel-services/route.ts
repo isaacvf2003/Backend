@@ -1,6 +1,7 @@
 import { prisma } from '@/app/lib/prisma'
 import { NextResponse } from 'next/server'
 import { sendTravelServiceReceivedEmail, sendTravelServiceStatusEmail } from '@/app/api/_lib/adminMail';
+import { getTravelServiceHistorySourceById, upsertDashboardServiceHistory } from '@/app/api/_lib/dashboardHistory';
 
 type ServiceSchema = {
   typeCol: 'typeForm' | 'taxonomyType';
@@ -184,6 +185,14 @@ export async function POST(request: Request) {
       new Date().toISOString(),
     );
 
+    const createdHistory = await getTravelServiceHistorySourceById(id);
+    if (createdHistory) {
+      await upsertDashboardServiceHistory({
+        ...createdHistory,
+        isDeleted: false,
+      });
+    }
+
     if (String(body.email ?? "").trim()) {
       await sendTravelServiceReceivedEmail({
         email: String(body.email).trim(),
@@ -233,6 +242,15 @@ export async function PUT(request: Request) {
       WHERE id = $4
     `, status, JSON.stringify(extra), new Date().toISOString(), id);
 
+    const updatedHistory = await getTravelServiceHistorySourceById(id);
+    if (updatedHistory) {
+      await upsertDashboardServiceHistory({
+        ...updatedHistory,
+        lifecycleStatus: status,
+        isDeleted: false,
+      });
+    }
+
     if (target.email) {
       const baseUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim() || process.env.APP_URL?.trim() || "";
       await sendTravelServiceStatusEmail({
@@ -256,6 +274,16 @@ export async function DELETE(request: Request) {
     const { searchParams } = new URL(request.url);
     const id = String(searchParams.get("id") ?? "").trim();
     if (!id) return NextResponse.json({ ok: false, error: "id is required" }, { status: 400 });
+
+    const currentHistory = await getTravelServiceHistorySourceById(id);
+    if (currentHistory) {
+      await upsertDashboardServiceHistory({
+        ...currentHistory,
+        isDeleted: true,
+        deletedAt: new Date(),
+        updatedAt: new Date(),
+      });
+    }
 
     await prisma.$executeRawUnsafe(`DELETE FROM ${q('travel_services')} WHERE id = $1`, id);
     return NextResponse.json({ ok: true });
