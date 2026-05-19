@@ -3,13 +3,24 @@ import prisma from "@/app/lib/prisma";
 import { isPriceGroupId } from "@/app/lib/ensurePriceBlock";
 const CATEGORY_ICON_META_KEY = "__iconImageUrl";
 const CATEGORY_CARD_IMAGE_META_KEY = "__cardImageUrl";
+const CATEGORY_ORDER_META_KEY = "__order";
 
 async function categoryOrderColumnExists() {
   try {
-    const tableInfo = await prisma.$queryRaw<Array<{ name: string }>>`PRAGMA table_info("categories")`;
-    return tableInfo.some((column) => column.name === "order");
+    const columns = await prisma.$queryRaw<Array<{ column_name: string }>>`
+      SELECT column_name
+      FROM information_schema.columns
+      WHERE table_name = 'categories'
+        AND column_name = 'order'
+    `;
+    return columns.length > 0;
   } catch {
-    return false;
+    try {
+      const tableInfo = await prisma.$queryRaw<Array<{ name: string }>>`PRAGMA table_info("categories")`;
+      return tableInfo.some((column) => column.name === "order");
+    } catch {
+      return false;
+    }
   }
 }
 
@@ -23,13 +34,15 @@ function normalizeTaxonomyType(input: unknown) {
 function withCategoryIconInI18n(
   i18n: Record<string, string> | null | undefined,
   iconImageUrl: string | null,
-  cardImageUrl: string | null
+  cardImageUrl: string | null,
+  order?: number | null
 ) {
   const next = { ...(i18n ?? {}) } as Record<string, string>;
   if (iconImageUrl) next[CATEGORY_ICON_META_KEY] = iconImageUrl;
   else delete next[CATEGORY_ICON_META_KEY];
   if (cardImageUrl) next[CATEGORY_CARD_IMAGE_META_KEY] = cardImageUrl;
   else delete next[CATEGORY_CARD_IMAGE_META_KEY];
+  if (Number.isFinite(Number(order))) next[CATEGORY_ORDER_META_KEY] = String(Number(order));
   return next;
 }
 
@@ -113,6 +126,7 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       : cardImageUrlInput;
   const isPrimaryCategory =
     body.isPrimaryCategory === undefined ? existingCategory.isPrimaryCategory === true : body.isPrimaryCategory === true;
+  const orderValue = Number.isFinite(Number(body.order)) ? Number(body.order) : null;
 
   const updated = await prisma.category.update({
     where: { id: params.id },
@@ -122,12 +136,14 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
         ? withCategoryIconInI18n(
             body.descriptionI18n,
             isPrimaryCategory ? iconImageUrl : null,
-            isPrimaryCategory ? cardImageUrl : null
+            isPrimaryCategory ? cardImageUrl : null,
+            orderValue
           )
         : withCategoryIconInI18n(
             (existingCategory.descriptionI18n as Record<string, string> | null | undefined) ?? null,
             isPrimaryCategory ? iconImageUrl : null,
-            isPrimaryCategory ? cardImageUrl : null
+            isPrimaryCategory ? cardImageUrl : null,
+            orderValue
           ),
       taxonomyType: resolvedTaxonomyType,
       parentId,
@@ -136,9 +152,9 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       isPrimaryCategory,
     },
   });
-  if (Number.isFinite(Number(body.order)) && await categoryOrderColumnExists()) {
-    await prisma.$executeRaw`UPDATE "categories" SET [order] = ${Number(body.order)} WHERE "id" = ${params.id}`;
-    (updated as any).order = Number(body.order);
+  if (orderValue !== null && await categoryOrderColumnExists()) {
+    await prisma.$executeRaw`UPDATE "categories" SET "order" = ${orderValue} WHERE "id" = ${params.id}`;
+    (updated as any).order = orderValue;
   }
 
   return NextResponse.json({ ok: true, item: updated });

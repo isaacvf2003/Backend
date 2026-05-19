@@ -4,6 +4,7 @@ import { isPriceGroupId } from "@/app/lib/ensurePriceBlock";
 export const dynamic = "force-dynamic";
 const CATEGORY_ICON_META_KEY = "__iconImageUrl";
 const CATEGORY_CARD_IMAGE_META_KEY = "__cardImageUrl";
+const CATEGORY_ORDER_META_KEY = "__order";
 
 function badRequest(message: string) {
   return NextResponse.json({ ok: false, error: message }, { status: 400 });
@@ -11,16 +12,29 @@ function badRequest(message: string) {
 
 async function categoryOrderColumnExists() {
   try {
-    const tableInfo = await prisma.$queryRaw<Array<{ name: string }>>`PRAGMA table_info("categories")`;
-    return tableInfo.some((column) => column.name === "order");
+    const columns = await prisma.$queryRaw<Array<{ column_name: string }>>`
+      SELECT column_name
+      FROM information_schema.columns
+      WHERE table_name = 'categories'
+        AND column_name = 'order'
+    `;
+    return columns.length > 0;
   } catch {
-    return false;
+    try {
+      const tableInfo = await prisma.$queryRaw<Array<{ name: string }>>`PRAGMA table_info("categories")`;
+      return tableInfo.some((column) => column.name === "order");
+    } catch {
+      return false;
+    }
   }
 }
 
 async function readCategoryOrderMap() {
   if (!(await categoryOrderColumnExists())) return null;
-  const rows = await prisma.$queryRaw<Array<{ id: string; order_value: number | null }>>`SELECT "id", [order] as order_value FROM "categories"`;
+  const rows = await prisma.$queryRaw<Array<{ id: string; order_value: number | null }>>`
+    SELECT "id", "order" as order_value
+    FROM "categories"
+  `;
   const map = new Map<string, number>();
   rows.forEach((row) => map.set(row.id, Number(row.order_value ?? 0)));
   return map;
@@ -35,10 +49,17 @@ function sortCategoriesWithOrder<T extends { id: string; blockId: string | null;
     if (blockCompare !== 0) return blockCompare;
     const parentCompare = String(a.parentId ?? "").localeCompare(String(b.parentId ?? ""));
     if (parentCompare !== 0) return parentCompare;
-    const orderCompare = (orderMap?.get(a.id) ?? 0) - (orderMap?.get(b.id) ?? 0);
+    const orderCompare = (orderMap?.get(a.id) ?? readCategoryOrderFromI18n((a as any).descriptionI18n)) - (orderMap?.get(b.id) ?? readCategoryOrderFromI18n((b as any).descriptionI18n));
     if (orderCompare !== 0) return orderCompare;
     return (a.description ?? "").localeCompare(b.description ?? "");
   });
+}
+
+function readCategoryOrderFromI18n(i18n: unknown) {
+  if (!i18n || typeof i18n !== "object") return 0;
+  const raw = (i18n as Record<string, unknown>)[CATEGORY_ORDER_META_KEY];
+  const value = Number(raw ?? 0);
+  return Number.isFinite(value) ? value : 0;
 }
 
 function normalizeTaxonomyType(input: unknown) {
@@ -65,13 +86,15 @@ function readCategoryCardImageFromI18n(i18n: unknown) {
 function withCategoryIconInI18n(
   i18n: Record<string, string> | null | undefined,
   iconImageUrl: string | null,
-  cardImageUrl: string | null
+  cardImageUrl: string | null,
+  order?: number | null
 ) {
   const next = { ...(i18n ?? {}) } as Record<string, string>;
   if (iconImageUrl) next[CATEGORY_ICON_META_KEY] = iconImageUrl;
   else delete next[CATEGORY_ICON_META_KEY];
   if (cardImageUrl) next[CATEGORY_CARD_IMAGE_META_KEY] = cardImageUrl;
   else delete next[CATEGORY_CARD_IMAGE_META_KEY];
+  if (Number.isFinite(Number(order))) next[CATEGORY_ORDER_META_KEY] = String(Number(order));
   return next;
 }
 
@@ -103,7 +126,7 @@ export async function GET() {
     ]);
     const sorted = sortCategoriesWithOrder(items, orderMap).map((item) => ({
       ...item,
-      order: orderMap?.get(item.id) ?? 0,
+      order: orderMap?.get(item.id) ?? readCategoryOrderFromI18n(item.descriptionI18n),
       iconImageUrl: readCategoryIconFromI18n(item.descriptionI18n),
       cardImageUrl: readCategoryCardImageFromI18n(item.descriptionI18n),
     }));
@@ -167,7 +190,8 @@ export async function POST(req: Request) {
         descriptionI18n: withCategoryIconInI18n(
           descriptionI18n ?? { es: description },
           isPrimaryCategory ? iconImageUrl : null,
-          isPrimaryCategory ? cardImageUrl : null
+          isPrimaryCategory ? cardImageUrl : null,
+          Number(body?.order ?? 0)
         ),
         taxonomyType,
         parentId,
@@ -178,7 +202,7 @@ export async function POST(req: Request) {
     });
     if (await categoryOrderColumnExists()) {
       const maxRows = await prisma.$queryRaw<Array<{ maxOrder: number | null }>>`
-        SELECT MAX([order]) as "maxOrder"
+        SELECT MAX("order") as "maxOrder"
         FROM "categories"
         WHERE "id" <> ${created.id}
           AND (
@@ -191,7 +215,7 @@ export async function POST(req: Request) {
           )
       `;
       const nextOrder = Number(maxRows[0]?.maxOrder ?? -1) + 1;
-      await prisma.$executeRaw`UPDATE "categories" SET [order] = ${nextOrder} WHERE "id" = ${created.id}`;
+      await prisma.$executeRaw`UPDATE "categories" SET "order" = ${nextOrder} WHERE "id" = ${created.id}`;
       (created as any).order = nextOrder;
     }
 
