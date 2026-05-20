@@ -58,6 +58,16 @@ function parseJsonObject(value: unknown): Record<string, unknown> {
   return {};
 }
 
+function parseJsonValue(value: unknown): unknown {
+  if (value == null) return null;
+  if (typeof value === "object") return value;
+  try {
+    return JSON.parse(String(value));
+  } catch {
+    return value;
+  }
+}
+
 function extractStringValues(value: unknown): string[] {
   if (Array.isArray(value)) {
     return value.flatMap((item) => extractStringValues(item)).filter(Boolean);
@@ -150,7 +160,7 @@ export async function recordPassportSelection(country: string, source = "ui") {
   await prisma.$executeRawUnsafe(
     `
       INSERT INTO dashboard_passport_selections (id, country, source, created_at)
-      VALUES ($1, $2, $3, $4)
+      VALUES ($1, $2, $3, CAST($4 AS TIMESTAMP))
     `,
     crypto.randomUUID(),
     cleanCountry,
@@ -171,7 +181,7 @@ export async function recordDestinationSearch(input: {
   await prisma.$executeRawUnsafe(
     `
       INSERT INTO dashboard_destination_searches (id, passport_country, destination_country, category, source, created_at)
-      VALUES ($1, $2, $3, $4, $5, $6)
+      VALUES ($1, $2, $3, $4, $5, CAST($6 AS TIMESTAMP))
     `,
     crypto.randomUUID(),
     normalizeText(input.passportCountry),
@@ -202,7 +212,7 @@ export async function upsertDashboardServiceHistory(input: DashboardServiceHisto
         updated_at,
         deleted_at
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, CAST($10 AS TIMESTAMP), CAST($11 AS TIMESTAMP), CAST($12 AS TIMESTAMP))
       ON CONFLICT (source_id) DO UPDATE SET
         taxonomy_type = EXCLUDED.taxonomy_type,
         lifecycle_status = EXCLUDED.lifecycle_status,
@@ -248,7 +258,7 @@ export async function upsertDashboardPublicationHistory(input: DashboardPublicat
         updated_at,
         deleted_at
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, CAST($8 AS TIMESTAMP), CAST($9 AS TIMESTAMP), CAST($10 AS TIMESTAMP))
       ON CONFLICT (source_id) DO UPDATE SET
         publication_status = EXCLUDED.publication_status,
         is_deleted = EXCLUDED.is_deleted,
@@ -327,17 +337,21 @@ export async function backfillDashboardHistory() {
   });
 
   for (const publication of publications) {
-    await upsertDashboardPublicationHistory({
-      sourceId: publication.id,
-      status: publication.status,
-      isDeleted: false,
-      featured: publication.featured,
-      price: publication.price,
-      country: publication.country,
-      headquarterCountry: publication.headquarterCountry,
-      createdAt: publication.createdAt,
-      updatedAt: publication.updatedAt,
-    });
+    try {
+      await upsertDashboardPublicationHistory({
+        sourceId: publication.id,
+        status: publication.status,
+        isDeleted: false,
+        featured: publication.featured,
+        price: publication.price,
+        country: publication.country,
+        headquarterCountry: publication.headquarterCountry,
+        createdAt: publication.createdAt,
+        updatedAt: publication.updatedAt,
+      });
+    } catch (error) {
+      console.error("[dashboard-history] No se pudo backfillear publicación", publication.id, error);
+    }
   }
 
   const schema = await detectTravelServiceSchema();
@@ -357,20 +371,24 @@ export async function backfillDashboardHistory() {
   );
 
   for (const service of services) {
-    const extra = parseJsonObject(service.whatSearching);
-    await upsertDashboardServiceHistory({
-      sourceId: String(service.id ?? ""),
-      taxonomyType: normalizeText(service.taxonomyType),
-      lifecycleStatus: normalizeText(service.status),
-      isDeleted: false,
-      country: normalizeText(service.country),
-      destinationCountry: normalizeText(service.destinationCountry),
-      headquarterCountry: normalizeText(extra.headquarterCountry ?? service.destinationCountry),
-      publicationPlan: normalizeText(extra.publicationPlan) || "basic_free",
-      categoryData: extra.category ?? null,
-      createdAt: service.createdAt ? String(service.createdAt) : null,
-      updatedAt: service.updatedAt ? String(service.updatedAt) : null,
-    });
+    try {
+      const extra = parseJsonObject(service.whatSearching);
+      await upsertDashboardServiceHistory({
+        sourceId: String(service.id ?? ""),
+        taxonomyType: normalizeText(service.taxonomyType),
+        lifecycleStatus: normalizeText(service.status),
+        isDeleted: false,
+        country: normalizeText(service.country),
+        destinationCountry: normalizeText(service.destinationCountry),
+        headquarterCountry: normalizeText(extra.headquarterCountry ?? service.destinationCountry),
+        publicationPlan: normalizeText(extra.publicationPlan) || "basic_free",
+        categoryData: extra.category ?? null,
+        createdAt: service.createdAt ? String(service.createdAt) : null,
+        updatedAt: service.updatedAt ? String(service.updatedAt) : null,
+      });
+    } catch (error) {
+      console.error("[dashboard-history] No se pudo backfillear travel service", service.id, error);
+    }
   }
 }
 
@@ -411,8 +429,7 @@ export async function getDashboardHistoryPayload() {
       headquarterCountry: normalizeText(entry.headquarter_country),
       publicationPlan: normalizeText(entry.publication_plan),
       categories: (() => {
-        const parsed = parseJsonObject(entry.category_data);
-        const raw = parsed && Object.keys(parsed).length === 0 ? entry.category_data : parsed;
+        const raw = parseJsonValue(entry.category_data);
         return Array.from(new Set(extractStringValues(raw)));
       })(),
       createdAt: entry.created_at_original ? String(entry.created_at_original) : "",

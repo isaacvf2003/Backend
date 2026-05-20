@@ -3,6 +3,17 @@ import { NextResponse } from 'next/server'
 import { sendTravelServiceReceivedEmail, sendTravelServiceStatusEmail } from '@/app/api/_lib/adminMail';
 import { getTravelServiceHistorySourceById, upsertDashboardServiceHistory } from '@/app/api/_lib/dashboardHistory';
 
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
+async function syncTravelServiceHistorySafely(input: Parameters<typeof upsertDashboardServiceHistory>[0]) {
+  try {
+    await upsertDashboardServiceHistory(input);
+  } catch (error) {
+    console.error("[travel-services] No se pudo sincronizar el historial del dashboard", input.sourceId, error);
+  }
+}
+
 type ServiceSchema = {
   typeCol: 'typeForm' | 'taxonomyType';
   statusCol: 'whatStop' | 'status';
@@ -187,7 +198,7 @@ export async function POST(request: Request) {
 
     const createdHistory = await getTravelServiceHistorySourceById(id);
     if (createdHistory) {
-      await upsertDashboardServiceHistory({
+      await syncTravelServiceHistorySafely({
         ...createdHistory,
         isDeleted: false,
       });
@@ -244,7 +255,7 @@ export async function PUT(request: Request) {
 
     const updatedHistory = await getTravelServiceHistorySourceById(id);
     if (updatedHistory) {
-      await upsertDashboardServiceHistory({
+      await syncTravelServiceHistorySafely({
         ...updatedHistory,
         lifecycleStatus: status,
         isDeleted: false,
@@ -277,7 +288,7 @@ export async function DELETE(request: Request) {
 
     const currentHistory = await getTravelServiceHistorySourceById(id);
     if (currentHistory) {
-      await upsertDashboardServiceHistory({
+      await syncTravelServiceHistorySafely({
         ...currentHistory,
         isDeleted: true,
         deletedAt: new Date(),

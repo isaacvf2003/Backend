@@ -2,6 +2,17 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/app/lib/prisma";
 import { upsertDashboardPublicationHistory } from "@/app/api/_lib/dashboardHistory";
 
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
+async function syncPublicationHistorySafely(input: Parameters<typeof upsertDashboardPublicationHistory>[0]) {
+  try {
+    await upsertDashboardPublicationHistory(input);
+  } catch (error) {
+    console.error("[publications] No se pudo sincronizar el historial del dashboard", input.sourceId, error);
+  }
+}
+
 export async function GET() {
   const items = await prisma.publication.findMany({
     orderBy: [{ createdAt: "desc" }],
@@ -63,7 +74,7 @@ export async function POST(req: Request) {
       },
     });
 
-    await upsertDashboardPublicationHistory({
+    await syncPublicationHistorySafely({
       sourceId: created.id,
       status: created.status,
       isDeleted: false,
@@ -140,7 +151,7 @@ export async function PUT(req: Request) {
       },
     });
 
-    await upsertDashboardPublicationHistory({
+    await syncPublicationHistorySafely({
       sourceId: updated.id,
       status: updated.status,
       isDeleted: false,
@@ -183,7 +194,7 @@ export async function DELETE(req: Request) {
   });
 
   if (current) {
-    await upsertDashboardPublicationHistory({
+    await syncPublicationHistorySafely({
       sourceId: current.id,
       status: current.status,
       isDeleted: true,
