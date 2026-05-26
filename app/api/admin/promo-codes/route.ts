@@ -46,7 +46,7 @@ export async function POST(req: Request) {
       randomUUID(),
       code,
       Math.round(discountPercent),
-      expiresAt ? expiresAt.toISOString() : null,
+      expiresAt ?? null,
       maxUses === null ? null : Math.round(maxUses),
       Boolean(isActive),
     );
@@ -101,7 +101,7 @@ export async function PUT(req: Request) {
       `,
       code,
       Math.round(discountPercent),
-      expiresAt ? expiresAt.toISOString() : null,
+      expiresAt ?? null,
       maxUses === null ? null : Math.round(maxUses),
       Boolean(isActive),
       id,
@@ -131,4 +131,3 @@ export async function DELETE(req: Request) {
     return NextResponse.json({ ok: false, error: error instanceof Error ? error.message : "unknown" }, { status: 500 });
   }
 }
-
