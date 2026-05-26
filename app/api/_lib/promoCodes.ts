@@ -1,0 +1,92 @@
+import { prisma } from "@/app/lib/prisma";
+
+export type PromoCodeRecord = {
+  id: string;
+  code: string;
+  discountPercent: number;
+  expiresAt: string | null;
+  maxUses: number | null;
+  usedCount: number;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+};
+
+const PROMO_TABLE_SQL = `
+  CREATE TABLE IF NOT EXISTS promo_codes (
+    id TEXT PRIMARY KEY,
+    code TEXT NOT NULL UNIQUE,
+    discount_percent INTEGER NOT NULL,
+    expires_at TIMESTAMPTZ NULL,
+    max_uses INTEGER NULL,
+    used_count INTEGER NOT NULL DEFAULT 0,
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+  )
+`;
+
+export function normalizePromoCode(value: string) {
+  return String(value ?? "").trim().toUpperCase();
+}
+
+function mapPromoRecord(row: any): PromoCodeRecord {
+  return {
+    id: String(row.id),
+    code: String(row.code),
+    discountPercent: Number(row.discount_percent ?? 0),
+    expiresAt: row.expires_at ? new Date(row.expires_at).toISOString() : null,
+    maxUses: row.max_uses === null || row.max_uses === undefined ? null : Number(row.max_uses),
+    usedCount: Number(row.used_count ?? 0),
+    isActive: Boolean(row.is_active),
+    createdAt: new Date(row.created_at).toISOString(),
+    updatedAt: new Date(row.updated_at).toISOString(),
+  };
+}
+
+export async function ensurePromoCodesTable() {
+  await prisma.$executeRawUnsafe(PROMO_TABLE_SQL);
+}
+
+export async function listPromoCodes() {
+  await ensurePromoCodesTable();
+  const rows = await prisma.$queryRawUnsafe<any[]>(`
+    SELECT id, code, discount_percent, expires_at, max_uses, used_count, is_active, created_at, updated_at
+    FROM promo_codes
+    ORDER BY created_at DESC
+  `);
+  return rows.map(mapPromoRecord);
+}
+
+export function promoCodeStatus(
+  promo: PromoCodeRecord,
+  now = new Date(),
+): { valid: boolean; reason?: string; remainingUses: number | null } {
+  if (!promo.isActive) return { valid: false, reason: "inactive", remainingUses: null };
+  if (promo.expiresAt && new Date(promo.expiresAt).getTime() < now.getTime()) {
+    return { valid: false, reason: "expired", remainingUses: 0 };
+  }
+  if (promo.maxUses !== null) {
+    const remaining = Math.max(promo.maxUses - promo.usedCount, 0);
+    if (remaining <= 0) return { valid: false, reason: "max_uses_reached", remainingUses: 0 };
+    return { valid: true, remainingUses: remaining };
+  }
+  return { valid: true, remainingUses: null };
+}
+
+export async function findPromoCodeByCode(rawCode: string) {
+  await ensurePromoCodesTable();
+  const code = normalizePromoCode(rawCode);
+  if (!code) return null;
+  const rows = await prisma.$queryRawUnsafe<any[]>(
+    `
+      SELECT id, code, discount_percent, expires_at, max_uses, used_count, is_active, created_at, updated_at
+      FROM promo_codes
+      WHERE code = $1
+      LIMIT 1
+    `,
+    code,
+  );
+  return rows.length ? mapPromoRecord(rows[0]) : null;
+}
+
