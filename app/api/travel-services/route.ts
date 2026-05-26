@@ -2,6 +2,7 @@ import { prisma } from '@/app/lib/prisma'
 import { NextResponse } from 'next/server'
 import { sendTravelServiceReceivedEmail, sendTravelServiceStatusEmail } from '@/app/api/_lib/adminMail';
 import { getTravelServiceHistorySourceById, upsertDashboardServiceHistory } from '@/app/api/_lib/dashboardHistory';
+import { findPromoCodeByCode, normalizePromoCode, promoCodeStatus } from '@/app/api/_lib/promoCodes';
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -132,6 +133,38 @@ export async function POST(request: Request) {
     const body = await request.json()
     const id = crypto.randomUUID();
     const schema = await detectServiceSchema();
+    const publicationPlan = String(body.publicationPlan ?? "basic_free").trim().toLowerCase();
+    const requestedPromoCode = normalizePromoCode(String(body.promoCode ?? ""));
+    const rawPlanAmount = Number(body.planAmount ?? 0);
+    const planAmount = Number.isFinite(rawPlanAmount) && rawPlanAmount > 0 ? rawPlanAmount : 0;
+    let promoMeta: Record<string, unknown> | null = null;
+
+    if (publicationPlan === "featured" && requestedPromoCode) {
+      const promo = await findPromoCodeByCode(requestedPromoCode);
+      if (!promo) {
+        return NextResponse.json({ ok: false, error: "Codigo promocional invalido." }, { status: 400 });
+      }
+      const status = promoCodeStatus(promo);
+      if (!status.valid) {
+        if (status.reason === "expired") {
+          return NextResponse.json({ ok: false, error: "El codigo promocional ya vencio." }, { status: 400 });
+        }
+        if (status.reason === "max_uses_reached") {
+          return NextResponse.json({ ok: false, error: "El codigo promocional ya alcanzo su limite de uso." }, { status: 400 });
+        }
+        return NextResponse.json({ ok: false, error: "El codigo promocional no esta activo." }, { status: 400 });
+      }
+      const finalAmount = planAmount > 0
+        ? Number((planAmount * (1 - promo.discountPercent / 100)).toFixed(2))
+        : 0;
+      promoMeta = {
+        code: promo.code,
+        promoId: promo.id,
+        discountPercent: promo.discountPercent,
+        originalAmount: planAmount > 0 ? planAmount : null,
+        finalAmount: planAmount > 0 ? finalAmount : null,
+      };
+    }
 
     const extraData = {
       name: body.name ?? "",
@@ -163,38 +196,53 @@ export async function POST(request: Request) {
       currency: body.currency ?? "",
       priceByCurrency: body.priceByCurrency ?? [],
       priceNegotiable: body.priceNegotiable === true,
-      promoCode: body.promoCode ?? "",
+      promoCode: requestedPromoCode,
+      promoMeta,
       category: body.category ?? [],
       typeProfile: body.typeProfile ?? [],
-      publicationPlan: body.publicationPlan ?? "basic_free",
+      publicationPlan,
       acceptedTerms: body.acceptedTerms === true,
       locale: body.locale ?? "es",
     };
 
-    await prisma.$executeRawUnsafe(`
-      INSERT INTO ${q('travel_services')} (
-        id, ${q(schema.typeCol)}, category, ${q('typeProfile')}, email, ${q('isOfrezco')}, ${q('isIntermediario')},
-        country, ${q('destinationCountry')}, ${q(schema.searchingCol)}, ${q(schema.statusCol)}, contanos, website, ${q('createdAt')}, ${q('updatedAt')}
-      ) VALUES (
-        $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15
-      )
-    `,
-      id,
-      String(body.taxonomyType || 'oferente'),
-      String(Array.isArray(body.category) ? body.category[0] ?? '' : body.category ?? ''),
-      String(Array.isArray(body.typeProfile) ? body.typeProfile[0] ?? '' : body.typeProfile ?? ''),
-      String(body.email ?? ''),
-      Boolean(body.isOfrezco),
-      Boolean(body.isIntermediario),
-      String(body.country ?? ''),
-      String(body.destinationCountry ?? ''),
-      JSON.stringify(extraData),
-      String(body.status ?? 'pendiente'),
-      String(body.contanos ?? ''),
-      String(body.website ?? ''),
-      new Date().toISOString(),
-      new Date().toISOString(),
-    );
+    await prisma.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(`
+        INSERT INTO ${q('travel_services')} (
+          id, ${q(schema.typeCol)}, category, ${q('typeProfile')}, email, ${q('isOfrezco')}, ${q('isIntermediario')},
+          country, ${q('destinationCountry')}, ${q(schema.searchingCol)}, ${q(schema.statusCol)}, contanos, website, ${q('createdAt')}, ${q('updatedAt')}
+        ) VALUES (
+          $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15
+        )
+      `,
+        id,
+        String(body.taxonomyType || 'oferente'),
+        String(Array.isArray(body.category) ? body.category[0] ?? '' : body.category ?? ''),
+        String(Array.isArray(body.typeProfile) ? body.typeProfile[0] ?? '' : body.typeProfile ?? ''),
+        String(body.email ?? ''),
+        Boolean(body.isOfrezco),
+        Boolean(body.isIntermediario),
+        String(body.country ?? ''),
+        String(body.destinationCountry ?? ''),
+        JSON.stringify(extraData),
+        String(body.status ?? 'pendiente'),
+        String(body.contanos ?? ''),
+        String(body.website ?? ''),
+        new Date().toISOString(),
+        new Date().toISOString(),
+      );
+
+      if (publicationPlan === "featured" && promoMeta && requestedPromoCode) {
+        await tx.$executeRawUnsafe(
+          `
+            UPDATE promo_codes
+            SET used_count = used_count + 1,
+                updated_at = NOW()
+            WHERE code = $1
+          `,
+          requestedPromoCode,
+        );
+      }
+    });
 
     const createdHistory = await getTravelServiceHistorySourceById(id);
     if (createdHistory) {
