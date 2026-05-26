@@ -128,6 +128,8 @@ const SUPPORTED_CURRENCIES = new Set<CurrencyCode>([
   "RUB",
 ]);
 
+const HOME_HOW_TAG = "home-how-it-works";
+
 function toCurrencyCode(value: string | null | undefined): CurrencyCode | null {
   const code = String(value ?? "").trim().toUpperCase() as CurrencyCode;
   return SUPPORTED_CURRENCIES.has(code) ? code : null;
@@ -448,10 +450,16 @@ export async function GET(req: Request) {
   });
 
   if (url.searchParams.get("destinationsOnly")) {
-    return NextResponse.json({ items: collectPublicationDestinations(all) });
+    return NextResponse.json({ items: collectPublicationDestinations(all.filter((p) => norm((p as any).category) !== norm(HOME_HOW_TAG))) });
   }
 
   const filtered = all.filter((p) => {
+    const isHomeHowEntry = norm((p as any).category) === norm(HOME_HOW_TAG);
+    const isExplicitHomeHowRequest = norm(rawCategory) === norm(HOME_HOW_TAG);
+    if (isHomeHowEntry && !isExplicitHomeHowRequest) {
+      return false;
+    }
+
     const publicationPrimaryGroupKey = norm((p as any).primaryGroupKey);
     if (primaryGroupKey && publicationPrimaryGroupKey !== norm(primaryGroupKey)) {
       return false;
