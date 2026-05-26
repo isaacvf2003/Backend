@@ -1,0 +1,134 @@
+import { NextResponse } from "next/server";
+import { randomUUID } from "crypto";
+import { prisma } from "@/app/lib/prisma";
+import { ensurePromoCodesTable, listPromoCodes, normalizePromoCode } from "@/app/api/_lib/promoCodes";
+
+export const dynamic = "force-dynamic";
+export const revalidate = 0;
+
+export async function GET() {
+  try {
+    const items = await listPromoCodes();
+    return NextResponse.json({ ok: true, items });
+  } catch (error) {
+    return NextResponse.json({ ok: false, error: error instanceof Error ? error.message : "unknown" }, { status: 500 });
+  }
+}
+
+export async function POST(req: Request) {
+  try {
+    await ensurePromoCodesTable();
+    const body = await req.json();
+    const code = normalizePromoCode(String(body?.code ?? ""));
+    const discountPercent = Number(body?.discountPercent ?? 0);
+    const expiresAtRaw = String(body?.expiresAt ?? "").trim();
+    const expiresAt = expiresAtRaw ? new Date(expiresAtRaw) : null;
+    const maxUsesRaw = String(body?.maxUses ?? "").trim();
+    const maxUses = maxUsesRaw ? Number(maxUsesRaw) : null;
+    const isActive = body?.isActive !== false;
+
+    if (!code) return NextResponse.json({ ok: false, error: "El código es obligatorio." }, { status: 400 });
+    if (!Number.isFinite(discountPercent) || discountPercent <= 0 || discountPercent > 100) {
+      return NextResponse.json({ ok: false, error: "El porcentaje debe ser entre 1 y 100." }, { status: 400 });
+    }
+    if (expiresAt && Number.isNaN(expiresAt.getTime())) {
+      return NextResponse.json({ ok: false, error: "La fecha de caducación es inválida." }, { status: 400 });
+    }
+    if (maxUses !== null && (!Number.isFinite(maxUses) || maxUses < 1)) {
+      return NextResponse.json({ ok: false, error: "El límite de usos debe ser mayor a 0." }, { status: 400 });
+    }
+
+    await prisma.$executeRawUnsafe(
+      `
+        INSERT INTO promo_codes (id, code, discount_percent, expires_at, max_uses, used_count, is_active, created_at, updated_at)
+        VALUES ($1, $2, $3, $4, $5, 0, $6, NOW(), NOW())
+      `,
+      randomUUID(),
+      code,
+      Math.round(discountPercent),
+      expiresAt ? expiresAt.toISOString() : null,
+      maxUses === null ? null : Math.round(maxUses),
+      Boolean(isActive),
+    );
+
+    const items = await listPromoCodes();
+    return NextResponse.json({ ok: true, items });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "unknown";
+    if (message.toLowerCase().includes("duplicate")) {
+      return NextResponse.json({ ok: false, error: "Ese código ya existe." }, { status: 409 });
+    }
+    return NextResponse.json({ ok: false, error: message }, { status: 500 });
+  }
+}
+
+export async function PUT(req: Request) {
+  try {
+    await ensurePromoCodesTable();
+    const body = await req.json();
+    const id = String(body?.id ?? "").trim();
+    if (!id) return NextResponse.json({ ok: false, error: "Falta id." }, { status: 400 });
+
+    const code = normalizePromoCode(String(body?.code ?? ""));
+    const discountPercent = Number(body?.discountPercent ?? 0);
+    const expiresAtRaw = String(body?.expiresAt ?? "").trim();
+    const expiresAt = expiresAtRaw ? new Date(expiresAtRaw) : null;
+    const maxUsesRaw = String(body?.maxUses ?? "").trim();
+    const maxUses = maxUsesRaw ? Number(maxUsesRaw) : null;
+    const isActive = body?.isActive !== false;
+
+    if (!code) return NextResponse.json({ ok: false, error: "El código es obligatorio." }, { status: 400 });
+    if (!Number.isFinite(discountPercent) || discountPercent <= 0 || discountPercent > 100) {
+      return NextResponse.json({ ok: false, error: "El porcentaje debe ser entre 1 y 100." }, { status: 400 });
+    }
+    if (expiresAt && Number.isNaN(expiresAt.getTime())) {
+      return NextResponse.json({ ok: false, error: "La fecha de caducación es inválida." }, { status: 400 });
+    }
+    if (maxUses !== null && (!Number.isFinite(maxUses) || maxUses < 1)) {
+      return NextResponse.json({ ok: false, error: "El límite de usos debe ser mayor a 0." }, { status: 400 });
+    }
+
+    await prisma.$executeRawUnsafe(
+      `
+        UPDATE promo_codes
+        SET code = $1,
+            discount_percent = $2,
+            expires_at = $3,
+            max_uses = $4,
+            is_active = $5,
+            updated_at = NOW()
+        WHERE id = $6
+      `,
+      code,
+      Math.round(discountPercent),
+      expiresAt ? expiresAt.toISOString() : null,
+      maxUses === null ? null : Math.round(maxUses),
+      Boolean(isActive),
+      id,
+    );
+
+    const items = await listPromoCodes();
+    return NextResponse.json({ ok: true, items });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "unknown";
+    if (message.toLowerCase().includes("duplicate")) {
+      return NextResponse.json({ ok: false, error: "Ese código ya existe." }, { status: 409 });
+    }
+    return NextResponse.json({ ok: false, error: message }, { status: 500 });
+  }
+}
+
+export async function DELETE(req: Request) {
+  try {
+    await ensurePromoCodesTable();
+    const url = new URL(req.url);
+    const id = String(url.searchParams.get("id") ?? "").trim();
+    if (!id) return NextResponse.json({ ok: false, error: "Falta id." }, { status: 400 });
+    await prisma.$executeRawUnsafe(`DELETE FROM promo_codes WHERE id = $1`, id);
+    const items = await listPromoCodes();
+    return NextResponse.json({ ok: true, items });
+  } catch (error) {
+    return NextResponse.json({ ok: false, error: error instanceof Error ? error.message : "unknown" }, { status: 500 });
+  }
+}
+
