@@ -8,6 +8,8 @@ type CreateFeaturedCheckoutInput = {
   email?: string;
   title?: string;
   description?: string;
+  successUrl?: string;
+  cancelUrl?: string;
 };
 
 type CreateFeaturedCheckoutResult = {
@@ -42,6 +44,9 @@ export async function createDlocalGoFeaturedCheckout(input: CreateFeaturedChecko
         currency: input.currency,
         amount: input.amount,
         promoCode: input.promoCode,
+        success_url: input.successUrl,
+        cancel_url: input.cancelUrl,
+        return_url: input.successUrl,
       }),
     };
   }
@@ -71,6 +76,9 @@ export async function createDlocalGoFeaturedCheckout(input: CreateFeaturedChecko
       serviceId: input.serviceId || null,
       country: input.country || null,
     },
+    success_url: input.successUrl || undefined,
+    cancel_url: input.cancelUrl || undefined,
+    return_url: input.successUrl || undefined,
   };
 
   const response = await fetch(endpoint, {
