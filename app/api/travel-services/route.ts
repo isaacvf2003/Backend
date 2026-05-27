@@ -231,7 +231,7 @@ export async function POST(request: Request) {
           id, ${q(schema.typeCol)}, category, ${q('typeProfile')}, email, ${q('isOfrezco')}, ${q('isIntermediario')},
           country, ${q('destinationCountry')}, ${q(schema.searchingCol)}, ${q(schema.statusCol)}, contanos, website, ${q('createdAt')}, ${q('updatedAt')}
         ) VALUES (
-          $1,$2,${categorySqlValue},${typeProfileSqlValue},$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15
+          $1,$2,${categorySqlValue},${typeProfileSqlValue},$5,$6,$7,$8,$9,$10,$11,$12,$13,NOW(),NOW()
         )
       `,
         id,
@@ -247,8 +247,6 @@ export async function POST(request: Request) {
         String(body.status ?? 'pendiente'),
         String(body.contanos ?? ''),
         String(body.website ?? ''),
-        new Date().toISOString(),
-        new Date().toISOString(),
       );
 
       if (publicationPlan === "featured" && promoMeta && requestedPromoCode) {
@@ -317,9 +315,9 @@ export async function PUT(request: Request) {
 
     await prisma.$executeRawUnsafe(`
       UPDATE ${q('travel_services')}
-      SET ${q(schema.statusCol)} = $1, ${q(schema.searchingCol)} = $2, ${q('updatedAt')} = $3
-      WHERE id = $4
-    `, status, JSON.stringify(extra), new Date().toISOString(), id);
+      SET ${q(schema.statusCol)} = $1, ${q(schema.searchingCol)} = $2, ${q('updatedAt')} = NOW()
+      WHERE id = $3
+    `, status, JSON.stringify(extra), id);
 
     const updatedHistory = await getTravelServiceHistorySourceById(id);
     if (updatedHistory) {
