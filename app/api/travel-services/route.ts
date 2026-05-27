@@ -19,23 +19,30 @@ type ServiceSchema = {
   typeCol: 'typeForm' | 'taxonomyType';
   statusCol: 'whatStop' | 'status';
   searchingCol: 'whatSearching' | 'whatSearching';
+  categoryIsJson: boolean;
+  typeProfileIsJson: boolean;
 };
 
 async function detectServiceSchema(): Promise<ServiceSchema> {
   try {
-    const cols = await prisma.$queryRaw<Array<{ column_name: string }>>`
-      SELECT column_name
+    const cols = await prisma.$queryRaw<Array<{ column_name: string; udt_name: string }>>`
+      SELECT column_name, udt_name
       FROM information_schema.columns
       WHERE table_schema = 'public' AND table_name = 'travel_services'
     `;
     const names = new Set(cols.map((c) => String(c.column_name)));
+    const byName = new Map(cols.map((c) => [String(c.column_name), String(c.udt_name).toLowerCase()]));
+    const categoryUdt = byName.get("category") ?? "";
+    const typeProfileUdt = byName.get("typeProfile") ?? "";
     return {
       typeCol: names.has('typeForm') ? 'typeForm' : 'taxonomyType',
       statusCol: names.has('whatStop') ? 'whatStop' : 'status',
       searchingCol: 'whatSearching',
+      categoryIsJson: categoryUdt === "json" || categoryUdt === "jsonb",
+      typeProfileIsJson: typeProfileUdt === "json" || typeProfileUdt === "jsonb",
     };
   } catch {
-    return { typeCol: 'typeForm', statusCol: 'whatStop', searchingCol: 'whatSearching' };
+    return { typeCol: 'typeForm', statusCol: 'whatStop', searchingCol: 'whatSearching', categoryIsJson: false, typeProfileIsJson: false };
   }
 }
 
@@ -169,6 +176,13 @@ export async function POST(request: Request) {
       };
     }
 
+    const categoryRaw = Array.isArray(body.category) ? body.category[0] ?? '' : body.category ?? '';
+    const typeProfileRaw = Array.isArray(body.typeProfile) ? body.typeProfile[0] ?? '' : body.typeProfile ?? '';
+    const categoryValue = schema.categoryIsJson ? JSON.stringify(categoryRaw) : String(categoryRaw);
+    const typeProfileValue = schema.typeProfileIsJson ? JSON.stringify(typeProfileRaw) : String(typeProfileRaw);
+    const categorySqlValue = schema.categoryIsJson ? "CAST($3 AS jsonb)" : "$3";
+    const typeProfileSqlValue = schema.typeProfileIsJson ? "CAST($4 AS jsonb)" : "$4";
+
     const extraData = {
       name: body.name ?? "",
       phone: body.phone ?? "",
@@ -217,13 +231,13 @@ export async function POST(request: Request) {
           id, ${q(schema.typeCol)}, category, ${q('typeProfile')}, email, ${q('isOfrezco')}, ${q('isIntermediario')},
           country, ${q('destinationCountry')}, ${q(schema.searchingCol)}, ${q(schema.statusCol)}, contanos, website, ${q('createdAt')}, ${q('updatedAt')}
         ) VALUES (
-          $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15
+          $1,$2,${categorySqlValue},${typeProfileSqlValue},$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15
         )
       `,
         id,
         String(body.taxonomyType || 'oferente'),
-        String(Array.isArray(body.category) ? body.category[0] ?? '' : body.category ?? ''),
-        String(Array.isArray(body.typeProfile) ? body.typeProfile[0] ?? '' : body.typeProfile ?? ''),
+        categoryValue,
+        typeProfileValue,
         String(body.email ?? ''),
         Boolean(body.isOfrezco),
         Boolean(body.isIntermediario),
@@ -268,7 +282,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: true, id }, { status: 201 })
   } catch (error) {
     return NextResponse.json(
-      { error: 'Error creating travel service', details: error instanceof Error ? error.message : 'unknown' },
+      { error: 'Error creating travel service', details: error instanceof Error ? error.message : 'unknown', ok: false },
       { status: 500 }
     )
   }
