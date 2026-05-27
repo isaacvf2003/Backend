@@ -28,6 +28,8 @@ export async function POST(req: Request) {
     const country = countryRaw || null;
     const currency = normalizeCurrency(String(body?.currency ?? "USD"));
     const amount = Number(body?.amount ?? 0);
+    const checkoutUrlRaw = String(body?.checkoutUrl ?? "").trim();
+    const checkoutUrl = checkoutUrlRaw || null;
     const isDefault = body?.isDefault === true || !country;
     const isActive = body?.isActive !== false;
 
@@ -41,13 +43,14 @@ export async function POST(req: Request) {
 
     await prisma.$executeRawUnsafe(
       `
-        INSERT INTO featured_plan_prices (id, country, currency, amount, is_default, is_active, created_at, updated_at)
-        VALUES ($1, $2, $3, $4, $5, $6, NOW(), NOW())
+        INSERT INTO featured_plan_prices (id, country, currency, amount, checkout_url, is_default, is_active, created_at, updated_at)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, NOW(), NOW())
       `,
       randomUUID(),
       country,
       currency,
       amount,
+      checkoutUrl,
       isDefault,
       isActive,
     );
@@ -70,6 +73,8 @@ export async function PUT(req: Request) {
     const country = countryRaw || null;
     const currency = normalizeCurrency(String(body?.currency ?? "USD"));
     const amount = Number(body?.amount ?? 0);
+    const checkoutUrlRaw = String(body?.checkoutUrl ?? "").trim();
+    const checkoutUrl = checkoutUrlRaw || null;
     const isDefault = body?.isDefault === true || !country;
     const isActive = body?.isActive !== false;
 
@@ -87,14 +92,16 @@ export async function PUT(req: Request) {
         SET country = $1,
             currency = $2,
             amount = $3,
-            is_default = $4,
-            is_active = $5,
+            checkout_url = $4,
+            is_default = $5,
+            is_active = $6,
             updated_at = NOW()
-        WHERE id = $6
+        WHERE id = $7
       `,
       country,
       currency,
       amount,
+      checkoutUrl,
       isDefault,
       isActive,
       id,
