@@ -48,6 +48,11 @@ export function normalizeCountry(value: string) {
     .replace(/\p{Diacritic}/gu, "");
 }
 
+function isGenericCountry(value: string | null | undefined) {
+  const normalized = normalizeCountry(String(value ?? ""));
+  return ["", "-", "seleccionar pais", "seleccionar paises", "todos", "todos los paises", "all", "default"].includes(normalized);
+}
+
 export async function ensureFeaturedPlanPricesTable() {
   await prisma.$executeRawUnsafe(TABLE_SQL);
   await prisma.$executeRawUnsafe(`
@@ -69,9 +74,9 @@ export async function listFeaturedPlanPrices() {
 export async function resolveFeaturedPlanPriceByCountry(country: string) {
   const all = await listFeaturedPlanPrices();
   const normalized = normalizeCountry(country);
-  const exact = all.find((item) => item.isActive && item.country && normalizeCountry(item.country) === normalized);
+  const exact = all.find((item) => item.isActive && item.country && !isGenericCountry(item.country) && normalizeCountry(item.country) === normalized);
   if (exact) return exact;
-  const fallback = all.find((item) => item.isActive && item.isDefault);
+  const fallback = all.find((item) => item.isActive && (item.isDefault || isGenericCountry(item.country)));
   if (fallback) return fallback;
   return { id: "fallback", country: null, currency: "USD" as const, amount: 0, isDefault: true, isActive: true, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
 }
