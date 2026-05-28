@@ -57,6 +57,13 @@ function parseExtraData(value: unknown): Record<string, unknown> {
   }
 }
 
+function shouldExposeInAdmin(extra: Record<string, unknown>) {
+  const plan = String(extra.publicationPlan ?? "basic_free").trim().toLowerCase();
+  if (plan !== "featured") return true;
+  const paymentStatus = String(extra.paymentStatus ?? "").trim().toLowerCase();
+  return paymentStatus === "paid";
+}
+
 export async function GET() {
   try {
     const schema = await detectServiceSchema();
@@ -130,6 +137,9 @@ export async function GET() {
         createdAt: String(row.createdAt ?? ''),
         updatedAt: String(row.updatedAt ?? ''),
       };
+    }).filter((item) => {
+      const extra = parseExtraData(item.whatSearching);
+      return shouldExposeInAdmin(extra);
     });
 
     return NextResponse.json({ ok: true, items });
