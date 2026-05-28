@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/app/lib/prisma";
-import { updateTravelServicePaymentByReference } from "@/app/api/_lib/travelServiceBilling";
+import { updateTravelServicePaymentByReference } from "../../_lib/travelServiceBilling";
 import { sendTravelServicePaymentAdminEmail } from "@/app/api/_lib/adminMail";
 
 function normalizePaymentStatus(raw: string) {
@@ -94,4 +94,3 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, error: error instanceof Error ? error.message : "unknown" }, { status: 500 });
   }
 }
-

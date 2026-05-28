@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { resolveFeaturedPlanPriceByCountry } from "@/app/api/_lib/featuredPlanPricing";
 import { createDlocalGoFeaturedCheckout } from "@/app/api/_lib/dlocalgo";
-import { createPendingTravelServicePayment, updateTravelServicePaymentByReference } from "@/app/api/_lib/travelServiceBilling";
+import { createPendingTravelServicePayment, updateTravelServicePaymentByReference } from "../../../_lib/travelServiceBilling";
 import { prisma } from "@/app/lib/prisma";
 
 export const dynamic = "force-dynamic";

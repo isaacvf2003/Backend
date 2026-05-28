@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/app/lib/prisma";
-import { updateTravelServicePaymentByServiceId } from "@/app/api/_lib/travelServiceBilling";
+import { updateTravelServicePaymentByServiceId } from "../../../_lib/travelServiceBilling";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -57,4 +57,3 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, error: error instanceof Error ? error.message : "unknown" }, { status: 500 });
   }
 }
-
