@@ -144,6 +144,8 @@ export async function POST(request: Request) {
     const id = crypto.randomUUID();
     const schema = await detectServiceSchema();
     const publicationPlan = String(body.publicationPlan ?? "basic_free").trim().toLowerCase();
+    const explicitExpirationRaw = String(body.expirationAt ?? body.expiration ?? "").trim();
+    const explicitExpiration = explicitExpirationRaw ? new Date(explicitExpirationRaw) : null;
     const requestedPromoCode = normalizePromoCode(String(body.promoCode ?? ""));
     const rawPlanAmount = Number(body.planAmount ?? 0);
     const planAmount = Number.isFinite(rawPlanAmount) && rawPlanAmount > 0 ? rawPlanAmount : 0;
@@ -223,6 +225,10 @@ export async function POST(request: Request) {
       discountedPlanAmount: body.discountedPlanAmount ?? 0,
       acceptedTerms: body.acceptedTerms === true,
       locale: body.locale ?? "es",
+      approvedAt: null,
+      expirationAt: explicitExpiration && !Number.isNaN(explicitExpiration.getTime())
+        ? explicitExpiration.toISOString()
+        : null,
     };
 
     await prisma.$transaction(async (tx) => {
@@ -312,6 +318,19 @@ export async function PUT(request: Request) {
       extra = {};
     }
     extra.statusReason = reason || null;
+    if (status === "aprobado" || status === "approved") {
+      const nowIso = new Date().toISOString();
+      if (!String(extra.approvedAt ?? "").trim()) extra.approvedAt = nowIso;
+      const currentExpiryRaw = String(extra.expirationAt ?? "").trim();
+      const currentExpiry = currentExpiryRaw ? new Date(currentExpiryRaw) : null;
+      if (!currentExpiry || Number.isNaN(currentExpiry.getTime())) {
+        const plan = String(extra.publicationPlan ?? "basic_free").toLowerCase();
+        const days = plan === "featured" ? 120 : 60;
+        const until = new Date();
+        until.setDate(until.getDate() + days);
+        extra.expirationAt = until.toISOString();
+      }
+    }
 
     await prisma.$executeRawUnsafe(`
       UPDATE ${q('travel_services')}
@@ -337,6 +356,9 @@ export async function PUT(request: Request) {
         reapplyUrl: baseUrl ? `${baseUrl.replace(/\/$/, "")}/` : "",
         locale: String(extra.locale ?? "es"),
         recipientName: String(extra.name ?? ""),
+        keepFreeUrl: baseUrl ? `${baseUrl.replace(/\/$/, "")}/?featuredPayment=keep_free&serviceId=${encodeURIComponent(id)}` : "",
+        featuredOneTimeUrl: baseUrl ? `${baseUrl.replace(/\/$/, "")}/?featuredPayment=upgrade_one_time&serviceId=${encodeURIComponent(id)}` : "",
+        featuredMonthlyUrl: baseUrl ? `${baseUrl.replace(/\/$/, "")}/?featuredPayment=upgrade_monthly&serviceId=${encodeURIComponent(id)}` : "",
       });
     }
 
