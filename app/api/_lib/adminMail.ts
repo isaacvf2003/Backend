@@ -98,6 +98,9 @@ export async function sendTravelServiceStatusEmail(params: {
   reapplyUrl?: string;
   locale?: string | null;
   recipientName?: string | null;
+  keepFreeUrl?: string;
+  featuredOneTimeUrl?: string;
+  featuredMonthlyUrl?: string;
 }) {
   const apiKey = getResendApiKey();
   if (!apiKey) return;
@@ -184,10 +187,93 @@ export async function sendTravelServiceStatusEmail(params: {
   const reapplyBlock = params.reapplyUrl && ["rechazado", "falta info"].includes(params.status)
     ? `<p style="font-size:15px;line-height:1.5;margin:14px 0 0">${txt.reapply}</p><div style="margin-top:14px"><a href="${params.reapplyUrl}" style="display:inline-block;background:#0ea5b7;color:#fff;text-decoration:none;padding:10px 14px;border-radius:10px;font-weight:600">${txt.cta}</a></div>`
     : "";
+  const optionsBlock = params.status === "aprobado"
+    ? `
+      <div style="margin-top:14px;padding:12px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0">
+        <div style="font-weight:600;margin-bottom:10px">Opciones de plan</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          ${params.keepFreeUrl ? `<a href="${params.keepFreeUrl}" style="display:inline-block;background:#0ea5b7;color:#fff;text-decoration:none;padding:8px 12px;border-radius:10px;font-weight:600">Seguir gratis</a>` : ""}
+          ${params.featuredOneTimeUrl ? `<a href="${params.featuredOneTimeUrl}" style="display:inline-block;background:#1d4ed8;color:#fff;text-decoration:none;padding:8px 12px;border-radius:10px;font-weight:600">Pagar 120 días</a>` : ""}
+          ${params.featuredMonthlyUrl ? `<a href="${params.featuredMonthlyUrl}" style="display:inline-block;background:#7c3aed;color:#fff;text-decoration:none;padding:8px 12px;border-radius:10px;font-weight:600">Pagar mensual</a>` : ""}
+        </div>
+      </div>
+    `
+    : "";
 
   await sendEmail({
     to: params.email,
     subject: txt.subject[params.status],
-    html: `<div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;color:#0f172a"><div style="font-size:28px;font-weight:700;color:#0f172a;margin-bottom:20px">TravelGrin</div><p style="font-size:16px;line-height:1.5;margin:0 0 12px">${greeting}${person ? `, ${person}` : ""}.</p><p style="font-size:15px;line-height:1.5;margin:0">${statusText}</p>${reasonBlock}${reapplyBlock}<p style="font-size:15px;line-height:1.5;margin:16px 0 0">${txt.thanks}</p><p style="font-size:15px;line-height:1.5;margin:10px 0 0">${txt.sign}</p></div>`,
+    html: `<div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;color:#0f172a"><div style="font-size:28px;font-weight:700;color:#0f172a;margin-bottom:20px">TravelGrin</div><p style="font-size:16px;line-height:1.5;margin:0 0 12px">${greeting}${person ? `, ${person}` : ""}.</p><p style="font-size:15px;line-height:1.5;margin:0">${statusText}</p>${reasonBlock}${reapplyBlock}${optionsBlock}<p style="font-size:15px;line-height:1.5;margin:16px 0 0">${txt.thanks}</p><p style="font-size:15px;line-height:1.5;margin:10px 0 0">${txt.sign}</p></div>`,
+  }).catch(() => null);
+}
+
+export async function sendTravelServicePaymentAdminEmail(params: {
+  serviceId: string;
+  provider: string;
+  status: string;
+  payerEmail?: string | null;
+  externalReference?: string | null;
+  providerPaymentId?: string | null;
+}) {
+  const apiKey = getResendApiKey();
+  if (!apiKey) return;
+  const to = process.env.ADMIN_ALERT_EMAIL?.trim();
+  if (!to) return;
+  const statusLabel = String(params.status ?? "").toUpperCase();
+  await sendEmail({
+    to,
+    subject: `[TravelGrin] Pago ${statusLabel} - Publicacion ${params.serviceId}`,
+    html: `
+      <div style="font-family:Arial,sans-serif;max-width:640px;margin:0 auto;padding:24px;color:#0f172a">
+        <h2 style="margin:0 0 14px">Notificacion automatica de pago</h2>
+        <p style="margin:0 0 10px"><strong>Estado:</strong> ${statusLabel}</p>
+        <p style="margin:0 0 10px"><strong>Provider:</strong> ${params.provider}</p>
+        <p style="margin:0 0 10px"><strong>Publicacion/Service ID:</strong> ${params.serviceId}</p>
+        <p style="margin:0 0 10px"><strong>Email usuario:</strong> ${params.payerEmail ?? "-"}</p>
+        <p style="margin:0 0 10px"><strong>Referencia externa:</strong> ${params.externalReference ?? "-"}</p>
+        <p style="margin:0 0 10px"><strong>Payment ID provider:</strong> ${params.providerPaymentId ?? "-"}</p>
+      </div>
+    `,
+  }).catch(() => null);
+}
+
+export async function sendTravelServiceExpiryReminderEmail(params: {
+  email: string;
+  locale?: string | null;
+  publicationName?: string | null;
+  expirationIso: string;
+  keepFreeUrl: string;
+  featuredOneTimeUrl: string;
+  featuredMonthlyUrl: string;
+}) {
+  const locale = normalizeLocale(params.locale);
+  const subjectMap = {
+    es: "Tu publicación está por caducar en TravelGrin",
+    en: "Your publication is about to expire on TravelGrin",
+    pt: "Sua publicação está prestes a expirar na TravelGrin",
+    it: "La tua pubblicazione sta per scadere su TravelGrin",
+  } as const;
+  const cta = {
+    es: { free: "Seguir gratis", oneTime: "Pagar 120 días", monthly: "Pagar mensual" },
+    en: { free: "Keep free", oneTime: "Pay 120 days", monthly: "Pay monthly" },
+    pt: { free: "Continuar grátis", oneTime: "Pagar 120 dias", monthly: "Pagar mensal" },
+    it: { free: "Continua gratis", oneTime: "Paga 120 giorni", monthly: "Paga mensile" },
+  } as const;
+  const label = cta[locale];
+  await sendEmail({
+    to: params.email,
+    subject: subjectMap[locale],
+    html: `
+      <div style="font-family:Arial,sans-serif;max-width:640px;margin:0 auto;padding:24px;color:#0f172a">
+        <h2 style="margin:0 0 12px">TravelGrin</h2>
+        <p style="margin:0 0 10px">Tu publicación ${params.publicationName ? `<strong>${params.publicationName}</strong>` : ""} está por caducar el ${new Date(params.expirationIso).toLocaleString("es-AR")}.</p>
+        <p style="margin:0 0 16px">Elegí cómo querés continuar:</p>
+        <div style="display:flex;gap:10px;flex-wrap:wrap">
+          <a href="${params.keepFreeUrl}" style="padding:10px 14px;border-radius:10px;background:#0ea5b7;color:#fff;text-decoration:none;font-weight:600">${label.free}</a>
+          <a href="${params.featuredOneTimeUrl}" style="padding:10px 14px;border-radius:10px;background:#1d4ed8;color:#fff;text-decoration:none;font-weight:600">${label.oneTime}</a>
+          <a href="${params.featuredMonthlyUrl}" style="padding:10px 14px;border-radius:10px;background:#7c3aed;color:#fff;text-decoration:none;font-weight:600">${label.monthly}</a>
+        </div>
+      </div>
+    `,
   }).catch(() => null);
 }
