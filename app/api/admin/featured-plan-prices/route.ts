@@ -11,6 +11,19 @@ function normalizeCurrency(value: string) {
   return normalized === "ARS" ? "ARS" : "USD";
 }
 
+function normalizeCountryInput(value: string) {
+  const raw = String(value ?? "").trim();
+  const normalized = raw
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "");
+  if (!raw) return null;
+  if (["-", "seleccionar pais", "seleccionar país", "todos", "todos los paises", "todos los países", "all", "default"].includes(normalized)) {
+    return null;
+  }
+  return raw;
+}
+
 export async function GET() {
   try {
     const items = await listFeaturedPlanPrices();
@@ -24,8 +37,7 @@ export async function POST(req: Request) {
   try {
     await ensureFeaturedPlanPricesTable();
     const body = await req.json();
-    const countryRaw = String(body?.country ?? "").trim();
-    const country = countryRaw || null;
+    const country = normalizeCountryInput(body?.country ?? "");
     const currency = normalizeCurrency(String(body?.currency ?? "USD"));
     const amount = Number(body?.amount ?? 0);
     const checkoutUrlRaw = String(body?.checkoutUrl ?? "").trim();
@@ -69,8 +81,7 @@ export async function PUT(req: Request) {
     const id = String(body?.id ?? "").trim();
     if (!id) return NextResponse.json({ ok: false, error: "Falta id." }, { status: 400 });
 
-    const countryRaw = String(body?.country ?? "").trim();
-    const country = countryRaw || null;
+    const country = normalizeCountryInput(body?.country ?? "");
     const currency = normalizeCurrency(String(body?.currency ?? "USD"));
     const amount = Number(body?.amount ?? 0);
     const checkoutUrlRaw = String(body?.checkoutUrl ?? "").trim();
