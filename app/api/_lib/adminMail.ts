@@ -1,4 +1,14 @@
-import { getAdminMailFrom, getResendApiKey } from "@/app/lib/adminSecurity";
+import nodemailer from "nodemailer";
+import {
+  getAdminMailFrom,
+  getMailProvider,
+  getResendApiKey,
+  getSmtpHost,
+  getSmtpPass,
+  getSmtpPort,
+  getSmtpUser,
+  isSmtpSecure,
+} from "@/app/lib/adminSecurity";
 
 type Locale = "es" | "en" | "pt" | "it";
 
@@ -23,8 +33,30 @@ function greetingByHour(locale: Locale, date = new Date()) {
 }
 
 async function sendEmail(params: { to: string; subject: string; html: string }) {
+  const provider = getMailProvider();
+
+  if (provider === "smtp") {
+    const transporter = nodemailer.createTransport({
+      host: getSmtpHost(),
+      port: getSmtpPort(),
+      secure: isSmtpSecure(),
+      auth: {
+        user: getSmtpUser(),
+        pass: getSmtpPass(),
+      },
+    });
+
+    await transporter.sendMail({
+      from: getAdminMailFrom(),
+      to: params.to,
+      subject: params.subject,
+      html: params.html,
+    });
+    return;
+  }
+
   const apiKey = getResendApiKey();
-  if (!apiKey) throw new Error("Missing RESEND_API_KEY");
+  if (!apiKey) throw new Error("Missing SMTP config or RESEND_API_KEY");
 
   const response = await fetch("https://api.resend.com/emails", {
     method: "POST",
@@ -102,8 +134,7 @@ export async function sendTravelServiceStatusEmail(params: {
   featuredOneTimeUrl?: string;
   featuredMonthlyUrl?: string;
 }) {
-  const apiKey = getResendApiKey();
-  if (!apiKey) return;
+  if (getMailProvider() === "none") return;
   const locale = normalizeLocale(params.locale);
   const greeting = greetingByHour(locale);
   const person = params.recipientName?.trim();
@@ -215,8 +246,7 @@ export async function sendTravelServicePaymentAdminEmail(params: {
   externalReference?: string | null;
   providerPaymentId?: string | null;
 }) {
-  const apiKey = getResendApiKey();
-  if (!apiKey) return;
+  if (getMailProvider() === "none") return;
   const to = process.env.ADMIN_ALERT_EMAIL?.trim();
   if (!to) return;
   const statusLabel = String(params.status ?? "").toUpperCase();
