@@ -237,6 +237,11 @@ export async function POST(request: Request) {
       submittedViaPortal: body.submittedViaPortal === true,
       portalOwnerEmail: String(body.portalOwnerEmail ?? body.email ?? "").trim().toLowerCase(),
       locale: body.locale ?? "es",
+      matchAlertEnabled: body.matchAlertEnabled === true,
+      matchAlertSearchUrl: String(body.matchAlertSearchUrl ?? "").trim(),
+      matchAlertCreatedAt: String(body.matchAlertCreatedAt ?? new Date().toISOString()).trim(),
+      matchAlertSentPublicationIds: Array.isArray(body.matchAlertSentPublicationIds) ? body.matchAlertSentPublicationIds : [],
+      interestSource: String(body.interestSource ?? "").trim(),
       approvedAt: null,
       expirationAt: explicitExpiration && !Number.isNaN(explicitExpiration.getTime())
         ? explicitExpiration.toISOString()

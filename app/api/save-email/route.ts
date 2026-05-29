@@ -1,56 +1,66 @@
-// app/api/travel-services/route.ts
-import { prisma } from '@/app/lib/prisma'
-import { NextResponse } from 'next/server'
+import { prisma } from "@/app/lib/prisma";
+import { NextResponse } from "next/server";
+import { sendMiPlanEmail } from "@/app/api/_lib/adminMail";
+
+type PlanMailItem = {
+  title?: string;
+  priceLabel?: string | null;
+  note?: string | null;
+  detailUrl?: string | null;
+  imageUrl?: string | null;
+  contacts?: Array<{ label?: string | null; href?: string | null }>;
+};
+
+function normalizeEmail(value: unknown) {
+  return String(value ?? "").trim().toLowerCase();
+}
+
+function isValidEmail(value: string) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+}
 
 export async function POST(request: Request) {
   try {
-    console.log('🔍 Iniciando creación de servicio...')
-    
-    
-    const body = await request.json()
-    console.log('📝 Datos recibidos:', body)
-    
-    const {
-      email
-    } = body
+    const body = await request.json();
+    const email = normalizeEmail(body?.email);
+    const locale = String(body?.locale ?? "es");
+    const source = String(body?.source ?? "newsletter").trim().toLowerCase();
+    const planItems = Array.isArray(body?.items) ? (body.items as PlanMailItem[]) : [];
 
-    // Validación básica
-    if (!email) {
-      return NextResponse.json(
-        { error: 'Email is required' },
-        { status: 400 }
-      )
+    if (!email || !isValidEmail(email)) {
+      return NextResponse.json({ ok: false, error: "Email is required" }, { status: 400 });
     }
 
-    console.log('💾 Creando servicio en BD...')
-    const service = await prisma.emails.create({
-      data: {
-        email
-      },
-    })
+    const record = await prisma.emails.upsert({
+      where: { email },
+      update: {},
+      create: { email },
+    });
 
-    console.log('✅ Email creado exitosamente:', service.id)
-    return NextResponse.json(service, { status: 201 })
-    
+    if (source === "mi_plan" && planItems.length) {
+      await sendMiPlanEmail({
+        email,
+        locale,
+        items: planItems.map((item) => ({
+          title: String(item?.title ?? "").trim(),
+          priceLabel: item?.priceLabel ?? "",
+          note: item?.note ?? "",
+          detailUrl: item?.detailUrl ?? "",
+          imageUrl: item?.imageUrl ?? "",
+          contacts: Array.isArray(item?.contacts) ? item.contacts : [],
+        })),
+      });
+    }
+
+    return NextResponse.json({ ok: true, id: record.id }, { status: 201 });
   } catch (error) {
-    console.error('❌ Error detallado:', error)
-    
-    // Error más específico
-    if (error instanceof Error) {
-      return NextResponse.json(
-        { 
-          error: 'Error creating email',
-          message: error.message,
-          details: process.env.NODE_ENV === 'development' ? error.stack : undefined
-        },
-        { status: 500 }
-      )
-    }
-    
     return NextResponse.json(
-      { error: 'Unknown error occurred' },
-      { status: 500 }
-    )
+      {
+        ok: false,
+        error: "Error creating email",
+        message: error instanceof Error ? error.message : "unknown",
+      },
+      { status: 500 },
+    );
   }
-  
 }
