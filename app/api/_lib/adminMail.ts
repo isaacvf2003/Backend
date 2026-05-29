@@ -32,6 +32,40 @@ function greetingByHour(locale: Locale, date = new Date()) {
   return map[locale][slot];
 }
 
+function escapeHtml(value: unknown) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function isAbsoluteUrl(value: string) {
+  return /^https?:\/\//i.test(String(value ?? "").trim());
+}
+
+function normalizeMailHref(href: string) {
+  const raw = String(href ?? "").trim();
+  if (!raw) return "";
+  if (/^(mailto:|tel:|https?:\/\/)/i.test(raw)) return raw;
+  if (raw.includes("@") && !raw.includes(" ")) return `mailto:${raw}`;
+  const digits = raw.replace(/[^\d+]/g, "").replace(/^\+/, "");
+  if (digits && raw.replace(/\D/g, "").length >= 6) return `tel:${digits}`;
+  return `https://${raw.replace(/^\/+/, "")}`;
+}
+
+function periodLabel(period: string | null | undefined, locale: Locale) {
+  const key = String(period ?? "month").toLowerCase();
+  const labels = {
+    es: { month: "por mes", week: "por semana", day: "por dia", year: "por ano", once: "pago unico" },
+    en: { month: "per month", week: "per week", day: "per day", year: "per year", once: "one-time payment" },
+    pt: { month: "por mes", week: "por semana", day: "por dia", year: "por ano", once: "pagamento unico" },
+    it: { month: "al mese", week: "a settimana", day: "al giorno", year: "all'anno", once: "pagamento una tantum" },
+  } as const;
+  return labels[locale][key as keyof typeof labels.es] ?? labels[locale].month;
+}
+
 async function sendEmail(params: { to: string; subject: string; html: string }) {
   const provider = getMailProvider();
 
@@ -361,4 +395,190 @@ export async function sendProviderPortalMagicLinkEmail(params: {
       </div>
     `,
   }).catch(() => null);
+}
+
+export async function sendMiPlanEmail(params: {
+  email: string;
+  locale?: string | null;
+  items: Array<{
+    title: string;
+    priceLabel?: string | null;
+    note?: string | null;
+    detailUrl?: string | null;
+    imageUrl?: string | null;
+    contacts?: Array<{ label?: string | null; href?: string | null }>;
+  }>;
+}) {
+  const locale = normalizeLocale(params.locale);
+  const copy = {
+    es: {
+      subject: "Tu plan de Travelgrin ya esta en tu correo",
+      title: "Te enviamos tu plan",
+      intro: "Guardamos las publicaciones que seleccionaste junto con las notas que agregaste.",
+      note: "Tu nota",
+      open: "Ver publicacion",
+      contacts: "Contactos disponibles",
+    },
+    en: {
+      subject: "Your Travelgrin plan is in your inbox",
+      title: "We sent your plan",
+      intro: "We saved the publications you selected together with your notes.",
+      note: "Your note",
+      open: "Open publication",
+      contacts: "Available contacts",
+    },
+    pt: {
+      subject: "Seu plano Travelgrin ja esta no seu e-mail",
+      title: "Enviamos seu plano",
+      intro: "Salvamos as publicacoes selecionadas junto com suas anotacoes.",
+      note: "Sua nota",
+      open: "Ver publicacao",
+      contacts: "Contatos disponiveis",
+    },
+    it: {
+      subject: "Il tuo piano Travelgrin e gia nella tua email",
+      title: "Ti abbiamo inviato il tuo piano",
+      intro: "Abbiamo salvato le pubblicazioni selezionate insieme alle tue note.",
+      note: "La tua nota",
+      open: "Apri pubblicazione",
+      contacts: "Contatti disponibili",
+    },
+  } as const;
+  const txt = copy[locale];
+
+  const cards = params.items
+    .map((item) => {
+      const contacts = Array.isArray(item.contacts) ? item.contacts : [];
+      const contactsHtml = contacts.length
+        ? `
+          <div style="margin-top:10px">
+            <div style="font-size:12px;font-weight:700;color:#0f172a;margin-bottom:6px">${txt.contacts}</div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              ${contacts
+                .slice(0, 4)
+                .map((contact) => {
+                  const href = normalizeMailHref(String(contact.href ?? ""));
+                  const label = escapeHtml(String(contact.label ?? "Contacto"));
+                  if (!href) return "";
+                  return `<a href="${escapeHtml(href)}" style="display:inline-block;padding:6px 10px;border-radius:999px;background:#ecfeff;border:1px solid #a5f3fc;color:#0f766e;text-decoration:none;font-size:12px;font-weight:600">${label}</a>`;
+                })
+                .join("")}
+            </div>
+          </div>
+        `
+        : "";
+      const noteHtml = String(item.note ?? "").trim()
+        ? `<div style="margin-top:12px;padding:10px 12px;border-radius:12px;background:#f8fafc;border:1px solid #e2e8f0"><div style="font-size:12px;font-weight:700;color:#334155;margin-bottom:4px">${txt.note}</div><div style="font-size:14px;line-height:1.5;color:#0f172a">${escapeHtml(String(item.note ?? ""))}</div></div>`
+        : "";
+      const cta = item.detailUrl && isAbsoluteUrl(String(item.detailUrl ?? ""))
+        ? `<div style="margin-top:12px"><a href="${escapeHtml(String(item.detailUrl))}" style="display:inline-block;background:#0ea5b7;color:#fff;text-decoration:none;padding:10px 14px;border-radius:10px;font-weight:700">${txt.open}</a></div>`
+        : "";
+      const image = item.imageUrl && isAbsoluteUrl(String(item.imageUrl ?? ""))
+        ? `<img src="${escapeHtml(String(item.imageUrl))}" alt="${escapeHtml(item.title)}" style="width:100%;max-height:220px;object-fit:cover;border-radius:14px;border:1px solid #dbeafe"/>`
+        : "";
+      return `
+        <div style="margin-top:18px;border:1px solid #dbeafe;border-radius:18px;padding:16px;background:#ffffff">
+          ${image}
+          <div style="font-size:19px;font-weight:700;color:#0f172a;margin-top:${image ? "14px" : "0"}">${escapeHtml(item.title)}</div>
+          ${item.priceLabel ? `<div style="font-size:14px;color:#0f766e;margin-top:6px;font-weight:600">${escapeHtml(String(item.priceLabel))}</div>` : ""}
+          ${noteHtml}
+          ${contactsHtml}
+          ${cta}
+        </div>
+      `;
+    })
+    .join("");
+
+  await sendEmail({
+    to: params.email,
+    subject: txt.subject,
+    html: `
+      <div style="font-family:Arial,sans-serif;max-width:700px;margin:0 auto;padding:24px;color:#0f172a">
+        <div style="font-size:28px;font-weight:700;color:#0f172a;margin-bottom:20px">TravelGrin</div>
+        <h1 style="font-size:26px;margin:0 0 10px">${txt.title}</h1>
+        <p style="font-size:15px;line-height:1.6;margin:0 0 18px">${txt.intro}</p>
+        ${cards}
+      </div>
+    `,
+  });
+}
+
+export async function sendTravelInterestMatchesEmail(params: {
+  email: string;
+  locale?: string | null;
+  matches: Array<{
+    title: string;
+    description?: string | null;
+    priceLabel?: string | null;
+    detailUrl: string;
+    imageUrl?: string | null;
+    country?: string | null;
+  }>;
+  moreUrl?: string | null;
+  totalMatches?: number;
+}) {
+  const locale = normalizeLocale(params.locale);
+  const copy = {
+    es: {
+      subject: "Encontramos nuevas publicaciones para vos en Travelgrin",
+      title: "Ya encontramos publicaciones que pueden interesarte",
+      intro: "Te avisamos porque aparecieron nuevas oportunidades relacionadas con lo que nos contaste.",
+      open: "Ver detalle",
+      more: "Ver mas oportunidades",
+    },
+    en: {
+      subject: "We found new publications for you on Travelgrin",
+      title: "We found new publications that may interest you",
+      intro: "We are letting you know because new opportunities matching your interests are now available.",
+      open: "View details",
+      more: "See more opportunities",
+    },
+    pt: {
+      subject: "Encontramos novas publicacoes para voce na Travelgrin",
+      title: "Ja encontramos publicacoes que podem interessar voce",
+      intro: "Estamos avisando porque surgiram novas oportunidades relacionadas ao que voce nos contou.",
+      open: "Ver detalhes",
+      more: "Ver mais oportunidades",
+    },
+    it: {
+      subject: "Abbiamo trovato nuove pubblicazioni per te su Travelgrin",
+      title: "Abbiamo trovato nuove pubblicazioni che potrebbero interessarti",
+      intro: "Ti avvisiamo perche sono apparse nuove opportunita legate a cio che ci hai raccontato.",
+      open: "Vedi dettagli",
+      more: "Vedi piu opportunita",
+    },
+  } as const;
+  const txt = copy[locale];
+  const cards = params.matches
+    .slice(0, 6)
+    .map((match) => `
+      <div style="margin-top:18px;border:1px solid #dbeafe;border-radius:18px;padding:16px;background:#ffffff">
+        ${match.imageUrl && isAbsoluteUrl(String(match.imageUrl ?? "")) ? `<img src="${escapeHtml(String(match.imageUrl))}" alt="${escapeHtml(match.title)}" style="width:100%;max-height:220px;object-fit:cover;border-radius:14px;border:1px solid #dbeafe"/>` : ""}
+        <div style="font-size:19px;font-weight:700;color:#0f172a;margin-top:${match.imageUrl ? "14px" : "0"}">${escapeHtml(match.title)}</div>
+        ${match.country ? `<div style="font-size:13px;color:#475569;margin-top:6px">${escapeHtml(String(match.country))}</div>` : ""}
+        ${match.priceLabel ? `<div style="font-size:14px;color:#0f766e;margin-top:6px;font-weight:600">${escapeHtml(String(match.priceLabel))}</div>` : ""}
+        ${match.description ? `<div style="font-size:14px;line-height:1.6;color:#334155;margin-top:10px">${escapeHtml(String(match.description)).slice(0, 280)}</div>` : ""}
+        <div style="margin-top:12px">
+          <a href="${escapeHtml(String(match.detailUrl))}" style="display:inline-block;background:#0ea5b7;color:#fff;text-decoration:none;padding:10px 14px;border-radius:10px;font-weight:700">${txt.open}</a>
+        </div>
+      </div>
+    `)
+    .join("");
+  const moreHtml = params.moreUrl && isAbsoluteUrl(String(params.moreUrl ?? "")) && Number(params.totalMatches ?? 0) > 6
+    ? `<div style="margin-top:22px"><a href="${escapeHtml(String(params.moreUrl))}" style="display:inline-block;background:#1d4ed8;color:#fff;text-decoration:none;padding:12px 16px;border-radius:12px;font-weight:700">${txt.more}</a></div>`
+    : "";
+
+  await sendEmail({
+    to: params.email,
+    subject: txt.subject,
+    html: `
+      <div style="font-family:Arial,sans-serif;max-width:700px;margin:0 auto;padding:24px;color:#0f172a">
+        <div style="font-size:28px;font-weight:700;color:#0f172a;margin-bottom:20px">TravelGrin</div>
+        <h1 style="font-size:26px;margin:0 0 10px">${txt.title}</h1>
+        <p style="font-size:15px;line-height:1.6;margin:0 0 18px">${txt.intro}</p>
+        ${cards}
+        ${moreHtml}
+      </div>
+    `,
+  });
 }
