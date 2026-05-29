@@ -30,9 +30,41 @@ export function getAllowedAdminEmails() {
 }
 
 export function getAdminMailFrom() {
-  return process.env.ADMIN_MAIL_FROM?.trim() || "TravelGrin <no-reply@travelgrin.com>";
+  return process.env.ADMIN_MAIL_FROM?.trim() || "TravelGrin <travelgrin@travelgrin.com>";
 }
 
 export function getResendApiKey() {
   return process.env.RESEND_API_KEY?.trim() || "";
+}
+
+export function getSmtpHost() {
+  return process.env.SMTP_HOST?.trim() || "";
+}
+
+export function getSmtpPort() {
+  const raw = String(process.env.SMTP_PORT ?? "").trim();
+  const parsed = Number(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 465;
+}
+
+export function isSmtpSecure() {
+  return normalizeBoolean(process.env.SMTP_SECURE, getSmtpPort() === 465);
+}
+
+export function getSmtpUser() {
+  return process.env.SMTP_USER?.trim() || "";
+}
+
+export function getSmtpPass() {
+  return process.env.SMTP_PASS?.trim() || "";
+}
+
+export function isSmtpConfigured() {
+  return Boolean(getSmtpHost() && getSmtpUser() && getSmtpPass());
+}
+
+export function getMailProvider() {
+  if (isSmtpConfigured()) return "smtp";
+  if (getResendApiKey()) return "resend";
+  return "none";
 }
