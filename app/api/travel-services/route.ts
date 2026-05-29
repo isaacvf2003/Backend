@@ -234,6 +234,8 @@ export async function POST(request: Request) {
       planCurrency: body.planCurrency ?? "USD",
       discountedPlanAmount: body.discountedPlanAmount ?? 0,
       acceptedTerms: body.acceptedTerms === true,
+      submittedViaPortal: body.submittedViaPortal === true,
+      portalOwnerEmail: String(body.portalOwnerEmail ?? body.email ?? "").trim().toLowerCase(),
       locale: body.locale ?? "es",
       approvedAt: null,
       expirationAt: explicitExpiration && !Number.isNaN(explicitExpiration.getTime())
