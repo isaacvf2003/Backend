@@ -1,0 +1,351 @@
+import crypto from "crypto";
+import jwt from "jsonwebtoken";
+import { cookies } from "next/headers";
+import { prisma } from "@/app/lib/prisma";
+
+const PORTAL_COOKIE_NAME = "tg_provider_portal";
+const MAGIC_LINK_MINUTES = 20;
+const SESSION_DAYS = 15;
+
+type ServiceSchema = {
+  typeCol: "typeForm" | "taxonomyType";
+  statusCol: "whatStop" | "status";
+  searchingCol: "whatSearching";
+};
+
+type PortalCookiePayload = {
+  email: string;
+  kind: "provider-portal";
+};
+
+function q(identifier: string) {
+  return `"${identifier.replace(/"/g, '""')}"`;
+}
+
+function normalizeEmail(value: string) {
+  return String(value ?? "").trim().toLowerCase();
+}
+
+function getPortalSecret() {
+  return process.env.PROVIDER_PORTAL_JWT_SECRET?.trim() || process.env.ADMIN_JWT_SECRET || "travelgrin-provider-portal-2026";
+}
+
+function getPortalCookieOptions() {
+  const sameSite = process.env.PROVIDER_PORTAL_COOKIE_SAME_SITE === "none" ? "none" : "lax";
+  const domain = process.env.PROVIDER_PORTAL_COOKIE_DOMAIN?.trim() || process.env.ADMIN_COOKIE_DOMAIN?.trim();
+  return {
+    httpOnly: true,
+    sameSite,
+    secure: process.env.NODE_ENV === "production" || sameSite === "none",
+    path: "/",
+    ...(domain ? { domain } : {}),
+  } as const;
+}
+
+export function getFrontendBaseUrl() {
+  const value = String(
+    process.env.FRONTEND_URL ??
+      process.env.NEXT_PUBLIC_SITE_URL ??
+      process.env.NEXT_PUBLIC_APP_URL ??
+      process.env.APP_URL ??
+      (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : "") ??
+      (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "") ??
+      "",
+  )
+    .trim()
+    .replace(/\/$/, "");
+  return value;
+}
+
+function hashMagicToken(token: string) {
+  return crypto.createHash("sha256").update(`${getPortalSecret()}:${token}`).digest("hex");
+}
+
+function parseExtraData(value: unknown): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(String(value ?? "{}"));
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function normalizePlanType(value: unknown) {
+  const raw = String(value ?? "basic_free").trim().toLowerCase();
+  if (raw === "featured") return "featured";
+  if (raw === "monthly" || raw === "featured_monthly") return "monthly";
+  return "basic_free";
+}
+
+function durationDaysForPlan(planType: string) {
+  if (planType === "featured") return 120;
+  if (planType === "monthly") return 30;
+  return 60;
+}
+
+function computeExpiryIso(extra: Record<string, unknown>, createdAt: Date | string | null | undefined) {
+  const explicit = String(extra.expirationAt ?? extra.featuredExpiresAt ?? "").trim();
+  if (explicit) {
+    const parsed = new Date(explicit);
+    if (!Number.isNaN(parsed.getTime())) return parsed.toISOString();
+  }
+  const approvedAt = String(extra.approvedAt ?? "").trim();
+  const base = approvedAt ? new Date(approvedAt) : createdAt ? new Date(createdAt) : null;
+  if (!base || Number.isNaN(base.getTime())) return null;
+  const planType = normalizePlanType(extra.publicationPlan);
+  const until = new Date(base);
+  until.setDate(until.getDate() + durationDaysForPlan(planType));
+  return until.toISOString();
+}
+
+async function detectServiceSchema(): Promise<ServiceSchema> {
+  try {
+    const cols = await prisma.$queryRaw<Array<{ column_name: string }>>`
+      SELECT column_name
+      FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'travel_services'
+    `;
+    const names = new Set(cols.map((c) => String(c.column_name)));
+    return {
+      typeCol: names.has("typeForm") ? "typeForm" : "taxonomyType",
+      statusCol: names.has("whatStop") ? "whatStop" : "status",
+      searchingCol: "whatSearching",
+    };
+  } catch {
+    return { typeCol: "typeForm", statusCol: "whatStop", searchingCol: "whatSearching" };
+  }
+}
+
+export async function ensureProviderPortalTables() {
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS provider_portal_magic_links (
+      id TEXT PRIMARY KEY,
+      email TEXT NOT NULL,
+      token_hash TEXT NOT NULL UNIQUE,
+      expires_at TIMESTAMPTZ NOT NULL,
+      used_at TIMESTAMPTZ NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    )
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE INDEX IF NOT EXISTS provider_portal_magic_links_email_idx
+    ON provider_portal_magic_links (email, created_at DESC)
+  `);
+}
+
+export async function portalEmailExists(email: string) {
+  const normalizedEmail = normalizeEmail(email);
+  if (!normalizedEmail) return false;
+
+  const services = await prisma.$queryRawUnsafe<Array<{ id: string }>>(
+    `SELECT id FROM travel_services WHERE LOWER(email) = $1 LIMIT 1`,
+    normalizedEmail,
+  );
+  if (services.length) return true;
+
+  const publications = await prisma.$queryRawUnsafe<Array<{ id: string }>>(
+    `
+      SELECT id
+      FROM publications
+      WHERE LOWER(COALESCE(fields->>'providerEmail', '')) = $1
+      LIMIT 1
+    `,
+    normalizedEmail,
+  );
+  return publications.length > 0;
+}
+
+export async function createProviderPortalMagicLink(email: string) {
+  await ensureProviderPortalTables();
+  const normalizedEmail = normalizeEmail(email);
+  const recent = await prisma.$queryRawUnsafe<Array<{ id: string }>>(
+    `
+      SELECT id
+      FROM provider_portal_magic_links
+      WHERE email = $1
+        AND used_at IS NULL
+        AND expires_at > NOW()
+        AND created_at > NOW() - INTERVAL '2 minutes'
+      LIMIT 1
+    `,
+    normalizedEmail,
+  );
+  if (recent.length) {
+    return { throttled: true, link: "" };
+  }
+
+  const rawToken = crypto.randomBytes(32).toString("base64url");
+  const tokenHash = hashMagicToken(rawToken);
+  const expiresAt = new Date(Date.now() + MAGIC_LINK_MINUTES * 60 * 1000);
+  await prisma.$executeRawUnsafe(
+    `
+      INSERT INTO provider_portal_magic_links (id, email, token_hash, expires_at, created_at, updated_at)
+      VALUES ($1, $2, $3, $4::timestamptz, NOW(), NOW())
+    `,
+    crypto.randomUUID(),
+    normalizedEmail,
+    tokenHash,
+    expiresAt.toISOString(),
+  );
+
+  const baseUrl = getFrontendBaseUrl();
+  const link = `${baseUrl}/api/provider-portal/verify?token=${encodeURIComponent(rawToken)}`;
+  return { throttled: false, link };
+}
+
+export async function consumeProviderPortalMagicLink(rawToken: string) {
+  await ensureProviderPortalTables();
+  const tokenHash = hashMagicToken(rawToken);
+  const rows = await prisma.$queryRawUnsafe<Array<{ email: string; expires_at: Date; used_at: Date | null }>>(
+    `
+      SELECT email, expires_at, used_at
+      FROM provider_portal_magic_links
+      WHERE token_hash = $1
+      LIMIT 1
+    `,
+    tokenHash,
+  );
+  const row = rows[0];
+  if (!row) return null;
+  if (row.used_at) return null;
+  const expiresAt = new Date(row.expires_at);
+  if (Number.isNaN(expiresAt.getTime()) || expiresAt.getTime() < Date.now()) return null;
+
+  await prisma.$executeRawUnsafe(
+    `
+      UPDATE provider_portal_magic_links
+      SET used_at = NOW(),
+          updated_at = NOW()
+      WHERE token_hash = $1
+    `,
+    tokenHash,
+  );
+  return normalizeEmail(row.email);
+}
+
+export function signProviderPortalSession(email: string) {
+  return jwt.sign({ email: normalizeEmail(email), kind: "provider-portal" } satisfies PortalCookiePayload, getPortalSecret(), {
+    expiresIn: `${SESSION_DAYS}d`,
+  });
+}
+
+export function verifyProviderPortalSession(token: string) {
+  try {
+    return jwt.verify(token, getPortalSecret()) as PortalCookiePayload;
+  } catch {
+    return null;
+  }
+}
+
+export async function getProviderPortalSession() {
+  const cookieStore = await cookies();
+  const token = cookieStore.get(PORTAL_COOKIE_NAME)?.value;
+  if (!token) return null;
+  return verifyProviderPortalSession(token);
+}
+
+export function getProviderPortalCookieName() {
+  return PORTAL_COOKIE_NAME;
+}
+
+export function getProviderPortalCookieOptions() {
+  return getPortalCookieOptions();
+}
+
+export async function getProviderPortalDashboard(email: string) {
+  const normalizedEmail = normalizeEmail(email);
+  const schema = await detectServiceSchema();
+  const rows = await prisma.$queryRawUnsafe<Array<Record<string, unknown>>>(
+    `
+      SELECT
+        id,
+        email,
+        ${q(schema.typeCol)} AS "taxonomyType",
+        ${q(schema.statusCol)} AS "status",
+        ${q(schema.searchingCol)} AS "whatSearching",
+        ${q("destinationCountry")} AS "destinationCountry",
+        category,
+        ${q("createdAt")} AS "createdAt",
+        ${q("updatedAt")} AS "updatedAt"
+      FROM travel_services
+      WHERE LOWER(email) = $1
+      ORDER BY ${q("createdAt")} DESC
+      LIMIT 500
+    `,
+    normalizedEmail,
+  );
+
+  const publications = await prisma.$queryRawUnsafe<Array<Record<string, unknown>>>(
+    `
+      SELECT
+        id,
+        title,
+        status,
+        featured,
+        country,
+        city,
+        expiration,
+        ${q("createdAt")} AS "createdAt",
+        ${q("updatedAt")} AS "updatedAt"
+      FROM publications
+      WHERE LOWER(COALESCE(fields->>'providerEmail', '')) = $1
+      ORDER BY ${q("createdAt")} DESC
+      LIMIT 500
+    `,
+    normalizedEmail,
+  );
+
+  const submissionItems = rows.map((row) => {
+    const extra = parseExtraData(row.whatSearching);
+    const planType = normalizePlanType(extra.publicationPlan);
+    const createdAt = row.createdAt ? new Date(String(row.createdAt)).toISOString() : null;
+    const expiryIso = computeExpiryIso(extra, createdAt);
+    return {
+      id: String(row.id ?? ""),
+      email: String(row.email ?? normalizedEmail),
+      taxonomyType: String(row.taxonomyType ?? ""),
+      status: String(row.status ?? ""),
+      createdAt,
+      updatedAt: row.updatedAt ? new Date(String(row.updatedAt)).toISOString() : null,
+      destinationCountry: String(row.destinationCountry ?? ""),
+      profileName: String(extra.name ?? ""),
+      planType,
+      paymentStatus: String(extra.paymentStatus ?? ""),
+      paymentType: String(extra.paymentType ?? ""),
+      approvedAt: String(extra.approvedAt ?? ""),
+      expirationAt: expiryIso,
+      category: Array.isArray(extra.category) ? extra.category : [],
+      submittedViaPortal: Boolean(extra.submittedViaPortal),
+    };
+  });
+
+  const publicationItems = publications.map((row) => ({
+    id: String(row.id ?? ""),
+    title: String(row.title ?? ""),
+    status: String(row.status ?? ""),
+    featured: Boolean(row.featured),
+    country: String(row.country ?? ""),
+    city: String(row.city ?? ""),
+    createdAt: row.createdAt ? new Date(String(row.createdAt)).toISOString() : null,
+    updatedAt: row.updatedAt ? new Date(String(row.updatedAt)).toISOString() : null,
+    expiration: row.expiration ? new Date(String(row.expiration)).toISOString() : null,
+  }));
+
+  const stats = {
+    submissions: submissionItems.length,
+    publications: publicationItems.length,
+    pending: submissionItems.filter((item) => String(item.status).toLowerCase() === "pendiente").length,
+    approved: submissionItems.filter((item) => ["aprobado", "approved", "active"].includes(String(item.status).toLowerCase())).length,
+    freePlan: submissionItems.filter((item) => item.planType === "basic_free").length,
+    featuredPlan: submissionItems.filter((item) => item.planType === "featured").length,
+    monthlyPlan: submissionItems.filter((item) => item.planType === "monthly").length,
+  };
+
+  return {
+    email: normalizedEmail,
+    stats,
+    submissions: submissionItems,
+    publications: publicationItems,
+  };
+}

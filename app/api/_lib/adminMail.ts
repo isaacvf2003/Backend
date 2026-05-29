@@ -277,3 +277,58 @@ export async function sendTravelServiceExpiryReminderEmail(params: {
     `,
   }).catch(() => null);
 }
+
+export async function sendProviderPortalMagicLinkEmail(params: {
+  email: string;
+  locale?: string | null;
+  magicLink: string;
+}) {
+  const locale = normalizeLocale(params.locale);
+  const copy = {
+    es: {
+      subject: "Acceso seguro a tu mini panel de TravelGrin",
+      intro: "Te compartimos un acceso seguro para entrar a tu mini panel.",
+      cta: "Entrar al mini panel",
+      details: "Este enlace es personal, vence en 20 minutos y solo puede usarse una vez.",
+      session: "Después de entrar, tu sesión quedará activa durante 15 días en este dispositivo.",
+    },
+    en: {
+      subject: "Secure access to your TravelGrin mini panel",
+      intro: "Here is your secure access link to enter your mini panel.",
+      cta: "Open mini panel",
+      details: "This personal link expires in 20 minutes and can only be used once.",
+      session: "After signing in, your session will stay active for 15 days on this device.",
+    },
+    pt: {
+      subject: "Acesso seguro ao seu mini painel da TravelGrin",
+      intro: "Aqui está seu link seguro para entrar no mini painel.",
+      cta: "Entrar no mini painel",
+      details: "Este link pessoal expira em 20 minutos e só pode ser usado uma vez.",
+      session: "Depois de entrar, sua sessão ficará ativa por 15 dias neste dispositivo.",
+    },
+    it: {
+      subject: "Accesso sicuro al tuo mini pannello TravelGrin",
+      intro: "Ti condividiamo il link sicuro per entrare nel tuo mini pannello.",
+      cta: "Apri il mini pannello",
+      details: "Questo link personale scade in 20 minuti e può essere usato una sola volta.",
+      session: "Dopo l'accesso, la sessione resterà attiva per 15 giorni su questo dispositivo.",
+    },
+  } as const;
+
+  const txt = copy[locale];
+
+  await sendEmail({
+    to: params.email,
+    subject: txt.subject,
+    html: `
+      <div style="font-family:Arial,sans-serif;max-width:640px;margin:0 auto;padding:24px;color:#0f172a">
+        <div style="font-size:28px;font-weight:700;color:#0f172a;margin-bottom:20px">TravelGrin</div>
+        <p style="font-size:16px;line-height:1.5;margin:0 0 12px">${greetingByHour(locale)},</p>
+        <p style="font-size:15px;line-height:1.5;margin:0 0 18px">${txt.intro}</p>
+        <a href="${params.magicLink}" style="display:inline-block;background:#0ea5b7;color:#fff;text-decoration:none;padding:12px 18px;border-radius:12px;font-weight:700">${txt.cta}</a>
+        <p style="font-size:14px;line-height:1.5;margin:18px 0 0;color:#475569">${txt.details}</p>
+        <p style="font-size:14px;line-height:1.5;margin:8px 0 0;color:#475569">${txt.session}</p>
+      </div>
+    `,
+  }).catch(() => null);
+}
