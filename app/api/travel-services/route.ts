@@ -297,6 +297,7 @@ export async function POST(request: Request) {
       await sendTravelServiceReceivedEmail({
         email: String(body.email).trim(),
         locale: String(body.locale ?? "es"),
+        recipientName: String(body.name ?? "").trim(),
       }).catch(() => null);
     }
 

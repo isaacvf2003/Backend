@@ -156,6 +156,25 @@ export async function portalEmailExists(email: string) {
   return publications.length > 0;
 }
 
+export async function getProviderPortalProfileName(email: string) {
+  const normalizedEmail = normalizeEmail(email);
+  if (!normalizedEmail) return "";
+
+  const rows = await prisma.$queryRawUnsafe<Array<{ whatSearching: string | null }>>(
+    `
+      SELECT ${q("whatSearching")} AS "whatSearching"
+      FROM travel_services
+      WHERE LOWER(email) = $1
+      ORDER BY ${q("createdAt")} DESC
+      LIMIT 1
+    `,
+    normalizedEmail,
+  );
+
+  const extra = parseExtraData(rows[0]?.whatSearching);
+  return String(extra.name ?? "").trim();
+}
+
 export async function createProviderPortalMagicLink(email: string) {
   await ensureProviderPortalTables();
   const normalizedEmail = normalizeEmail(email);

@@ -1,6 +1,7 @@
 type CreateFeaturedCheckoutInput = {
   checkoutUrl?: string | null;
   serviceId?: string;
+  externalReference?: string;
   country?: string;
   currency: string;
   amount: number;
@@ -64,16 +65,17 @@ export async function createDlocalGoFeaturedCheckout(input: CreateFeaturedChecko
   const endpoint = `${apiBase}${checkoutPath.startsWith("/") ? checkoutPath : `/${checkoutPath}`}`;
   const payload = {
     merchant_id: merchantId,
-    external_reference: input.serviceId || undefined,
+    external_reference: input.externalReference || input.serviceId || undefined,
     country: input.country || undefined,
     currency: input.currency,
     amount: input.amount,
     promo_code: input.promoCode || undefined,
     customer_email: input.email || undefined,
     title: input.title || "Plan destacado Travelgrin",
-    description: input.description || "Suscripcion mensual plan destacado",
+    description: input.description || "Pago unico de publicacion destacada",
     metadata: {
       serviceId: input.serviceId || null,
+      externalReference: input.externalReference || null,
       country: input.country || null,
     },
     success_url: input.successUrl || undefined,

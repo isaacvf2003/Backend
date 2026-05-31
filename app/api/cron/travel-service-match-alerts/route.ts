@@ -254,6 +254,7 @@ export async function GET(req: Request) {
       await sendTravelInterestMatchesEmail({
         email,
         locale,
+        recipientName: String(extra.name ?? "").trim(),
         totalMatches: matches.length,
         moreUrl,
         matches: matches.slice(0, 6).map((publication: any) => ({

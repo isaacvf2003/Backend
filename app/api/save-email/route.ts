@@ -24,6 +24,7 @@ export async function POST(request: Request) {
     const body = await request.json();
     const email = normalizeEmail(body?.email);
     const locale = String(body?.locale ?? "es");
+    const recipientName = String(body?.name ?? "").trim();
     const source = String(body?.source ?? "newsletter").trim().toLowerCase();
     const planItems = Array.isArray(body?.items) ? (body.items as PlanMailItem[]) : [];
 
@@ -41,6 +42,7 @@ export async function POST(request: Request) {
       await sendMiPlanEmail({
         email,
         locale,
+        recipientName,
         items: planItems.map((item) => ({
           title: String(item?.title ?? "").trim(),
           priceLabel: item?.priceLabel ?? "",

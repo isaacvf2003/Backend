@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { ensureSameOriginRequest } from "@/app/api/_lib/auth";
 import { sendProviderPortalMagicLinkEmail } from "@/app/api/_lib/adminMail";
-import { createProviderPortalMagicLink, portalEmailExists } from "@/app/api/_lib/providerPortal";
+import { createProviderPortalMagicLink, getProviderPortalProfileName, portalEmailExists } from "@/app/api/_lib/providerPortal";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -21,7 +21,8 @@ export async function POST(req: Request) {
     if (exists) {
       const result = await createProviderPortalMagicLink(email);
       if (!result.throttled && result.link) {
-        await sendProviderPortalMagicLinkEmail({ email, locale, magicLink: result.link });
+        const recipientName = await getProviderPortalProfileName(email).catch(() => "");
+        await sendProviderPortalMagicLinkEmail({ email, locale, magicLink: result.link, recipientName });
       }
     }
 
@@ -36,4 +37,3 @@ export async function POST(req: Request) {
     );
   }
 }
-

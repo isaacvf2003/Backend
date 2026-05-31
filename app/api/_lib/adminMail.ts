@@ -66,6 +66,62 @@ function periodLabel(period: string | null | undefined, locale: Locale) {
   return labels[locale][key as keyof typeof labels.es] ?? labels[locale].month;
 }
 
+function getFrontendBaseUrl() {
+  return String(
+    process.env.FRONTEND_URL ??
+      process.env.NEXT_PUBLIC_SITE_URL ??
+      process.env.NEXT_PUBLIC_APP_URL ??
+      process.env.APP_URL ??
+      (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : "") ??
+      (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "") ??
+      "",
+  )
+    .trim()
+    .replace(/\/$/, "");
+}
+
+function getBrandLogoUrl() {
+  const baseUrl = getFrontendBaseUrl();
+  if (!baseUrl) return "";
+  return `${baseUrl}/logo-green.png`;
+}
+
+function renderEmailShell(params: {
+  locale: Locale;
+  title: string;
+  intro?: string;
+  recipientName?: string | null;
+  bodyHtml: string;
+}) {
+  const greeting = greetingByHour(params.locale);
+  const safeTitle = escapeHtml(params.title);
+  const safeIntro = params.intro ? escapeHtml(params.intro) : "";
+  const person = String(params.recipientName ?? "").trim();
+  const logoUrl = getBrandLogoUrl();
+
+  return `
+    <div style="margin:0;padding:32px 16px;background:#f4f8fb;font-family:Arial,sans-serif;color:#0f172a">
+      <div style="max-width:720px;margin:0 auto">
+        <div style="overflow:hidden;border-radius:28px;border:1px solid #dbe7f0;background:#ffffff;box-shadow:0 26px 60px rgba(15,23,42,0.12)">
+          <div style="background:linear-gradient(135deg,#19c6c2 0%,#1f54c6 100%);padding:28px 28px 26px">
+            ${
+              logoUrl
+                ? `<img src="${escapeHtml(logoUrl)}" alt="TravelGrin" style="display:block;width:168px;max-width:100%;height:auto"/>`
+                : `<div style="font-size:34px;font-weight:800;color:#ffffff;letter-spacing:-0.02em">TravelGrin</div>`
+            }
+          </div>
+          <div style="padding:30px 28px 32px">
+            <div style="font-size:15px;line-height:1.6;color:#334155;margin:0 0 12px">${escapeHtml(greeting)}${person ? `, ${escapeHtml(person)}` : ""}.</div>
+            <h1 style="margin:0 0 12px;font-size:31px;line-height:1.12;color:#0f172a;letter-spacing:-0.03em">${safeTitle}</h1>
+            ${safeIntro ? `<p style="margin:0 0 22px;font-size:15px;line-height:1.7;color:#475569">${safeIntro}</p>` : ""}
+            ${params.bodyHtml}
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 async function sendEmail(params: { to: string; subject: string; html: string }) {
   const provider = getMailProvider();
 
@@ -116,20 +172,24 @@ export async function sendAdminPasswordResetCode(params: { email: string; code: 
   await sendEmail({
     to: params.email,
     subject: "Codigo para cambiar tu contrasena de TravelGrin",
-    html: `
-      <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;color:#0f172a">
-        <div style="font-size:28px;font-weight:700;color:#0f172a;margin-bottom:20px">TravelGrin</div>
-        <h1 style="font-size:24px;margin:0 0 12px">Cambio de contrasena</h1>
-        <p style="font-size:16px;line-height:1.5;margin:0 0 12px">Recibimos una solicitud para cambiar la contrasena del panel admin.</p>
-        <p style="font-size:16px;line-height:1.5;margin:0 0 16px">Tu codigo de verificacion es:</p>
-        <div style="font-size:32px;font-weight:700;letter-spacing:8px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:16px;padding:18px;text-align:center;margin-bottom:18px">${params.code}</div>
-        <p style="font-size:14px;line-height:1.5;color:#475569">El codigo vence en 15 minutos. Si no solicitaste este cambio, ignora este mensaje.</p>
-      </div>
-    `,
+    html: renderEmailShell({
+      locale: "es",
+      title: "Cambio de contrasena",
+      intro: "Recibimos una solicitud para cambiar la contrasena del panel admin.",
+      bodyHtml: `
+        <p style="margin:0 0 14px;font-size:16px;line-height:1.7;color:#334155">Tu codigo de verificacion es:</p>
+        <div style="font-size:32px;font-weight:700;letter-spacing:8px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:18px;padding:18px;text-align:center;margin-bottom:18px">${escapeHtml(params.code)}</div>
+        <p style="margin:0;font-size:14px;line-height:1.7;color:#64748b">El codigo vence en 15 minutos. Si no solicitaste este cambio, ignora este mensaje.</p>
+      `,
+    }),
   });
 }
 
-export async function sendTravelServiceReceivedEmail(params: { email: string; locale?: string | null }) {
+export async function sendTravelServiceReceivedEmail(params: {
+  email: string;
+  locale?: string | null;
+  recipientName?: string | null;
+}) {
   const locale = normalizeLocale(params.locale);
   const subjectMap = {
     es: "Recibimos tu formulario en TravelGrin",
@@ -147,13 +207,12 @@ export async function sendTravelServiceReceivedEmail(params: { email: string; lo
   await sendEmail({
     to: params.email,
     subject: subjectMap[locale],
-    html: `
-      <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;color:#0f172a">
-        <div style="font-size:28px;font-weight:700;color:#0f172a;margin-bottom:20px">TravelGrin</div>
-        <p style="font-size:16px;line-height:1.5;margin:0 0 12px">${greetingByHour(locale)},</p>
-        <p style="font-size:16px;line-height:1.5;margin:0">${messageMap[locale]}</p>
-      </div>
-    `,
+    html: renderEmailShell({
+      locale,
+      title: subjectMap[locale],
+      recipientName: params.recipientName,
+      bodyHtml: `<p style="margin:0;font-size:16px;line-height:1.7;color:#334155">${escapeHtml(messageMap[locale])}</p>`,
+    }),
   });
 }
 
@@ -170,8 +229,6 @@ export async function sendTravelServiceStatusEmail(params: {
 }) {
   if (getMailProvider() === "none") return;
   const locale = normalizeLocale(params.locale);
-  const greeting = greetingByHour(locale);
-  const person = params.recipientName?.trim();
 
   const dictionary = {
     es: {
@@ -268,7 +325,19 @@ export async function sendTravelServiceStatusEmail(params: {
   await sendEmail({
     to: params.email,
     subject: txt.subject[params.status],
-    html: `<div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;padding:24px;color:#0f172a"><div style="font-size:28px;font-weight:700;color:#0f172a;margin-bottom:20px">TravelGrin</div><p style="font-size:16px;line-height:1.5;margin:0 0 12px">${greeting}${person ? `, ${person}` : ""}.</p><p style="font-size:15px;line-height:1.5;margin:0">${statusText}</p>${reasonBlock}${reapplyBlock}${optionsBlock}<p style="font-size:15px;line-height:1.5;margin:16px 0 0">${txt.thanks}</p><p style="font-size:15px;line-height:1.5;margin:10px 0 0">${txt.sign}</p></div>`,
+    html: renderEmailShell({
+      locale,
+      title: txt.subject[params.status],
+      recipientName: params.recipientName,
+      bodyHtml: `
+        <p style="margin:0;font-size:15px;line-height:1.7;color:#334155">${statusText}</p>
+        ${reasonBlock}
+        ${reapplyBlock}
+        ${optionsBlock}
+        <p style="font-size:15px;line-height:1.7;margin:18px 0 0;color:#334155">${txt.thanks}</p>
+        <p style="font-size:15px;line-height:1.7;margin:8px 0 0;color:#334155">${txt.sign}</p>
+      `,
+    }),
   }).catch(() => null);
 }
 
@@ -306,6 +375,7 @@ export async function sendTravelServiceExpiryReminderEmail(params: {
   locale?: string | null;
   publicationName?: string | null;
   expirationIso: string;
+  recipientName?: string | null;
   keepFreeUrl: string;
   featuredOneTimeUrl: string;
   featuredMonthlyUrl: string;
@@ -327,18 +397,22 @@ export async function sendTravelServiceExpiryReminderEmail(params: {
   await sendEmail({
     to: params.email,
     subject: subjectMap[locale],
-    html: `
-      <div style="font-family:Arial,sans-serif;max-width:640px;margin:0 auto;padding:24px;color:#0f172a">
-        <h2 style="margin:0 0 12px">TravelGrin</h2>
-        <p style="margin:0 0 10px">Tu publicación ${params.publicationName ? `<strong>${params.publicationName}</strong>` : ""} está por caducar el ${new Date(params.expirationIso).toLocaleString("es-AR")}.</p>
-        <p style="margin:0 0 16px">Elegí cómo querés continuar:</p>
+    html: renderEmailShell({
+      locale,
+      title: subjectMap[locale],
+      recipientName: params.recipientName,
+      bodyHtml: `
+        <p style="margin:0 0 16px;font-size:15px;line-height:1.7;color:#334155">
+          Tu publicacion ${params.publicationName ? `<strong>${escapeHtml(params.publicationName)}</strong>` : ""} esta por caducar el ${escapeHtml(new Date(params.expirationIso).toLocaleString("es-AR"))}.
+        </p>
+        <p style="margin:0 0 16px;font-size:15px;line-height:1.7;color:#334155">Elegi como queres continuar:</p>
         <div style="display:flex;gap:10px;flex-wrap:wrap">
-          <a href="${params.keepFreeUrl}" style="padding:10px 14px;border-radius:10px;background:#0ea5b7;color:#fff;text-decoration:none;font-weight:600">${label.free}</a>
-          <a href="${params.featuredOneTimeUrl}" style="padding:10px 14px;border-radius:10px;background:#1d4ed8;color:#fff;text-decoration:none;font-weight:600">${label.oneTime}</a>
-          <a href="${params.featuredMonthlyUrl}" style="padding:10px 14px;border-radius:10px;background:#7c3aed;color:#fff;text-decoration:none;font-weight:600">${label.monthly}</a>
+          <a href="${escapeHtml(params.keepFreeUrl)}" style="padding:10px 14px;border-radius:12px;background:#0ea5b7;color:#fff;text-decoration:none;font-weight:600">${label.free}</a>
+          <a href="${escapeHtml(params.featuredOneTimeUrl)}" style="padding:10px 14px;border-radius:12px;background:#1d4ed8;color:#fff;text-decoration:none;font-weight:600">${label.oneTime}</a>
+          <a href="${escapeHtml(params.featuredMonthlyUrl)}" style="padding:10px 14px;border-radius:12px;background:#7c3aed;color:#fff;text-decoration:none;font-weight:600">${label.monthly}</a>
         </div>
-      </div>
-    `,
+      `,
+    }),
   }).catch(() => null);
 }
 
@@ -346,6 +420,7 @@ export async function sendProviderPortalMagicLinkEmail(params: {
   email: string;
   locale?: string | null;
   magicLink: string;
+  recipientName?: string | null;
 }) {
   const locale = normalizeLocale(params.locale);
   const copy = {
@@ -384,22 +459,28 @@ export async function sendProviderPortalMagicLinkEmail(params: {
   await sendEmail({
     to: params.email,
     subject: txt.subject,
-    html: `
-      <div style="font-family:Arial,sans-serif;max-width:640px;margin:0 auto;padding:24px;color:#0f172a">
-        <div style="font-size:28px;font-weight:700;color:#0f172a;margin-bottom:20px">TravelGrin</div>
-        <p style="font-size:16px;line-height:1.5;margin:0 0 12px">${greetingByHour(locale)},</p>
-        <p style="font-size:15px;line-height:1.5;margin:0 0 18px">${txt.intro}</p>
-        <a href="${params.magicLink}" style="display:inline-block;background:#0ea5b7;color:#fff;text-decoration:none;padding:12px 18px;border-radius:12px;font-weight:700">${txt.cta}</a>
-        <p style="font-size:14px;line-height:1.5;margin:18px 0 0;color:#475569">${txt.details}</p>
-        <p style="font-size:14px;line-height:1.5;margin:8px 0 0;color:#475569">${txt.session}</p>
-      </div>
-    `,
+    html: renderEmailShell({
+      locale,
+      title: txt.subject,
+      recipientName: params.recipientName,
+      intro: txt.intro,
+      bodyHtml: `
+        <div style="margin-top:2px">
+          <a href="${escapeHtml(params.magicLink)}" style="display:inline-block;background:linear-gradient(135deg,#12bfc4 0%,#1f56c6 100%);color:#ffffff;text-decoration:none;padding:14px 20px;border-radius:14px;font-weight:700">${escapeHtml(txt.cta)}</a>
+        </div>
+        <div style="margin-top:18px;padding:16px 18px;border-radius:18px;background:#f8fbfd;border:1px solid #dceaf5;color:#475569">
+          <p style="margin:0;font-size:14px;line-height:1.7">${escapeHtml(txt.details)}</p>
+          <p style="margin:8px 0 0;font-size:14px;line-height:1.7">${escapeHtml(txt.session)}</p>
+        </div>
+      `,
+    }),
   }).catch(() => null);
 }
 
 export async function sendMiPlanEmail(params: {
   email: string;
   locale?: string | null;
+  recipientName?: string | null;
   items: Array<{
     title: string;
     priceLabel?: string | null;
@@ -492,20 +573,20 @@ export async function sendMiPlanEmail(params: {
   await sendEmail({
     to: params.email,
     subject: txt.subject,
-    html: `
-      <div style="font-family:Arial,sans-serif;max-width:700px;margin:0 auto;padding:24px;color:#0f172a">
-        <div style="font-size:28px;font-weight:700;color:#0f172a;margin-bottom:20px">TravelGrin</div>
-        <h1 style="font-size:26px;margin:0 0 10px">${txt.title}</h1>
-        <p style="font-size:15px;line-height:1.6;margin:0 0 18px">${txt.intro}</p>
-        ${cards}
-      </div>
-    `,
+    html: renderEmailShell({
+      locale,
+      title: txt.title,
+      intro: txt.intro,
+      recipientName: params.recipientName,
+      bodyHtml: cards,
+    }),
   });
 }
 
 export async function sendTravelInterestMatchesEmail(params: {
   email: string;
   locale?: string | null;
+  recipientName?: string | null;
   matches: Array<{
     title: string;
     description?: string | null;
@@ -571,14 +652,12 @@ export async function sendTravelInterestMatchesEmail(params: {
   await sendEmail({
     to: params.email,
     subject: txt.subject,
-    html: `
-      <div style="font-family:Arial,sans-serif;max-width:700px;margin:0 auto;padding:24px;color:#0f172a">
-        <div style="font-size:28px;font-weight:700;color:#0f172a;margin-bottom:20px">TravelGrin</div>
-        <h1 style="font-size:26px;margin:0 0 10px">${txt.title}</h1>
-        <p style="font-size:15px;line-height:1.6;margin:0 0 18px">${txt.intro}</p>
-        ${cards}
-        ${moreHtml}
-      </div>
-    `,
+    html: renderEmailShell({
+      locale,
+      title: txt.title,
+      intro: txt.intro,
+      recipientName: params.recipientName,
+      bodyHtml: `${cards}${moreHtml}`,
+    }),
   });
 }

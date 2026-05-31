@@ -106,6 +106,7 @@ export async function GET(req: Request) {
         locale,
         publicationName,
         expirationIso: expiresAt.toISOString(),
+        recipientName: String(extra.name ?? "").trim(),
         keepFreeUrl,
         featuredOneTimeUrl,
         featuredMonthlyUrl,
@@ -131,4 +132,3 @@ export async function GET(req: Request) {
     return NextResponse.json({ ok: false, error: error instanceof Error ? error.message : "unknown" }, { status: 500 });
   }
 }
-
