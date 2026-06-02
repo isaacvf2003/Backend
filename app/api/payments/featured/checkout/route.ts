@@ -66,12 +66,14 @@ export async function POST(req: Request) {
       cancelUrl,
       planType,
       providerCheckoutUrl: priceRule.providerCheckoutUrl ?? null,
+      providerResourceId: priceRule.providerResourceId ?? null,
+      providerRaw: priceRule.providerRaw ?? null,
     });
 
     await updateTravelServicePaymentByReference(pending.externalReference, {
       checkoutUrl: checkout.redirectUrl,
       status: "pending",
-      raw: { providerMode: checkout.providerMode, externalId: checkout.externalId ?? null },
+      raw: { providerMode: checkout.providerMode, externalId: checkout.externalId ?? null, providerRaw: checkout.raw ?? null },
     });
 
     await prisma.$executeRawUnsafe(

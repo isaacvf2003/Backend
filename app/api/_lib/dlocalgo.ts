@@ -1,6 +1,8 @@
 type CreateFeaturedCheckoutInput = {
   planType?: "featured_120d" | "featured_monthly";
   providerCheckoutUrl?: string | null;
+  providerResourceId?: string | null;
+  providerRaw?: unknown;
   serviceId?: string;
   externalReference?: string;
   country?: string;
@@ -38,6 +40,24 @@ type CreatePlanResourceResult = {
   providerCheckoutUrl: string | null;
   raw?: unknown;
 };
+
+function extractProviderCheckoutUrl(data: unknown) {
+  if (!data || typeof data !== "object") return null;
+  const source = data as Record<string, unknown>;
+  const candidates = [
+    source.checkout_url,
+    source.redirect_url,
+    source.payment_url,
+    source.subscribe_url,
+    source.url,
+    source.link,
+  ];
+  for (const candidate of candidates) {
+    const value = String(candidate ?? "").trim();
+    if (value) return value;
+  }
+  return null;
+}
 
 function withParams(baseUrl: string, params: Record<string, string | number | undefined | null>) {
   const url = new URL(baseUrl);
@@ -149,36 +169,57 @@ export async function createDlocalGoPlanResource(input: CreatePlanResourceInput)
     throw new Error(String(data?.error ?? data?.message ?? "Error creando recurso de precio/plan en dLocal Go."));
   }
 
-  const providerCheckoutUrl = String(
-    data?.checkout_url ??
-    data?.redirect_url ??
-    data?.payment_url ??
-    data?.url ??
-    data?.link ??
-    "",
-  ).trim() || null;
+  const providerCheckoutUrl = extractProviderCheckoutUrl(data);
 
   return {
     providerMode: "api",
     providerResourceId: data?.id ? String(data.id) : data?.plan_id ? String(data.plan_id) : null,
-    providerCheckoutUrl: providerCheckoutUrl ?? String(data?.subscribe_url ?? "").trim() || null,
+    providerCheckoutUrl,
     raw: data,
   };
 }
 
 export async function createDlocalGoFeaturedCheckout(input: CreateFeaturedCheckoutInput): Promise<CreateFeaturedCheckoutResult> {
   if (input.planType === "featured_monthly") {
-    const subscribeUrl = String(input.providerCheckoutUrl ?? "").trim();
+    const fallbackNotificationUrl = String(process.env.DLOCALGO_NOTIFICATION_URL ?? "").trim() || undefined;
+    const reusedCheckoutUrl =
+      String(input.providerCheckoutUrl ?? "").trim() ||
+      extractProviderCheckoutUrl(input.providerRaw) ||
+      "";
+
+    let subscribeUrl = reusedCheckoutUrl;
+    let providerExternalId = input.providerResourceId || input.externalReference || input.serviceId || null;
+    let raw: unknown = input.providerRaw ?? null;
+
     if (!subscribeUrl) {
-      throw new Error("No hay subscribeUrl de dLocal Go configurada para este plan mensual.");
+      const createdPlan = await createDlocalGoPlanResource({
+        planType: "featured_monthly",
+        country: input.country,
+        currency: input.currency,
+        amount: input.amount,
+        successUrl: input.successUrl,
+        backUrl: input.cancelUrl,
+        errorUrl: input.cancelUrl,
+        notificationUrl: fallbackNotificationUrl,
+      });
+      subscribeUrl = String(createdPlan.providerCheckoutUrl ?? "").trim();
+      providerExternalId = createdPlan.providerResourceId || providerExternalId;
+      raw = createdPlan.raw ?? raw;
+    }
+
+    if (!subscribeUrl) {
+      throw new Error("dLocal Go no devolvio un checkout para el plan mensual. Revisa el endpoint de suscripciones y las credenciales API.");
     }
     return {
       providerMode: "api",
       redirectUrl: withParams(subscribeUrl, {
         email: input.email,
         external_id: input.externalReference || input.serviceId,
+        service_id: input.serviceId,
+        plan_type: "featured_monthly",
       }),
-      externalId: input.externalReference || input.serviceId || null,
+      externalId: providerExternalId,
+      raw,
     };
   }
 
