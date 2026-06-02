@@ -1,5 +1,6 @@
 type CreateFeaturedCheckoutInput = {
-  checkoutUrl?: string | null;
+  planType?: "featured_120d" | "featured_monthly";
+  providerCheckoutUrl?: string | null;
   serviceId?: string;
   externalReference?: string;
   country?: string;
@@ -15,21 +16,24 @@ type CreateFeaturedCheckoutInput = {
 
 type CreatePlanResourceInput = {
   planType: "featured_120d" | "featured_monthly";
-  checkoutUrl?: string | null;
   country?: string | null;
   currency: string;
   amount: number;
+  successUrl?: string;
+  backUrl?: string;
+  errorUrl?: string;
+  notificationUrl?: string;
 };
 
 type CreateFeaturedCheckoutResult = {
   redirectUrl: string;
-  providerMode: "link" | "api";
+  providerMode: "api";
   externalId?: string | null;
   raw?: unknown;
 };
 
 type CreatePlanResourceResult = {
-  providerMode: "link" | "api";
+  providerMode: "api";
   providerResourceId: string | null;
   providerCheckoutUrl: string | null;
   raw?: unknown;
@@ -44,79 +48,99 @@ function withParams(baseUrl: string, params: Record<string, string | number | un
   return url.toString();
 }
 
-function getProviderMode() {
-  return String(process.env.DLOCALGO_PROVIDER_MODE ?? "link").trim().toLowerCase() === "api" ? "api" : "link";
-}
-
 function getApiBase() {
-  return String(process.env.DLOCALGO_API_BASE_URL ?? "").trim().replace(/\/$/, "");
+  return String(process.env.DLOCALGO_API_BASE_URL ?? "https://api-sbx.dlocalgo.com").trim().replace(/\/$/, "");
 }
 
-function buildEndpoint(pathValue: string) {
+function buildEndpoint(pathValue: string, fallbackPath = "") {
   const apiBase = getApiBase();
-  const endpointPath = String(pathValue ?? "").trim();
+  const endpointPath = String(pathValue ?? fallbackPath).trim();
   if (!apiBase || !endpointPath) return "";
   return `${apiBase}${endpointPath.startsWith("/") ? endpointPath : `/${endpointPath}`}`;
 }
 
-export async function createDlocalGoPlanResource(input: CreatePlanResourceInput): Promise<CreatePlanResourceResult> {
-  const mode = getProviderMode();
+function getAuthHeaders() {
+  const apiKey = String(process.env.DLOCALGO_API_KEY ?? "").trim();
+  const apiSecret = String(process.env.DLOCALGO_API_SECRET ?? "").trim();
+  if (!apiKey || !apiSecret) {
+    throw new Error("Faltan DLOCALGO_API_KEY o DLOCALGO_API_SECRET para operar con la API de dLocal Go.");
+  }
+  return {
+    "Content-Type": "application/json",
+    Authorization: `Bearer ${apiKey}:${apiSecret}`,
+  } as const;
+}
 
-  if (mode === "link") {
-    const checkoutUrl = String(input.checkoutUrl ?? "").trim();
-    if (!checkoutUrl) {
-      throw new Error("No hay checkoutUrl configurado para esta regla de precio.");
-    }
+function normalizeCountryCode(value?: string | null) {
+  const raw = String(value ?? "").trim();
+  if (!raw) return undefined;
+  const normalized = raw
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "");
+  const COUNTRY_CODE_MAP: Record<string, string> = {
+    argentina: "AR",
+    bolivia: "BO",
+    brasil: "BR",
+    brazil: "BR",
+    chile: "CL",
+    colombia: "CO",
+    "costa rica": "CR",
+    ecuador: "EC",
+    guatemala: "GT",
+    indonesia: "ID",
+    kenia: "KE",
+    kenya: "KE",
+    malasia: "MY",
+    malaysia: "MY",
+    mexico: "MX",
+    nigeria: "NG",
+    panama: "PA",
+    peru: "PE",
+    paraguay: "PY",
+    uruguay: "UY",
+  };
+  if (/^[A-Z]{2}$/.test(raw)) return raw.toUpperCase();
+  return COUNTRY_CODE_MAP[normalized];
+}
+
+export async function createDlocalGoPlanResource(input: CreatePlanResourceInput): Promise<CreatePlanResourceResult> {
+  if (input.planType !== "featured_monthly") {
     return {
-      providerMode: "link",
+      providerMode: "api",
       providerResourceId: null,
-      providerCheckoutUrl: checkoutUrl,
+      providerCheckoutUrl: null,
       raw: {
-        source: "manual_link",
+        source: "api_checkout_created_on_demand",
         planType: input.planType,
       },
     };
   }
 
-  const apiKey = String(process.env.DLOCALGO_API_KEY ?? "").trim();
-  const apiSecret = String(process.env.DLOCALGO_API_SECRET ?? "").trim();
-  const merchantId = String(process.env.DLOCALGO_MERCHANT_ID ?? "").trim();
-  const endpoint = buildEndpoint(
-    input.planType === "featured_monthly"
-      ? String(process.env.DLOCALGO_MONTHLY_PLAN_ENDPOINT ?? "")
-      : String(process.env.DLOCALGO_ONE_TIME_PLAN_ENDPOINT ?? ""),
-  );
-
-  if (!endpoint || !apiKey || !apiSecret || !merchantId) {
-    throw new Error("Faltan variables DLOCALGO_* para crear el recurso del plan en modo API.");
+  const endpoint = buildEndpoint(String(process.env.DLOCALGO_MONTHLY_PLAN_ENDPOINT ?? ""), "/v1/subscription/plan");
+  if (!endpoint) {
+    throw new Error("No se pudo construir el endpoint de dLocal Go para planes mensuales.");
   }
 
-  const isMonthly = input.planType === "featured_monthly";
+  const countryCode = normalizeCountryCode(input.country);
+  const currency = String(input.currency || "USD").trim().toUpperCase();
   const payload = {
-    merchant_id: merchantId,
-    type: isMonthly ? "subscription" : "one_time",
-    name: isMonthly ? "Travelgrin Plan mensual" : "Travelgrin Destacado 120 dias",
-    description: isMonthly
-      ? "Plan mensual destacado de Travelgrin"
-      : "Pago unico destacado de 120 dias en Travelgrin",
-    country: input.country || undefined,
-    currency: String(input.currency || "USD").trim().toUpperCase(),
+    name: countryCode ? `Travelgrin Mensual ${countryCode}` : "Travelgrin Plan mensual",
+    description: "Plan mensual destacado de Travelgrin",
+    country: countryCode,
+    currency,
     amount: Number(input.amount ?? 0),
-    interval: isMonthly ? "monthly" : undefined,
-    interval_count: isMonthly ? 1 : undefined,
-    metadata: {
-      planType: input.planType,
-      country: input.country || null,
-    },
+    frequency_type: "MONTHLY",
+    frequency_value: 1,
+    success_url: input.successUrl || undefined,
+    back_url: input.backUrl || undefined,
+    error_url: input.errorUrl || input.backUrl || undefined,
+    notification_url: input.notificationUrl || undefined,
   };
 
   const response = await fetch(endpoint, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Login": apiKey,
-      "X-Trans-Key": apiSecret,
-    },
+    headers: getAuthHeaders(),
     body: JSON.stringify(payload),
   });
 
@@ -137,72 +161,55 @@ export async function createDlocalGoPlanResource(input: CreatePlanResourceInput)
   return {
     providerMode: "api",
     providerResourceId: data?.id ? String(data.id) : data?.plan_id ? String(data.plan_id) : null,
-    providerCheckoutUrl,
+    providerCheckoutUrl: providerCheckoutUrl ?? String(data?.subscribe_url ?? "").trim() || null,
     raw: data,
   };
 }
 
 export async function createDlocalGoFeaturedCheckout(input: CreateFeaturedCheckoutInput): Promise<CreateFeaturedCheckoutResult> {
-  const mode = getProviderMode();
-
-  if (mode === "link") {
-    const checkoutUrl = String(input.checkoutUrl ?? "").trim();
-    if (!checkoutUrl) {
-      throw new Error("No hay checkoutUrl configurado para la regla de precio.");
+  if (input.planType === "featured_monthly") {
+    const subscribeUrl = String(input.providerCheckoutUrl ?? "").trim();
+    if (!subscribeUrl) {
+      throw new Error("No hay subscribeUrl de dLocal Go configurada para este plan mensual.");
     }
     return {
-      providerMode: "link",
-      redirectUrl: withParams(checkoutUrl, {
-        serviceId: input.serviceId,
-        country: input.country,
-        currency: input.currency,
-        amount: input.amount,
-        promoCode: input.promoCode,
-        success_url: input.successUrl,
-        cancel_url: input.cancelUrl,
-        return_url: input.successUrl,
+      providerMode: "api",
+      redirectUrl: withParams(subscribeUrl, {
+        email: input.email,
+        external_id: input.externalReference || input.serviceId,
       }),
+      externalId: input.externalReference || input.serviceId || null,
     };
   }
 
-  const apiBase = getApiBase();
-  const checkoutPath = String(process.env.DLOCALGO_CHECKOUT_ENDPOINT ?? "").trim();
-  const apiKey = String(process.env.DLOCALGO_API_KEY ?? "").trim();
-  const apiSecret = String(process.env.DLOCALGO_API_SECRET ?? "").trim();
-  const merchantId = String(process.env.DLOCALGO_MERCHANT_ID ?? "").trim();
-
-  if (!apiBase || !checkoutPath || !apiKey || !apiSecret || !merchantId) {
-    throw new Error("Faltan variables DLOCALGO_* para modo API.");
+  const endpoint = buildEndpoint(String(process.env.DLOCALGO_CHECKOUT_ENDPOINT ?? ""), "/v1/payments");
+  if (!endpoint) {
+    throw new Error("No se pudo construir el endpoint de pagos de dLocal Go.");
   }
 
-  const endpoint = `${apiBase}${checkoutPath.startsWith("/") ? checkoutPath : `/${checkoutPath}`}`;
+  const countryCode = normalizeCountryCode(input.country);
   const payload = {
-    merchant_id: merchantId,
-    external_reference: input.externalReference || input.serviceId || undefined,
-    country: input.country || undefined,
+    country: countryCode,
     currency: input.currency,
     amount: input.amount,
-    promo_code: input.promoCode || undefined,
-    customer_email: input.email || undefined,
-    title: input.title || "Plan destacado Travelgrin",
-    description: input.description || "Pago unico de publicacion destacada",
-    metadata: {
-      serviceId: input.serviceId || null,
-      externalReference: input.externalReference || null,
-      country: input.country || null,
-    },
+    order_id: input.externalReference || input.serviceId || undefined,
+    payer: input.email ? { email: input.email } : undefined,
+    description: input.description || input.title || "Pago unico de publicacion destacada por 120 dias",
     success_url: input.successUrl || undefined,
-    cancel_url: input.cancelUrl || undefined,
-    return_url: input.successUrl || undefined,
+    back_url: input.cancelUrl || undefined,
+    notification_url: String(process.env.DLOCALGO_NOTIFICATION_URL ?? "").trim() || undefined,
+    expiration_type: "DAYS",
+    expiration_value: 5,
+    metadata: {
+      service_id: input.serviceId || null,
+      external_reference: input.externalReference || null,
+      plan_type: input.planType || "featured_120d",
+    },
   };
 
   const response = await fetch(endpoint, {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Login": apiKey,
-      "X-Trans-Key": apiSecret,
-    },
+    headers: getAuthHeaders(),
     body: JSON.stringify(payload),
   });
   const data = await response.json().catch(() => ({}));

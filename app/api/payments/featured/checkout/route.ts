@@ -53,7 +53,6 @@ export async function POST(req: Request) {
       : undefined;
 
     const checkout = await createDlocalGoFeaturedCheckout({
-      checkoutUrl: priceRule.providerCheckoutUrl ?? priceRule.checkoutUrl,
       serviceId,
       externalReference: pending.externalReference,
       country,
@@ -65,6 +64,8 @@ export async function POST(req: Request) {
       description: paymentType === "monthly" ? "Pago mensual de publicacion destacada" : "Pago unico de publicacion destacada por 120 dias",
       successUrl,
       cancelUrl,
+      planType,
+      providerCheckoutUrl: priceRule.providerCheckoutUrl ?? null,
     });
 
     await updateTravelServicePaymentByReference(pending.externalReference, {

@@ -46,8 +46,6 @@ export async function POST(req: Request) {
     const planType = normalizePlanTypeInput(body?.planType ?? "featured_120d");
     const currency = normalizeCurrency(String(body?.currency ?? "USD"));
     const amount = Number(body?.amount ?? 0);
-    const checkoutUrlRaw = String(body?.checkoutUrl ?? "").trim();
-    const checkoutUrl = checkoutUrlRaw || null;
     const isDefault = body?.isDefault === true || !country;
     const isActive = body?.isActive !== false;
 
@@ -57,7 +55,6 @@ export async function POST(req: Request) {
 
     const providerResource = await createDlocalGoPlanResource({
       planType,
-      checkoutUrl,
       country,
       currency,
       amount,
@@ -81,7 +78,7 @@ export async function POST(req: Request) {
       planType,
       currency,
       amount,
-      checkoutUrl,
+      null,
       providerResource.providerMode,
       providerResource.providerResourceId,
       providerResource.providerCheckoutUrl,
@@ -108,8 +105,6 @@ export async function PUT(req: Request) {
     const planType = normalizePlanTypeInput(body?.planType ?? "featured_120d");
     const currency = normalizeCurrency(String(body?.currency ?? "USD"));
     const amount = Number(body?.amount ?? 0);
-    const checkoutUrlRaw = String(body?.checkoutUrl ?? "").trim();
-    const checkoutUrl = checkoutUrlRaw || null;
     const isDefault = body?.isDefault === true || !country;
     const isActive = body?.isActive !== false;
 
@@ -119,7 +114,6 @@ export async function PUT(req: Request) {
 
     const providerResource = await createDlocalGoPlanResource({
       planType,
-      checkoutUrl,
       country,
       currency,
       amount,
@@ -150,7 +144,7 @@ export async function PUT(req: Request) {
       planType,
       currency,
       amount,
-      checkoutUrl,
+      null,
       providerResource.providerMode,
       providerResource.providerResourceId,
       providerResource.providerCheckoutUrl,
