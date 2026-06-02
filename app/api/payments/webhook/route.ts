@@ -34,16 +34,19 @@ export async function POST(req: Request) {
       paidAt: normalized === "paid" ? new Date() : null,
     });
 
-    const paymentRows = await prisma.$queryRawUnsafe<Array<{ service_id: string }>>(
-      `SELECT service_id FROM travel_service_payments WHERE external_reference = $1 LIMIT 1`,
+    const paymentRows = await prisma.$queryRawUnsafe<Array<{ service_id: string; payment_type: string | null; plan_type: string | null }>>(
+      `SELECT service_id, payment_type, plan_type FROM travel_service_payments WHERE external_reference = $1 LIMIT 1`,
       externalReference,
     );
     const serviceId = String(paymentRows[0]?.service_id ?? "").trim();
+    const paymentType = String(paymentRows[0]?.payment_type ?? "").trim().toLowerCase();
+    const planType = String(paymentRows[0]?.plan_type ?? "").trim().toLowerCase();
 
     if (serviceId) {
       if (normalized === "paid") {
         const until = new Date();
-        until.setDate(until.getDate() + 120);
+        const isMonthlyPlan = planType === "featured_monthly" || paymentType === "monthly";
+        until.setDate(until.getDate() + (isMonthlyPlan ? 30 : 120));
         await prisma.$executeRawUnsafe(
           `
             UPDATE travel_services
@@ -54,9 +57,11 @@ export async function POST(req: Request) {
           serviceId,
           JSON.stringify({
             paymentStatus: "paid",
+            paymentType: isMonthlyPlan ? "monthly" : "one_time",
+            planType: isMonthlyPlan ? "featured_monthly" : "featured_120d",
             featuredPaidAt: new Date().toISOString(),
             featuredExpiresAt: until.toISOString(),
-            publicationPlan: "featured",
+            publicationPlan: isMonthlyPlan ? "monthly" : "featured",
           }),
         );
       } else if (normalized === "failed") {
@@ -70,6 +75,8 @@ export async function POST(req: Request) {
           serviceId,
           JSON.stringify({
             paymentStatus: "failed",
+            paymentType: paymentType || "one_time",
+            planType: planType || "featured_120d",
           }),
         );
       }

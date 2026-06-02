@@ -8,6 +8,56 @@ export type TravelServicePaymentStatus =
   | "failed"
   | "cancelled";
 
+export type TravelServicePaymentRecord = {
+  id: string;
+  serviceId: string;
+  payerEmail: string | null;
+  provider: string;
+  paymentType: "one_time" | "monthly";
+  planType: "featured_120d" | "featured_monthly";
+  currency: string | null;
+  amount: number | null;
+  promoCode: string | null;
+  externalReference: string | null;
+  providerPaymentId: string | null;
+  checkoutUrl: string | null;
+  status: TravelServicePaymentStatus;
+  returnStatus: string | null;
+  raw: unknown | null;
+  paidAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+function mapTravelServicePayment(row: any): TravelServicePaymentRecord {
+  const paymentType = String(row.payment_type ?? "").trim().toLowerCase() === "monthly" ? "monthly" : "one_time";
+  const planType = String(row.plan_type ?? "").trim().toLowerCase() === "featured_monthly" ? "featured_monthly" : "featured_120d";
+  const statusRaw = String(row.status ?? "").trim().toLowerCase();
+  const status: TravelServicePaymentStatus = ["pending", "processing", "paid", "failed", "cancelled"].includes(statusRaw)
+    ? (statusRaw as TravelServicePaymentStatus)
+    : "pending";
+  return {
+    id: String(row.id),
+    serviceId: String(row.service_id),
+    payerEmail: row.payer_email ? String(row.payer_email) : null,
+    provider: String(row.provider ?? "dlocalgo"),
+    paymentType,
+    planType,
+    currency: row.currency ? String(row.currency) : null,
+    amount: row.amount === null || row.amount === undefined ? null : Number(row.amount),
+    promoCode: row.promo_code ? String(row.promo_code) : null,
+    externalReference: row.external_reference ? String(row.external_reference) : null,
+    providerPaymentId: row.provider_payment_id ? String(row.provider_payment_id) : null,
+    checkoutUrl: row.checkout_url ? String(row.checkout_url) : null,
+    status,
+    returnStatus: row.return_status ? String(row.return_status) : null,
+    raw: row.raw ?? null,
+    paidAt: row.paid_at ? new Date(row.paid_at).toISOString() : null,
+    createdAt: new Date(row.created_at).toISOString(),
+    updatedAt: new Date(row.updated_at).toISOString(),
+  };
+}
+
 export async function ensureTravelServicePaymentsTable() {
   await prisma.$executeRawUnsafe(`
     CREATE TABLE IF NOT EXISTS travel_service_payments (
@@ -134,3 +184,13 @@ export async function updateTravelServicePaymentByServiceId(
   );
 }
 
+export async function listTravelServicePayments() {
+  await ensureTravelServicePaymentsTable();
+  const rows = await prisma.$queryRawUnsafe<any[]>(`
+    SELECT id, service_id, payer_email, provider, payment_type, plan_type, currency, amount, promo_code,
+           external_reference, provider_payment_id, checkout_url, status, return_status, raw, paid_at, created_at, updated_at
+    FROM travel_service_payments
+    ORDER BY created_at DESC
+  `);
+  return rows.map(mapTravelServicePayment);
+}

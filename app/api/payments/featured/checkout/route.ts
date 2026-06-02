@@ -16,6 +16,12 @@ export async function POST(req: Request) {
     const amount = Number(body?.amount ?? 0);
     const requestedCurrency = String(body?.currency ?? "").trim().toUpperCase();
     const email = String(body?.email ?? "").trim();
+    const requestedPaymentType = String(body?.paymentType ?? "one_time").trim().toLowerCase();
+    const paymentType = requestedPaymentType === "monthly" ? "monthly" : "one_time";
+    const requestedPlanType = String(body?.planType ?? "").trim().toLowerCase();
+    const planType = requestedPlanType === "featured_monthly" || paymentType === "monthly"
+      ? "featured_monthly"
+      : "featured_120d";
     const frontendBase = String(
       process.env.FRONTEND_URL ??
       process.env.NEXT_PUBLIC_SITE_URL ??
@@ -24,7 +30,7 @@ export async function POST(req: Request) {
       "",
     ).trim().replace(/\/$/, "");
 
-    const priceRule = await resolveFeaturedPlanPriceByCountry(country);
+    const priceRule = await resolveFeaturedPlanPriceByCountry(country, planType);
     const finalCurrency = requestedCurrency || String(priceRule.currency ?? "USD");
     const finalAmount = Number.isFinite(amount) && amount > 0 ? amount : Number(priceRule.amount ?? 0);
 
@@ -34,8 +40,8 @@ export async function POST(req: Request) {
       amount: finalAmount,
       currency: finalCurrency,
       promoCode,
-      paymentType: "one_time",
-      planType: "featured_120d",
+      paymentType,
+      planType,
     });
 
     const safeServiceId = encodeURIComponent(serviceId || "");
@@ -47,7 +53,7 @@ export async function POST(req: Request) {
       : undefined;
 
     const checkout = await createDlocalGoFeaturedCheckout({
-      checkoutUrl: priceRule.checkoutUrl,
+      checkoutUrl: priceRule.providerCheckoutUrl ?? priceRule.checkoutUrl,
       serviceId,
       externalReference: pending.externalReference,
       country,
@@ -55,8 +61,8 @@ export async function POST(req: Request) {
       amount: finalAmount,
       promoCode,
       email,
-      title: "Travelgrin Publicacion Destacada",
-      description: "Pago unico de publicacion destacada",
+      title: paymentType === "monthly" ? "Travelgrin Plan mensual" : "Travelgrin Publicacion Destacada",
+      description: paymentType === "monthly" ? "Pago mensual de publicacion destacada" : "Pago unico de publicacion destacada por 120 dias",
       successUrl,
       cancelUrl,
     });
@@ -77,7 +83,8 @@ export async function POST(req: Request) {
       serviceId,
       JSON.stringify({
         paymentStatus: "pending",
-        paymentType: "one_time",
+        paymentType,
+        planType,
         featuredExternalReference: pending.externalReference,
         featuredCheckoutUrl: checkout.redirectUrl,
       }),

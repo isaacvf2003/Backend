@@ -336,6 +336,10 @@ export async function getProviderPortalDashboard(email: string) {
       expirationAt: expiryIso,
       category: Array.isArray(extra.category) ? extra.category : [],
       submittedViaPortal: Boolean(extra.submittedViaPortal),
+      requestKind: String(extra.requestKind ?? ""),
+      previousPlan: String(extra.previousPlan ?? ""),
+      requestedPlan: String(extra.requestedPlan ?? ""),
+      sourceServiceId: String(extra.sourceServiceId ?? ""),
     };
   });
 

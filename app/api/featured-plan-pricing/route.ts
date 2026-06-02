@@ -8,7 +8,8 @@ export async function GET(req: Request) {
   try {
     const url = new URL(req.url);
     const country = String(url.searchParams.get("country") ?? "").trim();
-    const item = await resolveFeaturedPlanPriceByCountry(country);
+    const planType = String(url.searchParams.get("planType") ?? "featured_120d").trim();
+    const item = await resolveFeaturedPlanPriceByCountry(country, planType);
     return NextResponse.json({ ok: true, item });
   } catch (error) {
     return NextResponse.json(

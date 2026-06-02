@@ -59,7 +59,7 @@ function parseExtraData(value: unknown): Record<string, unknown> {
 
 function shouldExposeInAdmin(extra: Record<string, unknown>) {
   const plan = String(extra.publicationPlan ?? "basic_free").trim().toLowerCase();
-  if (plan !== "featured") return true;
+  if (plan !== "featured" && plan !== "monthly") return true;
   const paymentStatus = String(extra.paymentStatus ?? "").trim().toLowerCase();
   return paymentStatus === "paid";
 }
@@ -130,6 +130,10 @@ export async function GET() {
         priceNegotiable: Boolean(extra.priceNegotiable),
         promoCode: String(extra.promoCode ?? ''),
         publicationPlan: String(extra.publicationPlan ?? ''),
+        requestKind: String(extra.requestKind ?? ''),
+        previousPlan: String(extra.previousPlan ?? ''),
+        requestedPlan: String(extra.requestedPlan ?? ''),
+        sourceServiceId: String(extra.sourceServiceId ?? ''),
         planAmount: Number(extra.planAmount ?? 0),
         planCurrency: String(extra.planCurrency ?? "USD"),
         discountedPlanAmount: Number(extra.discountedPlanAmount ?? 0),
@@ -161,7 +165,7 @@ export async function POST(request: Request) {
     const planAmount = Number.isFinite(rawPlanAmount) && rawPlanAmount > 0 ? rawPlanAmount : 0;
     let promoMeta: Record<string, unknown> | null = null;
 
-    if (publicationPlan === "featured" && requestedPromoCode) {
+    if ((publicationPlan === "featured" || publicationPlan === "monthly") && requestedPromoCode) {
       const promo = await findPromoCodeByCode(requestedPromoCode);
       if (!promo) {
         return NextResponse.json({ ok: false, error: "Codigo promocional invalido." }, { status: 400 });
@@ -230,6 +234,10 @@ export async function POST(request: Request) {
       category: body.category ?? [],
       typeProfile: body.typeProfile ?? [],
       publicationPlan,
+      requestKind: String(body.requestKind ?? "").trim(),
+      previousPlan: String(body.previousPlan ?? "").trim(),
+      requestedPlan: String(body.requestedPlan ?? "").trim(),
+      sourceServiceId: String(body.sourceServiceId ?? "").trim(),
       planAmount: body.planAmount ?? 0,
       planCurrency: body.planCurrency ?? "USD",
       discountedPlanAmount: body.discountedPlanAmount ?? 0,
@@ -272,7 +280,7 @@ export async function POST(request: Request) {
         String(body.website ?? ''),
       );
 
-      if (publicationPlan === "featured" && promoMeta && requestedPromoCode) {
+      if ((publicationPlan === "featured" || publicationPlan === "monthly") && promoMeta && requestedPromoCode) {
         await tx.$executeRawUnsafe(
           `
             UPDATE promo_codes
@@ -343,7 +351,7 @@ export async function PUT(request: Request) {
       const currentExpiry = currentExpiryRaw ? new Date(currentExpiryRaw) : null;
       if (!currentExpiry || Number.isNaN(currentExpiry.getTime())) {
         const plan = String(extra.publicationPlan ?? "basic_free").toLowerCase();
-        const days = plan === "featured" ? 120 : 60;
+        const days = plan === "featured" ? 120 : plan === "monthly" ? 30 : 60;
         const until = new Date();
         until.setDate(until.getDate() + days);
         extra.expirationAt = until.toISOString();

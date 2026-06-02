@@ -3,9 +3,14 @@ import { prisma } from "@/app/lib/prisma";
 export type FeaturedPlanPriceRule = {
   id: string;
   country: string | null;
+  planType: "featured_120d" | "featured_monthly";
   currency: "ARS" | "USD";
   amount: number;
   checkoutUrl: string | null;
+  providerMode: "link" | "api" | null;
+  providerResourceId: string | null;
+  providerCheckoutUrl: string | null;
+  providerRaw: unknown | null;
   isDefault: boolean;
   isActive: boolean;
   createdAt: string;
@@ -16,9 +21,14 @@ const TABLE_SQL = `
   CREATE TABLE IF NOT EXISTS featured_plan_prices (
     id TEXT PRIMARY KEY,
     country TEXT NULL,
+    plan_type TEXT NOT NULL DEFAULT 'featured_120d',
     currency TEXT NOT NULL,
     amount NUMERIC(12,2) NOT NULL,
     checkout_url TEXT NULL,
+    provider_mode TEXT NULL,
+    provider_resource_id TEXT NULL,
+    provider_checkout_url TEXT NULL,
+    provider_raw JSONB NULL,
     is_default BOOLEAN NOT NULL DEFAULT FALSE,
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -30,9 +40,14 @@ function mapRule(row: any): FeaturedPlanPriceRule {
   return {
     id: String(row.id),
     country: row.country ? String(row.country) : null,
+    planType: String(row.plan_type ?? "featured_120d").trim().toLowerCase() === "featured_monthly" ? "featured_monthly" : "featured_120d",
     currency: String(row.currency).toUpperCase() as "ARS" | "USD",
     amount: Number(row.amount ?? 0),
     checkoutUrl: row.checkout_url ? String(row.checkout_url) : null,
+    providerMode: row.provider_mode ? (String(row.provider_mode).trim().toLowerCase() === "api" ? "api" : "link") : null,
+    providerResourceId: row.provider_resource_id ? String(row.provider_resource_id) : null,
+    providerCheckoutUrl: row.provider_checkout_url ? String(row.provider_checkout_url) : null,
+    providerRaw: row.provider_raw ?? null,
     isDefault: Boolean(row.is_default),
     isActive: Boolean(row.is_active),
     createdAt: new Date(row.created_at).toISOString(),
@@ -59,24 +74,66 @@ export async function ensureFeaturedPlanPricesTable() {
     ALTER TABLE featured_plan_prices
     ADD COLUMN IF NOT EXISTS checkout_url TEXT NULL
   `);
+  await prisma.$executeRawUnsafe(`
+    ALTER TABLE featured_plan_prices
+    ADD COLUMN IF NOT EXISTS plan_type TEXT NOT NULL DEFAULT 'featured_120d'
+  `);
+  await prisma.$executeRawUnsafe(`
+    ALTER TABLE featured_plan_prices
+    ADD COLUMN IF NOT EXISTS provider_mode TEXT NULL
+  `);
+  await prisma.$executeRawUnsafe(`
+    ALTER TABLE featured_plan_prices
+    ADD COLUMN IF NOT EXISTS provider_resource_id TEXT NULL
+  `);
+  await prisma.$executeRawUnsafe(`
+    ALTER TABLE featured_plan_prices
+    ADD COLUMN IF NOT EXISTS provider_checkout_url TEXT NULL
+  `);
+  await prisma.$executeRawUnsafe(`
+    ALTER TABLE featured_plan_prices
+    ADD COLUMN IF NOT EXISTS provider_raw JSONB NULL
+  `);
 }
 
 export async function listFeaturedPlanPrices() {
   await ensureFeaturedPlanPricesTable();
   const rows = await prisma.$queryRawUnsafe<any[]>(`
-    SELECT id, country, currency, amount, checkout_url, is_default, is_active, created_at, updated_at
+    SELECT id, country, plan_type, currency, amount, checkout_url, provider_mode, provider_resource_id, provider_checkout_url, provider_raw, is_default, is_active, created_at, updated_at
     FROM featured_plan_prices
-    ORDER BY is_default DESC, country ASC NULLS LAST, created_at DESC
+    ORDER BY plan_type ASC, is_default DESC, country ASC NULLS LAST, created_at DESC
   `);
   return rows.map(mapRule);
 }
 
-export async function resolveFeaturedPlanPriceByCountry(country: string) {
+export function normalizePricePlanType(value: string) {
+  const normalized = String(value ?? "").trim().toLowerCase();
+  return normalized === "featured_monthly" ? "featured_monthly" : "featured_120d";
+}
+
+export async function resolveFeaturedPlanPriceByCountry(country: string, planType: string = "featured_120d") {
   const all = await listFeaturedPlanPrices();
+  const normalizedPlanType = normalizePricePlanType(planType);
+  const scoped = all.filter((item) => item.planType === normalizedPlanType);
   const normalized = normalizeCountry(country);
-  const exact = all.find((item) => item.isActive && item.country && !isGenericCountry(item.country) && normalizeCountry(item.country) === normalized);
+  const exact = scoped.find((item) => item.isActive && item.country && !isGenericCountry(item.country) && normalizeCountry(item.country) === normalized);
   if (exact) return exact;
-  const fallback = all.find((item) => item.isActive && (item.isDefault || isGenericCountry(item.country)));
+  const fallback = scoped.find((item) => item.isActive && (item.isDefault || isGenericCountry(item.country)));
   if (fallback) return fallback;
-  return { id: "fallback", country: null, currency: "USD" as const, amount: 0, isDefault: true, isActive: true, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+  return {
+    id: "fallback",
+    country: null,
+    planType: normalizedPlanType,
+    currency: "USD" as const,
+    amount: 0,
+    checkoutUrl: null,
+    providerMode: null,
+    providerResourceId: null,
+    providerCheckoutUrl: null,
+    providerRaw: null,
+    isDefault: true,
+    isActive: true,
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
 }
