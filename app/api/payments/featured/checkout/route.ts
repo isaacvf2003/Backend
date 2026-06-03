@@ -16,6 +16,15 @@ function parseJsonObject(value: unknown) {
   }
 }
 
+export async function GET() {
+  return NextResponse.json({
+    ok: true,
+    route: "backend-payments-featured-checkout",
+    version: "2026-06-03-api-pure",
+    mode: "dlocalgo-api-only",
+  });
+}
+
 export async function POST(req: Request) {
   try {
     const body = await req.json().catch(() => ({}));
