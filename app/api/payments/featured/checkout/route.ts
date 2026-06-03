@@ -7,6 +7,15 @@ import { prisma } from "@/app/lib/prisma";
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
+function parseJsonObject(value: unknown) {
+  try {
+    const parsed = JSON.parse(String(value ?? "{}"));
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+
 export async function POST(req: Request) {
   try {
     const body = await req.json().catch(() => ({}));
@@ -33,6 +42,14 @@ export async function POST(req: Request) {
     const priceRule = await resolveFeaturedPlanPriceByCountry(country, planType);
     const finalCurrency = requestedCurrency || String(priceRule.currency ?? "USD");
     const finalAmount = Number.isFinite(amount) && amount > 0 ? amount : Number(priceRule.amount ?? 0);
+    if (!Number.isFinite(finalAmount) || finalAmount <= 0) {
+      return NextResponse.json({ ok: false, error: "No hay precio activo configurado para este plan y pais." }, { status: 400 });
+    }
+    const serviceRows = await prisma.$queryRawUnsafe<Array<{ whatSearching: string | null }>>(
+      `SELECT "whatSearching" FROM travel_services WHERE id = $1 LIMIT 1`,
+      serviceId,
+    );
+    const serviceExtra = parseJsonObject(serviceRows[0]?.whatSearching);
 
     const pending = await createPendingTravelServicePayment({
       serviceId,
@@ -42,6 +59,10 @@ export async function POST(req: Request) {
       promoCode,
       paymentType,
       planType,
+      requestKind: String(serviceExtra.requestKind ?? "").trim() || undefined,
+      previousPlan: String(serviceExtra.previousPlan ?? "").trim() || undefined,
+      requestedPlan: String(serviceExtra.requestedPlan ?? "").trim() || undefined,
+      sourceServiceId: String(serviceExtra.sourceServiceId ?? "").trim() || undefined,
     });
 
     const safeServiceId = encodeURIComponent(serviceId || "");
@@ -65,15 +86,19 @@ export async function POST(req: Request) {
       successUrl,
       cancelUrl,
       planType,
-      providerCheckoutUrl: priceRule.providerCheckoutUrl ?? null,
-      providerResourceId: priceRule.providerResourceId ?? null,
-      providerRaw: priceRule.providerRaw ?? null,
     });
 
     await updateTravelServicePaymentByReference(pending.externalReference, {
+      providerPaymentId: checkout.id,
+      merchantCheckoutToken: checkout.merchant_checkout_token,
       checkoutUrl: checkout.redirectUrl,
       status: "pending",
-      raw: { providerMode: checkout.providerMode, externalId: checkout.externalId ?? null, providerRaw: checkout.raw ?? null },
+      raw: {
+        providerMode: checkout.providerMode,
+        providerPaymentId: checkout.id,
+        merchantCheckoutToken: checkout.merchant_checkout_token,
+        providerRaw: checkout.raw ?? null,
+      },
     });
 
     await prisma.$executeRawUnsafe(
@@ -90,6 +115,10 @@ export async function POST(req: Request) {
         planType,
         featuredExternalReference: pending.externalReference,
         featuredCheckoutUrl: checkout.redirectUrl,
+        providerPaymentId: checkout.id,
+        merchantCheckoutToken: checkout.merchant_checkout_token,
+        planCurrency: finalCurrency,
+        planAmount: finalAmount,
       }),
     );
 
@@ -97,7 +126,7 @@ export async function POST(req: Request) {
       ok: true,
       redirectUrl: checkout.redirectUrl,
       providerMode: checkout.providerMode,
-      externalId: checkout.externalId ?? null,
+      externalId: checkout.id ?? null,
       externalReference: pending.externalReference,
     });
   } catch (error) {

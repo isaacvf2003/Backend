@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { randomUUID } from "crypto";
 import { prisma } from "@/app/lib/prisma";
 import { ensureFeaturedPlanPricesTable, listFeaturedPlanPrices, normalizePricePlanType } from "@/app/api/_lib/featuredPlanPricing";
-import { createDlocalGoPlanResource } from "@/app/api/_lib/dlocalgo";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -53,13 +52,6 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: "El precio debe ser mayor a 0." }, { status: 400 });
     }
 
-    const providerResource = await createDlocalGoPlanResource({
-      planType,
-      country,
-      currency,
-      amount,
-    });
-
     if (isDefault) {
       await prisma.$executeRawUnsafe(`UPDATE featured_plan_prices SET is_default = FALSE WHERE is_default = TRUE AND plan_type = $1`, planType);
     }
@@ -79,10 +71,10 @@ export async function POST(req: Request) {
       currency,
       amount,
       null,
-      providerResource.providerMode,
-      providerResource.providerResourceId,
-      providerResource.providerCheckoutUrl,
-      providerResource.raw ? JSON.stringify(providerResource.raw) : null,
+      "api",
+      null,
+      null,
+      null,
       isDefault,
       isActive,
     );
@@ -112,13 +104,6 @@ export async function PUT(req: Request) {
       return NextResponse.json({ ok: false, error: "El precio debe ser mayor a 0." }, { status: 400 });
     }
 
-    const providerResource = await createDlocalGoPlanResource({
-      planType,
-      country,
-      currency,
-      amount,
-    });
-
     if (isDefault) {
       await prisma.$executeRawUnsafe(`UPDATE featured_plan_prices SET is_default = FALSE WHERE is_default = TRUE AND plan_type = $1`, planType);
     }
@@ -145,10 +130,10 @@ export async function PUT(req: Request) {
       currency,
       amount,
       null,
-      providerResource.providerMode,
-      providerResource.providerResourceId,
-      providerResource.providerCheckoutUrl,
-      providerResource.raw ? JSON.stringify(providerResource.raw) : null,
+      "api",
+      null,
+      null,
+      null,
       isDefault,
       isActive,
       id,

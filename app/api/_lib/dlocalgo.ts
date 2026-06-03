@@ -1,8 +1,7 @@
+type SupportedPlanType = "featured_120d" | "featured_monthly";
+
 type CreateFeaturedCheckoutInput = {
-  planType?: "featured_120d" | "featured_monthly";
-  providerCheckoutUrl?: string | null;
-  providerResourceId?: string | null;
-  providerRaw?: unknown;
+  planType?: SupportedPlanType;
   serviceId?: string;
   externalReference?: string;
   country?: string;
@@ -16,65 +15,44 @@ type CreateFeaturedCheckoutInput = {
   cancelUrl?: string;
 };
 
-type CreatePlanResourceInput = {
-  planType: "featured_120d" | "featured_monthly";
-  country?: string | null;
-  currency: string;
-  amount: number;
-  successUrl?: string;
-  backUrl?: string;
-  errorUrl?: string;
-  notificationUrl?: string;
-};
-
 type CreateFeaturedCheckoutResult = {
   redirectUrl: string;
   providerMode: "api";
-  externalId?: string | null;
-  raw?: unknown;
+  id: string | null;
+  merchant_checkout_token: string | null;
+  raw: unknown;
 };
 
-type CreatePlanResourceResult = {
-  providerMode: "api";
-  providerResourceId: string | null;
-  providerCheckoutUrl: string | null;
-  raw?: unknown;
+type CreateRecurringChargeInput = {
+  serviceId?: string;
+  externalReference?: string;
+  country?: string;
+  currency: string;
+  amount: number;
+  email?: string;
+  title?: string;
+  description?: string;
 };
 
-function extractProviderCheckoutUrl(data: unknown) {
-  if (!data || typeof data !== "object") return null;
-  const source = data as Record<string, unknown>;
-  const candidates = [
-    source.checkout_url,
-    source.redirect_url,
-    source.payment_url,
-    source.subscribe_url,
-    source.url,
-    source.link,
-  ];
-  for (const candidate of candidates) {
-    const value = String(candidate ?? "").trim();
-    if (value) return value;
-  }
-  return null;
-}
-
-function withParams(baseUrl: string, params: Record<string, string | number | undefined | null>) {
-  const url = new URL(baseUrl);
-  for (const [key, value] of Object.entries(params)) {
-    if (value === undefined || value === null || String(value).trim() === "") continue;
-    url.searchParams.set(key, String(value));
-  }
-  return url.toString();
-}
+export type DlocalGoPaymentDetails = {
+  id: string | null;
+  status: string;
+  redirectUrl: string | null;
+  merchantCheckoutToken: string | null;
+  orderId: string | null;
+  country: string | null;
+  currency: string | null;
+  amount: number | null;
+  raw: unknown;
+};
 
 function getApiBase() {
   return String(process.env.DLOCALGO_API_BASE_URL ?? "https://api-sbx.dlocalgo.com").trim().replace(/\/$/, "");
 }
 
-function buildEndpoint(pathValue: string, fallbackPath = "") {
+function buildEndpoint(pathValue: string) {
   const apiBase = getApiBase();
-  const endpointPath = String(pathValue ?? fallbackPath).trim();
+  const endpointPath = String(pathValue ?? "").trim();
   if (!apiBase || !endpointPath) return "";
   return `${apiBase}${endpointPath.startsWith("/") ? endpointPath : `/${endpointPath}`}`;
 }
@@ -98,7 +76,7 @@ function normalizeCountryCode(value?: string | null) {
     .toLowerCase()
     .normalize("NFD")
     .replace(/\p{Diacritic}/gu, "");
-  const COUNTRY_CODE_MAP: Record<string, string> = {
+  const countryCodeMap: Record<string, string> = {
     argentina: "AR",
     bolivia: "BO",
     brasil: "BR",
@@ -121,157 +99,192 @@ function normalizeCountryCode(value?: string | null) {
     uruguay: "UY",
   };
   if (/^[A-Z]{2}$/.test(raw)) return raw.toUpperCase();
-  return COUNTRY_CODE_MAP[normalized];
+  return countryCodeMap[normalized];
 }
 
-export async function createDlocalGoPlanResource(input: CreatePlanResourceInput): Promise<CreatePlanResourceResult> {
-  if (input.planType !== "featured_monthly") {
-    return {
-      providerMode: "api",
-      providerResourceId: null,
-      providerCheckoutUrl: null,
-      raw: {
-        source: "api_checkout_created_on_demand",
-        planType: input.planType,
-      },
-    };
+function extractRedirectUrl(data: unknown) {
+  if (!data || typeof data !== "object") return null;
+  const source = data as Record<string, unknown>;
+  const candidates = [
+    source.redirect_url,
+    source.checkout_url,
+    source.payment_url,
+    source.subscribe_url,
+    source.url,
+    source.link,
+  ];
+  for (const candidate of candidates) {
+    const value = String(candidate ?? "").trim();
+    if (value) return value;
   }
+  return null;
+}
 
-  const endpoint = buildEndpoint(String(process.env.DLOCALGO_MONTHLY_PLAN_ENDPOINT ?? ""), "/v1/subscription/plan");
-  if (!endpoint) {
-    throw new Error("No se pudo construir el endpoint de dLocal Go para planes mensuales.");
+function extractMerchantCheckoutToken(data: unknown) {
+  if (!data || typeof data !== "object") return null;
+  const source = data as Record<string, unknown>;
+  const candidates = [
+    source.merchant_checkout_token,
+    source.checkout_token,
+    source.token,
+  ];
+  for (const candidate of candidates) {
+    const value = String(candidate ?? "").trim();
+    if (value) return value;
   }
+  return null;
+}
 
-  const countryCode = normalizeCountryCode(input.country);
-  const currency = String(input.currency || "USD").trim().toUpperCase();
-  const payload = {
-    name: countryCode ? `Travelgrin Mensual ${countryCode}` : "Travelgrin Plan mensual",
-    description: "Plan mensual destacado de Travelgrin",
-    country: countryCode,
-    currency,
-    amount: Number(input.amount ?? 0),
-    frequency_type: "MONTHLY",
-    frequency_value: 1,
-    success_url: input.successUrl || undefined,
-    back_url: input.backUrl || undefined,
-    error_url: input.errorUrl || input.backUrl || undefined,
-    notification_url: input.notificationUrl || undefined,
-  };
-
-  const response = await fetch(endpoint, {
-    method: "POST",
-    headers: getAuthHeaders(),
-    body: JSON.stringify(payload),
-  });
-
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    throw new Error(String(data?.error ?? data?.message ?? "Error creando recurso de precio/plan en dLocal Go."));
-  }
-
-  const providerCheckoutUrl = extractProviderCheckoutUrl(data);
-
+function normalizePaymentDetails(data: unknown): DlocalGoPaymentDetails {
+  const source = data && typeof data === "object" ? (data as Record<string, unknown>) : {};
+  const rawStatus = String(
+    source.status ??
+    source.payment_status ??
+    source.result ??
+    "",
+  ).trim();
+  const amountRaw = source.amount ?? source.total_amount ?? null;
+  const amount = amountRaw === null || amountRaw === undefined ? null : Number(amountRaw);
   return {
-    providerMode: "api",
-    providerResourceId: data?.id ? String(data.id) : data?.plan_id ? String(data.plan_id) : null,
-    providerCheckoutUrl,
+    id: source.id ? String(source.id) : source.payment_id ? String(source.payment_id) : null,
+    status: rawStatus,
+    redirectUrl: extractRedirectUrl(source),
+    merchantCheckoutToken: extractMerchantCheckoutToken(source),
+    orderId: source.order_id ? String(source.order_id) : source.external_reference ? String(source.external_reference) : null,
+    country: source.country ? String(source.country) : source.country_code ? String(source.country_code) : null,
+    currency: source.currency ? String(source.currency) : null,
+    amount: Number.isFinite(amount) ? amount : null,
     raw: data,
   };
 }
 
-export async function createDlocalGoFeaturedCheckout(input: CreateFeaturedCheckoutInput): Promise<CreateFeaturedCheckoutResult> {
-  if (input.planType === "featured_monthly") {
-    const fallbackNotificationUrl = String(process.env.DLOCALGO_NOTIFICATION_URL ?? "").trim() || undefined;
-    const reusedCheckoutUrl =
-      String(input.providerCheckoutUrl ?? "").trim() ||
-      extractProviderCheckoutUrl(input.providerRaw) ||
-      "";
+async function readJsonResponse(response: Response) {
+  return response.json().catch(() => ({}));
+}
 
-    let subscribeUrl = reusedCheckoutUrl;
-    let providerExternalId = input.providerResourceId || input.externalReference || input.serviceId || null;
-    let raw: unknown = input.providerRaw ?? null;
-
-    if (!subscribeUrl) {
-      const createdPlan = await createDlocalGoPlanResource({
-        planType: "featured_monthly",
-        country: input.country,
-        currency: input.currency,
-        amount: input.amount,
-        successUrl: input.successUrl,
-        backUrl: input.cancelUrl,
-        errorUrl: input.cancelUrl,
-        notificationUrl: fallbackNotificationUrl,
-      });
-      subscribeUrl = String(createdPlan.providerCheckoutUrl ?? "").trim();
-      providerExternalId = createdPlan.providerResourceId || providerExternalId;
-      raw = createdPlan.raw ?? raw;
-    }
-
-    if (!subscribeUrl) {
-      throw new Error("dLocal Go no devolvio un checkout para el plan mensual. Revisa el endpoint de suscripciones y las credenciales API.");
-    }
-    return {
-      providerMode: "api",
-      redirectUrl: withParams(subscribeUrl, {
-        email: input.email,
-        external_id: input.externalReference || input.serviceId,
-        service_id: input.serviceId,
-        plan_type: "featured_monthly",
-      }),
-      externalId: providerExternalId,
-      raw,
-    };
-  }
-
-  const endpoint = buildEndpoint(String(process.env.DLOCALGO_CHECKOUT_ENDPOINT ?? ""), "/v1/payments");
+async function requestDlocalGo(method: "GET" | "POST", path: string, body?: Record<string, unknown>) {
+  const endpoint = buildEndpoint(path);
   if (!endpoint) {
-    throw new Error("No se pudo construir el endpoint de pagos de dLocal Go.");
+    throw new Error("No se pudo construir el endpoint de dLocal Go.");
   }
+  const response = await fetch(endpoint, {
+    method,
+    headers: getAuthHeaders(),
+    body: method === "POST" ? JSON.stringify(body ?? {}) : undefined,
+  });
+  const data = await readJsonResponse(response);
+  if (!response.ok) {
+    throw new Error(String((data as any)?.error ?? (data as any)?.message ?? "Error operando con dLocal Go."));
+  }
+  return data;
+}
 
+function buildPaymentPayload(input: {
+  planType: SupportedPlanType;
+  serviceId?: string;
+  externalReference?: string;
+  country?: string;
+  currency: string;
+  amount: number;
+  email?: string;
+  description?: string;
+  title?: string;
+  successUrl?: string;
+  cancelUrl?: string;
+  promoCode?: string;
+  allowRecurring?: boolean;
+}) {
   const countryCode = normalizeCountryCode(input.country);
-  const payload = {
+  const currency = String(input.currency || "USD").trim().toUpperCase();
+  return {
     country: countryCode,
-    currency: input.currency,
-    amount: input.amount,
+    country_code: countryCode,
+    currency,
+    amount: Number(input.amount ?? 0),
     order_id: input.externalReference || input.serviceId || undefined,
     payer: input.email ? { email: input.email } : undefined,
-    description: input.description || input.title || "Pago unico de publicacion destacada por 120 dias",
+    description: input.description || input.title || "Pago de TravelGrin",
     success_url: input.successUrl || undefined,
     back_url: input.cancelUrl || undefined,
     notification_url: String(process.env.DLOCALGO_NOTIFICATION_URL ?? "").trim() || undefined,
     expiration_type: "DAYS",
     expiration_value: 5,
+    allow_recurring: input.allowRecurring === true ? true : undefined,
     metadata: {
       service_id: input.serviceId || null,
       external_reference: input.externalReference || null,
-      plan_type: input.planType || "featured_120d",
+      plan_type: input.planType,
+      promo_code: input.promoCode ? String(input.promoCode).trim().toUpperCase() : null,
     },
   };
+}
 
-  const response = await fetch(endpoint, {
-    method: "POST",
-    headers: getAuthHeaders(),
-    body: JSON.stringify(payload),
-  });
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    throw new Error(String(data?.error ?? data?.message ?? "Error creando checkout dLocal Go."));
-  }
+export async function createDlocalGoFeaturedCheckout(input: CreateFeaturedCheckoutInput): Promise<CreateFeaturedCheckoutResult> {
+  const planType = input.planType === "featured_monthly" ? "featured_monthly" : "featured_120d";
+  const data = await requestDlocalGo("POST", "/v1/payments", buildPaymentPayload({
+    planType,
+    serviceId: input.serviceId,
+    externalReference: input.externalReference,
+    country: input.country,
+    currency: input.currency,
+    amount: input.amount,
+    promoCode: input.promoCode,
+    email: input.email,
+    title: input.title,
+    description: input.description,
+    successUrl: input.successUrl,
+    cancelUrl: input.cancelUrl,
+    allowRecurring: planType === "featured_monthly",
+  }));
 
-  const redirectUrl = String(
-    data?.redirect_url ??
-    data?.checkout_url ??
-    data?.url ??
-    "",
-  ).trim();
-  if (!redirectUrl) {
-    throw new Error("dLocal Go no devolvio redirect_url.");
+  const details = normalizePaymentDetails(data);
+  if (!details.redirectUrl) {
+    throw new Error("dLocal Go no devolvio redirect_url para continuar el pago.");
   }
 
   return {
     providerMode: "api",
-    redirectUrl,
-    externalId: data?.id ? String(data.id) : null,
+    redirectUrl: details.redirectUrl,
+    id: details.id,
+    merchant_checkout_token: details.merchantCheckoutToken,
     raw: data,
   };
+}
+
+export async function createDlocalGoRecurringCharge(
+  merchantCheckoutToken: string,
+  input: CreateRecurringChargeInput,
+) {
+  const token = String(merchantCheckoutToken ?? "").trim();
+  if (!token) {
+    throw new Error("Falta merchant_checkout_token para cobrar la renovacion mensual.");
+  }
+
+  const data = await requestDlocalGo(
+    "POST",
+    `/v1/payments/recurring/${encodeURIComponent(token)}`,
+    buildPaymentPayload({
+      planType: "featured_monthly",
+      serviceId: input.serviceId,
+      externalReference: input.externalReference,
+      country: input.country,
+      currency: input.currency,
+      amount: input.amount,
+      email: input.email,
+      title: input.title,
+      description: input.description,
+      allowRecurring: true,
+    }),
+  );
+
+  return normalizePaymentDetails(data);
+}
+
+export async function getDlocalGoPayment(paymentId: string) {
+  const id = String(paymentId ?? "").trim();
+  if (!id) {
+    throw new Error("Falta provider payment id para consultar el pago en dLocal Go.");
+  }
+  const data = await requestDlocalGo("GET", `/v1/payments/${encodeURIComponent(id)}`);
+  return normalizePaymentDetails(data);
 }

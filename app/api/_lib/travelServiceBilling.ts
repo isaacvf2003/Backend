@@ -20,11 +20,16 @@ export type TravelServicePaymentRecord = {
   promoCode: string | null;
   externalReference: string | null;
   providerPaymentId: string | null;
+  merchantCheckoutToken: string | null;
   checkoutUrl: string | null;
   status: TravelServicePaymentStatus;
   returnStatus: string | null;
   raw: unknown | null;
   paidAt: string | null;
+  requestKind: string | null;
+  previousPlan: string | null;
+  requestedPlan: string | null;
+  sourceServiceId: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -48,11 +53,16 @@ function mapTravelServicePayment(row: any): TravelServicePaymentRecord {
     promoCode: row.promo_code ? String(row.promo_code) : null,
     externalReference: row.external_reference ? String(row.external_reference) : null,
     providerPaymentId: row.provider_payment_id ? String(row.provider_payment_id) : null,
+    merchantCheckoutToken: row.merchant_checkout_token ? String(row.merchant_checkout_token) : null,
     checkoutUrl: row.checkout_url ? String(row.checkout_url) : null,
     status,
     returnStatus: row.return_status ? String(row.return_status) : null,
     raw: row.raw ?? null,
     paidAt: row.paid_at ? new Date(row.paid_at).toISOString() : null,
+    requestKind: row.request_kind ? String(row.request_kind) : null,
+    previousPlan: row.previous_plan ? String(row.previous_plan) : null,
+    requestedPlan: row.requested_plan ? String(row.requested_plan) : null,
+    sourceServiceId: row.source_service_id ? String(row.source_service_id) : null,
     createdAt: new Date(row.created_at).toISOString(),
     updatedAt: new Date(row.updated_at).toISOString(),
   };
@@ -72,14 +82,43 @@ export async function ensureTravelServicePaymentsTable() {
       promo_code TEXT NULL,
       external_reference TEXT UNIQUE NULL,
       provider_payment_id TEXT NULL,
+      merchant_checkout_token TEXT NULL,
       checkout_url TEXT NULL,
       status TEXT NOT NULL DEFAULT 'pending',
       return_status TEXT NULL,
       raw JSONB NULL,
       paid_at TIMESTAMPTZ NULL,
+      request_kind TEXT NULL,
+      previous_plan TEXT NULL,
+      requested_plan TEXT NULL,
+      source_service_id TEXT NULL,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     )
+  `);
+  await prisma.$executeRawUnsafe(`
+    ALTER TABLE travel_service_payments
+    ADD COLUMN IF NOT EXISTS merchant_checkout_token TEXT NULL
+  `);
+  await prisma.$executeRawUnsafe(`
+    ALTER TABLE travel_service_payments
+    ADD COLUMN IF NOT EXISTS request_kind TEXT NULL
+  `);
+  await prisma.$executeRawUnsafe(`
+    ALTER TABLE travel_service_payments
+    ADD COLUMN IF NOT EXISTS previous_plan TEXT NULL
+  `);
+  await prisma.$executeRawUnsafe(`
+    ALTER TABLE travel_service_payments
+    ADD COLUMN IF NOT EXISTS requested_plan TEXT NULL
+  `);
+  await prisma.$executeRawUnsafe(`
+    ALTER TABLE travel_service_payments
+    ADD COLUMN IF NOT EXISTS source_service_id TEXT NULL
+  `);
+  await prisma.$executeRawUnsafe(`
+    CREATE INDEX IF NOT EXISTS travel_service_payments_service_idx
+    ON travel_service_payments (service_id, created_at DESC)
   `);
 }
 
@@ -92,6 +131,10 @@ export async function createPendingTravelServicePayment(input: {
   provider?: string;
   paymentType?: "one_time" | "monthly";
   planType?: "featured_120d" | "featured_monthly";
+  requestKind?: string;
+  previousPlan?: string;
+  requestedPlan?: string;
+  sourceServiceId?: string;
 }) {
   await ensureTravelServicePaymentsTable();
   const id = randomUUID();
@@ -100,9 +143,11 @@ export async function createPendingTravelServicePayment(input: {
     `
       INSERT INTO travel_service_payments (
         id, service_id, payer_email, provider, payment_type, plan_type,
-        currency, amount, promo_code, external_reference, status, created_at, updated_at
+        currency, amount, promo_code, external_reference, status,
+        request_kind, previous_plan, requested_plan, source_service_id,
+        created_at, updated_at
       ) VALUES (
-        $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'pending',NOW(),NOW()
+        $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'pending',$11,$12,$13,$14,NOW(),NOW()
       )
     `,
     id,
@@ -115,6 +160,10 @@ export async function createPendingTravelServicePayment(input: {
     Number.isFinite(Number(input.amount)) ? Number(input.amount) : null,
     input.promoCode ? String(input.promoCode).trim().toUpperCase() : null,
     externalReference,
+    input.requestKind ? String(input.requestKind).trim() : null,
+    input.previousPlan ? String(input.previousPlan).trim() : null,
+    input.requestedPlan ? String(input.requestedPlan).trim() : null,
+    input.sourceServiceId ? String(input.sourceServiceId).trim() : null,
   );
   return { id, externalReference };
 }
@@ -125,6 +174,7 @@ export async function updateTravelServicePaymentByReference(
     status?: TravelServicePaymentStatus;
     returnStatus?: string | null;
     providerPaymentId?: string | null;
+    merchantCheckoutToken?: string | null;
     checkoutUrl?: string | null;
     raw?: unknown;
     paidAt?: Date | null;
@@ -137,9 +187,10 @@ export async function updateTravelServicePaymentByReference(
       SET status = COALESCE($2, status),
           return_status = COALESCE($3, return_status),
           provider_payment_id = COALESCE($4, provider_payment_id),
-          checkout_url = COALESCE($5, checkout_url),
-          raw = COALESCE($6::jsonb, raw),
-          paid_at = COALESCE($7, paid_at),
+          merchant_checkout_token = COALESCE($5, merchant_checkout_token),
+          checkout_url = COALESCE($6, checkout_url),
+          raw = COALESCE($7::jsonb, raw),
+          paid_at = COALESCE($8, paid_at),
           updated_at = NOW()
       WHERE external_reference = $1
     `,
@@ -147,6 +198,7 @@ export async function updateTravelServicePaymentByReference(
     patch.status ?? null,
     patch.returnStatus ?? null,
     patch.providerPaymentId ?? null,
+    patch.merchantCheckoutToken ?? null,
     patch.checkoutUrl ?? null,
     patch.raw ? JSON.stringify(patch.raw) : null,
     patch.paidAt ?? null,
@@ -184,13 +236,85 @@ export async function updateTravelServicePaymentByServiceId(
   );
 }
 
+export async function getTravelServicePaymentByReference(externalReference: string) {
+  await ensureTravelServicePaymentsTable();
+  const rows = await prisma.$queryRawUnsafe<any[]>(
+    `
+      SELECT id, service_id, payer_email, provider, payment_type, plan_type, currency, amount, promo_code,
+             external_reference, provider_payment_id, merchant_checkout_token, checkout_url, status, return_status, raw, paid_at,
+             request_kind, previous_plan, requested_plan, source_service_id, created_at, updated_at
+      FROM travel_service_payments
+      WHERE external_reference = $1
+      LIMIT 1
+    `,
+    externalReference,
+  );
+  return rows[0] ? mapTravelServicePayment(rows[0]) : null;
+}
+
+export async function getLatestTravelServicePaymentByServiceId(serviceId: string) {
+  await ensureTravelServicePaymentsTable();
+  const rows = await prisma.$queryRawUnsafe<any[]>(
+    `
+      SELECT id, service_id, payer_email, provider, payment_type, plan_type, currency, amount, promo_code,
+             external_reference, provider_payment_id, merchant_checkout_token, checkout_url, status, return_status, raw, paid_at,
+             request_kind, previous_plan, requested_plan, source_service_id, created_at, updated_at
+      FROM travel_service_payments
+      WHERE service_id = $1
+      ORDER BY created_at DESC
+      LIMIT 1
+    `,
+    serviceId,
+  );
+  return rows[0] ? mapTravelServicePayment(rows[0]) : null;
+}
+
+export async function getTravelServicePaymentByProviderPaymentId(providerPaymentId: string) {
+  await ensureTravelServicePaymentsTable();
+  const rows = await prisma.$queryRawUnsafe<any[]>(
+    `
+      SELECT id, service_id, payer_email, provider, payment_type, plan_type, currency, amount, promo_code,
+             external_reference, provider_payment_id, merchant_checkout_token, checkout_url, status, return_status, raw, paid_at,
+             request_kind, previous_plan, requested_plan, source_service_id, created_at, updated_at
+      FROM travel_service_payments
+      WHERE provider_payment_id = $1
+      ORDER BY created_at DESC
+      LIMIT 1
+    `,
+    providerPaymentId,
+  );
+  return rows[0] ? mapTravelServicePayment(rows[0]) : null;
+}
+
 export async function listTravelServicePayments() {
   await ensureTravelServicePaymentsTable();
   const rows = await prisma.$queryRawUnsafe<any[]>(`
-    SELECT id, service_id, payer_email, provider, payment_type, plan_type, currency, amount, promo_code,
-           external_reference, provider_payment_id, checkout_url, status, return_status, raw, paid_at, created_at, updated_at
-    FROM travel_service_payments
-    ORDER BY created_at DESC
+    SELECT p.id,
+           p.service_id,
+           p.payer_email,
+           p.provider,
+           p.payment_type,
+           p.plan_type,
+           p.currency,
+           p.amount,
+           p.promo_code,
+           p.external_reference,
+           p.provider_payment_id,
+           p.merchant_checkout_token,
+           p.checkout_url,
+           p.status,
+           p.return_status,
+           p.raw,
+           p.paid_at,
+           p.created_at,
+           p.updated_at,
+           COALESCE(NULLIF(p.request_kind, ''), COALESCE(ts."whatSearching"::jsonb->>'requestKind', '')) AS request_kind,
+           COALESCE(NULLIF(p.previous_plan, ''), COALESCE(ts."whatSearching"::jsonb->>'previousPlan', '')) AS previous_plan,
+           COALESCE(NULLIF(p.requested_plan, ''), COALESCE(ts."whatSearching"::jsonb->>'requestedPlan', '')) AS requested_plan,
+           COALESCE(NULLIF(p.source_service_id, ''), COALESCE(ts."whatSearching"::jsonb->>'sourceServiceId', '')) AS source_service_id
+    FROM travel_service_payments p
+    LEFT JOIN travel_services ts ON ts.id = p.service_id
+    ORDER BY p.created_at DESC
   `);
   return rows.map(mapTravelServicePayment);
 }
