@@ -10,7 +10,7 @@
     },
     {
       "path": "/api/cron/travel-service-match-alerts",
-      "schedule": "0 */6 * * *"
+      "schedule": "0 19 * * *"
     }
   ]
 }
