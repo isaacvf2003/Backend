@@ -72,19 +72,50 @@ function parseExtraData(value: unknown): Record<string, unknown> {
 
 function normalizePlanType(value: unknown) {
   const raw = String(value ?? "basic_free").trim().toLowerCase();
-  if (raw === "featured") return "featured";
+  if (raw === "featured" || raw === "featured_120d") return "featured";
   if (raw === "monthly" || raw === "featured_monthly") return "monthly";
   return "basic_free";
 }
 
-function durationDaysForPlan(planType: string) {
-  if (planType === "featured") return 120;
-  if (planType === "monthly") return 30;
-  return 60;
+function addUtcDays(base: Date, days: number) {
+  const next = new Date(base);
+  next.setUTCDate(next.getUTCDate() + days);
+  return next;
 }
 
-function computeExpiryIso(extra: Record<string, unknown>, createdAt: Date | string | null | undefined) {
+function addUtcCalendarMonth(base: Date) {
+  const year = base.getUTCFullYear();
+  const month = base.getUTCMonth();
+  const day = base.getUTCDate();
+  const hour = base.getUTCHours();
+  const minute = base.getUTCMinutes();
+  const second = base.getUTCSeconds();
+  const millisecond = base.getUTCMilliseconds();
+  const lastDayOfTargetMonth = new Date(Date.UTC(year, month + 2, 0)).getUTCDate();
+  const targetDay = Math.min(day, lastDayOfTargetMonth);
+  return new Date(Date.UTC(year, month + 1, targetDay, hour, minute, second, millisecond));
+}
+
+function expiryFromPlanBase(planType: string, base: Date) {
+  if (planType === "featured") return addUtcDays(base, 120);
+  if (planType === "monthly") return addUtcCalendarMonth(base);
+  return addUtcDays(base, 60);
+}
+
+function computeExpiryIso(
+  extra: Record<string, unknown>,
+  createdAt: Date | string | null | undefined,
+  latestPaidAt?: string | null,
+) {
   const explicit = String(extra.expirationAt ?? extra.featuredExpiresAt ?? "").trim();
+  const planType = normalizePlanType(extra.publicationPlan ?? extra.requestedPlan ?? extra.planType);
+  const paidAt = String(latestPaidAt ?? "").trim();
+  if (paidAt) {
+    const paymentBase = new Date(paidAt);
+    if (!Number.isNaN(paymentBase.getTime())) {
+      return expiryFromPlanBase(planType, paymentBase).toISOString();
+    }
+  }
   if (explicit) {
     const parsed = new Date(explicit);
     if (!Number.isNaN(parsed.getTime())) return parsed.toISOString();
@@ -92,10 +123,7 @@ function computeExpiryIso(extra: Record<string, unknown>, createdAt: Date | stri
   const approvedAt = String(extra.approvedAt ?? "").trim();
   const base = approvedAt ? new Date(approvedAt) : createdAt ? new Date(createdAt) : null;
   if (!base || Number.isNaN(base.getTime())) return null;
-  const planType = normalizePlanType(extra.publicationPlan);
-  const until = new Date(base);
-  until.setDate(until.getDate() + durationDaysForPlan(planType));
-  return until.toISOString();
+  return expiryFromPlanBase(planType, base).toISOString();
 }
 
 async function detectServiceSchema(): Promise<ServiceSchema> {
@@ -317,13 +345,40 @@ export async function getProviderPortalDashboard(email: string) {
     normalizedEmail,
   );
 
+  const serviceIds = rows.map((row) => String(row.id ?? "")).filter(Boolean);
+  const latestPaidPaymentsByServiceId = new Map<string, string>();
+  if (serviceIds.length) {
+    try {
+      const paymentRows = await prisma.$queryRawUnsafe<Array<{ service_id: string; paid_at: Date | string | null }>>(
+        `
+          SELECT DISTINCT ON (service_id) service_id, paid_at
+          FROM travel_service_payments
+          WHERE service_id = ANY($1::text[])
+            AND status = 'paid'
+            AND paid_at IS NOT NULL
+          ORDER BY service_id, paid_at DESC, created_at DESC
+        `,
+        serviceIds,
+      );
+      paymentRows.forEach((row) => {
+        const serviceId = String(row.service_id ?? "").trim();
+        const paidAt = row.paid_at ? new Date(row.paid_at).toISOString() : "";
+        if (serviceId && paidAt) latestPaidPaymentsByServiceId.set(serviceId, paidAt);
+      });
+    } catch {
+      // Si la tabla de pagos todavia no existe en un entorno antiguo,
+      // el portal sigue funcionando con la fecha almacenada en la solicitud.
+    }
+  }
+
   const submissionItems = rows.map((row) => {
     const extra = parseExtraData(row.whatSearching);
-    const planType = normalizePlanType(extra.publicationPlan);
+    const planType = normalizePlanType(extra.publicationPlan ?? extra.requestedPlan ?? extra.planType);
     const createdAt = row.createdAt ? new Date(String(row.createdAt)).toISOString() : null;
-    const expiryIso = computeExpiryIso(extra, createdAt);
+    const rowId = String(row.id ?? "");
+    const expiryIso = computeExpiryIso(extra, createdAt, latestPaidPaymentsByServiceId.get(rowId) ?? null);
     return {
-      id: String(row.id ?? ""),
+      id: rowId,
       email: String(row.email ?? normalizedEmail),
       taxonomyType: String(row.taxonomyType ?? ""),
       status: String(row.status ?? ""),
@@ -380,14 +435,23 @@ export async function getProviderPortalDashboard(email: string) {
     const matchedDraft = matchedSubmission?.draftData && typeof matchedSubmission.draftData === "object"
       ? (matchedSubmission.draftData as Record<string, unknown>)
       : {};
-    const derivedPlanType = normalizePlanType(
+    const explicitPlanCandidate = String(
       fields.publicationPlan ??
       fields.planType ??
-      matchedDraft.requestedPlan ??
-      matchedDraft.publicationPlan ??
-      matchedSubmission?.requestedPlan ??
-      matchedSubmission?.planType ??
-      (row.featured ? "featured" : "basic_free"),
+      fields.requestedPlan ??
+      "",
+    ).trim();
+    const inferredPlanCandidate =
+      explicitPlanCandidate ||
+      String(
+        matchedDraft.requestedPlan ??
+        matchedDraft.publicationPlan ??
+        matchedSubmission?.requestedPlan ??
+        matchedSubmission?.planType ??
+        (row.featured ? "featured" : "basic_free"),
+      ).trim();
+    const derivedPlanType = normalizePlanType(
+      inferredPlanCandidate,
     );
 
     return {

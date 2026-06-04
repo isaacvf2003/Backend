@@ -19,15 +19,54 @@ function normalizeProviderPaymentStatus(raw: string): TravelServicePaymentStatus
   return "pending";
 }
 
-function nextExpiryDate(currentExpiryIso: string, days: number) {
-  const currentExpiry = currentExpiryIso ? new Date(currentExpiryIso) : null;
-  const base =
-    currentExpiry && !Number.isNaN(currentExpiry.getTime()) && currentExpiry.getTime() > Date.now()
-      ? currentExpiry
-      : new Date();
+function normalizePortalPlan(value: unknown): "basic_free" | "featured" | "monthly" {
+  const raw = String(value ?? "").trim().toLowerCase();
+  if (["featured", "featured_120d"].includes(raw)) return "featured";
+  if (["monthly", "featured_monthly"].includes(raw)) return "monthly";
+  return "basic_free";
+}
+
+function addUtcDays(base: Date, days: number) {
   const next = new Date(base);
-  next.setDate(next.getDate() + days);
+  next.setUTCDate(next.getUTCDate() + days);
   return next;
+}
+
+function addUtcCalendarMonth(base: Date) {
+  const year = base.getUTCFullYear();
+  const month = base.getUTCMonth();
+  const day = base.getUTCDate();
+  const hour = base.getUTCHours();
+  const minute = base.getUTCMinutes();
+  const second = base.getUTCSeconds();
+  const millisecond = base.getUTCMilliseconds();
+  const lastDayOfTargetMonth = new Date(Date.UTC(year, month + 2, 0)).getUTCDate();
+  const targetDay = Math.min(day, lastDayOfTargetMonth);
+  return new Date(Date.UTC(year, month + 1, targetDay, hour, minute, second, millisecond));
+}
+
+function resolveNextExpiry(input: {
+  currentExpiryIso: string;
+  paidAt: Date;
+  targetPlan: "featured" | "monthly";
+  previousPlan: "basic_free" | "featured" | "monthly";
+  requestKind: string;
+  source: "checkout_return" | "webhook" | "recurring";
+}) {
+  const currentExpiry = input.currentExpiryIso ? new Date(input.currentExpiryIso) : null;
+  const hasFutureExpiry =
+    currentExpiry &&
+    !Number.isNaN(currentExpiry.getTime()) &&
+    currentExpiry.getTime() > input.paidAt.getTime();
+  const normalizedRequestKind = String(input.requestKind ?? "").trim().toLowerCase();
+  const isRecurringCharge = input.source === "recurring";
+  const isExplicitRenewal = normalizedRequestKind.includes("renew");
+  const isSamePlanRenewal =
+    (isRecurringCharge || isExplicitRenewal) &&
+    input.previousPlan === input.targetPlan &&
+    hasFutureExpiry;
+  const base = isSamePlanRenewal ? (currentExpiry as Date) : input.paidAt;
+  return input.targetPlan === "monthly" ? addUtcCalendarMonth(base) : addUtcDays(base, 120);
 }
 
 type ServiceSchema = {
@@ -97,7 +136,7 @@ export async function applyResolvedTravelServicePayment(
 ) {
   const normalizedStatus = normalizeProviderPaymentStatus(providerPayment.status);
   const isMonthlyPlan = payment.planType === "featured_monthly" || payment.paymentType === "monthly";
-  const days = isMonthlyPlan ? 30 : 120;
+  const targetPlan = isMonthlyPlan ? "monthly" : "featured";
   const returnStatus = String(options?.returnStatus ?? providerPayment.status ?? "").trim() || null;
   const cancelledByReturn =
     options?.source === "checkout_return" &&
@@ -106,6 +145,7 @@ export async function applyResolvedTravelServicePayment(
   const storedStatus: TravelServicePaymentStatus = cancelledByReturn
     ? "cancelled"
     : normalizedStatus;
+  const paidAt = storedStatus === "paid" ? new Date() : null;
 
   await updateTravelServicePaymentByReference(payment.externalReference ?? "", {
     status: storedStatus,
@@ -114,7 +154,7 @@ export async function applyResolvedTravelServicePayment(
     merchantCheckoutToken: providerPayment.merchantCheckoutToken,
     checkoutUrl: providerPayment.redirectUrl,
     raw: providerPayment.raw,
-    paidAt: storedStatus === "paid" ? new Date() : null,
+    paidAt,
   });
 
   if (!payment.serviceId) return { normalizedStatus: storedStatus };
@@ -130,8 +170,15 @@ export async function applyResolvedTravelServicePayment(
   );
   const current = parseJsonObject(currentRows[0]?.whatSearching);
 
-  if (normalizedStatus === "paid") {
-    const expiry = nextExpiryDate(String(current.expirationAt ?? current.featuredExpiresAt ?? ""), days);
+  if (storedStatus === "paid") {
+    const expiry = resolveNextExpiry({
+      currentExpiryIso: String(current.expirationAt ?? current.featuredExpiresAt ?? ""),
+      paidAt: paidAt ?? new Date(),
+      targetPlan,
+      previousPlan: normalizePortalPlan(payment.previousPlan ?? current.publicationPlan),
+      requestKind: String(payment.requestKind ?? current.requestKind ?? ""),
+      source: options?.source ?? "webhook",
+    });
     if (options?.source !== "recurring") {
       await updateTravelServiceLifecycleStatus(payment.serviceId, "pendiente");
     }
@@ -140,16 +187,16 @@ export async function applyResolvedTravelServicePayment(
       paymentReturnStatus: returnStatus,
       paymentType: isMonthlyPlan ? "monthly" : "one_time",
       planType: payment.planType,
-      publicationPlan: isMonthlyPlan ? "monthly" : "featured",
-      featuredPaidAt: new Date().toISOString(),
+      publicationPlan: targetPlan,
+      featuredPaidAt: (paidAt ?? new Date()).toISOString(),
       featuredExpiresAt: expiry.toISOString(),
       expirationAt: expiry.toISOString(),
       providerPaymentId: providerPayment.id,
       merchantCheckoutToken: providerPayment.merchantCheckoutToken,
-      paymentReviewedByProviderAt: new Date().toISOString(),
+      paymentReviewedByProviderAt: (paidAt ?? new Date()).toISOString(),
       paymentReadyForAdminReview: options?.source === "recurring" ? false : true,
       recurringLastStatus: isMonthlyPlan ? "paid" : String(current.recurringLastStatus ?? ""),
-      recurringLastChargedAt: isMonthlyPlan ? new Date().toISOString() : String(current.recurringLastChargedAt ?? ""),
+      recurringLastChargedAt: isMonthlyPlan ? (paidAt ?? new Date()).toISOString() : String(current.recurringLastChargedAt ?? ""),
     });
   } else if (storedStatus === "failed" || storedStatus === "cancelled") {
     if (options?.source !== "recurring") {
@@ -164,7 +211,7 @@ export async function applyResolvedTravelServicePayment(
       recurringLastStatus: isMonthlyPlan ? "failed" : String(current.recurringLastStatus ?? ""),
       recurringLastChargedAt: isMonthlyPlan ? new Date().toISOString() : String(current.recurringLastChargedAt ?? ""),
     });
-  } else if (normalizedStatus === "processing") {
+  } else if (storedStatus === "processing") {
     if (options?.source !== "recurring") {
       await updateTravelServiceLifecycleStatus(payment.serviceId, "pendiente_pago");
     }

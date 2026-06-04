@@ -64,6 +64,31 @@ function shouldExposeInAdmin(extra: Record<string, unknown>) {
   return paymentStatus === "paid";
 }
 
+function addUtcDays(base: Date, days: number) {
+  const next = new Date(base);
+  next.setUTCDate(next.getUTCDate() + days);
+  return next;
+}
+
+function addUtcCalendarMonth(base: Date) {
+  const year = base.getUTCFullYear();
+  const month = base.getUTCMonth();
+  const day = base.getUTCDate();
+  const hour = base.getUTCHours();
+  const minute = base.getUTCMinutes();
+  const second = base.getUTCSeconds();
+  const millisecond = base.getUTCMilliseconds();
+  const lastDayOfTargetMonth = new Date(Date.UTC(year, month + 2, 0)).getUTCDate();
+  const targetDay = Math.min(day, lastDayOfTargetMonth);
+  return new Date(Date.UTC(year, month + 1, targetDay, hour, minute, second, millisecond));
+}
+
+function approvalExpiryForPlan(plan: string, base: Date) {
+  if (plan === "monthly") return addUtcCalendarMonth(base);
+  if (plan === "featured") return addUtcDays(base, 120);
+  return addUtcDays(base, 60);
+}
+
 export async function GET() {
   try {
     const schema = await detectServiceSchema();
@@ -158,6 +183,9 @@ export async function POST(request: Request) {
     const id = crypto.randomUUID();
     const schema = await detectServiceSchema();
     const publicationPlan = String(body.publicationPlan ?? "basic_free").trim().toLowerCase();
+    const initialStatus = publicationPlan === "featured" || publicationPlan === "monthly"
+      ? "pendiente_pago"
+      : String(body.status ?? "pendiente");
     const explicitExpirationRaw = String(body.expirationAt ?? body.expiration ?? "").trim();
     const explicitExpiration = explicitExpirationRaw ? new Date(explicitExpirationRaw) : null;
     const requestedPromoCode = normalizePromoCode(String(body.promoCode ?? ""));
@@ -275,7 +303,7 @@ export async function POST(request: Request) {
         String(body.country ?? ''),
         String(body.destinationCountry ?? ''),
         JSON.stringify(extraData),
-        String(body.status ?? 'pendiente'),
+        initialStatus,
         String(body.contanos ?? ''),
         String(body.website ?? ''),
       );
@@ -351,9 +379,7 @@ export async function PUT(request: Request) {
       const currentExpiry = currentExpiryRaw ? new Date(currentExpiryRaw) : null;
       if (!currentExpiry || Number.isNaN(currentExpiry.getTime())) {
         const plan = String(extra.publicationPlan ?? "basic_free").toLowerCase();
-        const days = plan === "featured" ? 120 : plan === "monthly" ? 30 : 60;
-        const until = new Date();
-        until.setDate(until.getDate() + days);
+        const until = approvalExpiryForPlan(plan, new Date());
         extra.expirationAt = until.toISOString();
       }
     }
