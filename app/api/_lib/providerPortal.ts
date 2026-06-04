@@ -283,6 +283,7 @@ export async function getProviderPortalDashboard(email: string) {
         ${q(schema.typeCol)} AS "taxonomyType",
         ${q(schema.statusCol)} AS "status",
         ${q(schema.searchingCol)} AS "whatSearching",
+        country,
         ${q("destinationCountry")} AS "destinationCountry",
         category,
         ${q("createdAt")} AS "createdAt",
@@ -305,6 +306,7 @@ export async function getProviderPortalDashboard(email: string) {
         country,
         city,
         expiration,
+        fields,
         ${q("createdAt")} AS "createdAt",
         ${q("updatedAt")} AS "updatedAt"
       FROM publications
@@ -327,6 +329,7 @@ export async function getProviderPortalDashboard(email: string) {
       status: String(row.status ?? ""),
       createdAt,
       updatedAt: row.updatedAt ? new Date(String(row.updatedAt)).toISOString() : null,
+      country: String(row.country ?? ""),
       destinationCountry: String(row.destinationCountry ?? ""),
       profileName: String(extra.name ?? ""),
       planType,
@@ -340,20 +343,74 @@ export async function getProviderPortalDashboard(email: string) {
       previousPlan: String(extra.previousPlan ?? ""),
       requestedPlan: String(extra.requestedPlan ?? ""),
       sourceServiceId: String(extra.sourceServiceId ?? ""),
+      draftData: extra,
     };
   });
 
-  const publicationItems = publications.map((row) => ({
-    id: String(row.id ?? ""),
-    title: String(row.title ?? ""),
-    status: String(row.status ?? ""),
-    featured: Boolean(row.featured),
-    country: String(row.country ?? ""),
-    city: String(row.city ?? ""),
-    createdAt: row.createdAt ? new Date(String(row.createdAt)).toISOString() : null,
-    updatedAt: row.updatedAt ? new Date(String(row.updatedAt)).toISOString() : null,
-    expiration: row.expiration ? new Date(String(row.expiration)).toISOString() : null,
-  }));
+  const approvedLikeStatuses = new Set(["aprobado", "approved", "active", "activo", "paid"]);
+  const approvedSubmissionItems = submissionItems
+    .filter((item) => approvedLikeStatuses.has(String(item.status ?? "").trim().toLowerCase()))
+    .sort((a, b) => {
+      const aTime = new Date(a.updatedAt ?? a.approvedAt ?? a.createdAt ?? 0).getTime();
+      const bTime = new Date(b.updatedAt ?? b.approvedAt ?? b.createdAt ?? 0).getTime();
+      return bTime - aTime;
+    });
+
+  const publicationItems = publications.map((row) => {
+    const fields =
+      row.fields && typeof row.fields === "object"
+        ? (row.fields as Record<string, unknown>)
+        : parseExtraData(row.fields);
+    const publicationCreatedAt = row.createdAt ? new Date(String(row.createdAt)).toISOString() : null;
+    const publicationUpdatedAt = row.updatedAt ? new Date(String(row.updatedAt)).toISOString() : null;
+    const publicationTime = new Date(publicationUpdatedAt ?? publicationCreatedAt ?? 0).getTime();
+    const explicitSourceServiceId = String(fields.sourceServiceId ?? "").trim();
+    const matchedSubmission =
+      approvedSubmissionItems.find((item) => item.id === explicitSourceServiceId || item.sourceServiceId === explicitSourceServiceId) ??
+      approvedSubmissionItems
+        .slice()
+        .sort((a, b) => {
+          const aTime = new Date(a.updatedAt ?? a.approvedAt ?? a.createdAt ?? 0).getTime();
+          const bTime = new Date(b.updatedAt ?? b.approvedAt ?? b.createdAt ?? 0).getTime();
+          const aDistance = Math.abs(publicationTime - aTime);
+          const bDistance = Math.abs(publicationTime - bTime);
+          return aDistance - bDistance;
+        })[0] ??
+      null;
+    const matchedDraft = matchedSubmission?.draftData && typeof matchedSubmission.draftData === "object"
+      ? (matchedSubmission.draftData as Record<string, unknown>)
+      : {};
+    const derivedPlanType = normalizePlanType(
+      fields.publicationPlan ??
+      fields.planType ??
+      matchedDraft.requestedPlan ??
+      matchedDraft.publicationPlan ??
+      matchedSubmission?.requestedPlan ??
+      matchedSubmission?.planType ??
+      (row.featured ? "featured" : "basic_free"),
+    );
+
+    return {
+      id: String(row.id ?? ""),
+      title: String(row.title ?? ""),
+      status: String(row.status ?? ""),
+      featured: Boolean(row.featured),
+      country: String(row.country ?? ""),
+      city: String(row.city ?? ""),
+      createdAt: publicationCreatedAt,
+      updatedAt: publicationUpdatedAt,
+      expiration: row.expiration ? new Date(String(row.expiration)).toISOString() : null,
+      providerEmail: String(fields.providerEmail ?? normalizedEmail),
+      providerName: String(fields.publisherName ?? matchedSubmission?.profileName ?? matchedDraft.name ?? "").trim(),
+      planType: derivedPlanType,
+      sourceServiceId: explicitSourceServiceId || String(matchedSubmission?.id ?? ""),
+      requestKind: String(fields.requestKind ?? matchedSubmission?.requestKind ?? matchedDraft.requestKind ?? ""),
+      previousPlan: String(fields.previousPlan ?? matchedSubmission?.previousPlan ?? matchedDraft.previousPlan ?? ""),
+      requestedPlan: String(fields.requestedPlan ?? matchedSubmission?.requestedPlan ?? matchedDraft.requestedPlan ?? ""),
+      relatedSubmissionId: String(matchedSubmission?.id ?? ""),
+      relatedProfileName: String(matchedSubmission?.profileName ?? matchedDraft.name ?? "").trim(),
+    };
+  });
 
   const stats = {
     submissions: submissionItems.length,

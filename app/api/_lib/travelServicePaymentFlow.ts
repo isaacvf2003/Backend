@@ -30,6 +30,38 @@ function nextExpiryDate(currentExpiryIso: string, days: number) {
   return next;
 }
 
+type ServiceSchema = {
+  statusCol: "whatStop" | "status";
+};
+
+async function detectServiceSchema(): Promise<ServiceSchema> {
+  try {
+    const cols = await prisma.$queryRaw<Array<{ column_name: string }>>`
+      SELECT column_name
+      FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'travel_services'
+    `;
+    const names = new Set(cols.map((c) => String(c.column_name)));
+    return { statusCol: names.has("whatStop") ? "whatStop" : "status" };
+  } catch {
+    return { statusCol: "whatStop" };
+  }
+}
+
+async function updateTravelServiceLifecycleStatus(serviceId: string, nextStatus: string) {
+  const schema = await detectServiceSchema();
+  await prisma.$executeRawUnsafe(
+    `
+      UPDATE travel_services
+      SET "${schema.statusCol}" = $2,
+          "updatedAt" = NOW()
+      WHERE id = $1
+    `,
+    serviceId,
+    nextStatus,
+  );
+}
+
 async function updateTravelServicePaymentSnapshot(serviceId: string, patch: Record<string, unknown>) {
   const currentRows = await prisma.$queryRawUnsafe<Array<{ whatSearching: string | null }>>(
     `
@@ -100,6 +132,9 @@ export async function applyResolvedTravelServicePayment(
 
   if (normalizedStatus === "paid") {
     const expiry = nextExpiryDate(String(current.expirationAt ?? current.featuredExpiresAt ?? ""), days);
+    if (options?.source !== "recurring") {
+      await updateTravelServiceLifecycleStatus(payment.serviceId, "pendiente");
+    }
     await updateTravelServicePaymentSnapshot(payment.serviceId, {
       paymentStatus: "paid",
       paymentReturnStatus: returnStatus,
@@ -117,6 +152,9 @@ export async function applyResolvedTravelServicePayment(
       recurringLastChargedAt: isMonthlyPlan ? new Date().toISOString() : String(current.recurringLastChargedAt ?? ""),
     });
   } else if (storedStatus === "failed" || storedStatus === "cancelled") {
+    if (options?.source !== "recurring") {
+      await updateTravelServiceLifecycleStatus(payment.serviceId, storedStatus === "cancelled" ? "pago_cancelado" : "pago_fallido");
+    }
     await updateTravelServicePaymentSnapshot(payment.serviceId, {
       paymentStatus: storedStatus,
       paymentReturnStatus: returnStatus,
@@ -127,6 +165,9 @@ export async function applyResolvedTravelServicePayment(
       recurringLastChargedAt: isMonthlyPlan ? new Date().toISOString() : String(current.recurringLastChargedAt ?? ""),
     });
   } else if (normalizedStatus === "processing") {
+    if (options?.source !== "recurring") {
+      await updateTravelServiceLifecycleStatus(payment.serviceId, "pendiente_pago");
+    }
     await updateTravelServicePaymentSnapshot(payment.serviceId, {
       paymentStatus: "processing",
       paymentReturnStatus: returnStatus,

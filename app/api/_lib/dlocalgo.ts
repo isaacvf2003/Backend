@@ -11,6 +11,7 @@ type CreateFeaturedCheckoutInput = {
   email?: string;
   title?: string;
   description?: string;
+  locale?: string;
   successUrl?: string;
   cancelUrl?: string;
 };
@@ -32,6 +33,7 @@ type CreateRecurringChargeInput = {
   email?: string;
   title?: string;
   description?: string;
+  locale?: string;
 };
 
 export type DlocalGoPaymentDetails = {
@@ -193,9 +195,12 @@ function buildPaymentPayload(input: {
   cancelUrl?: string;
   promoCode?: string;
   allowRecurring?: boolean;
+  locale?: string;
 }) {
   const countryCode = normalizeCountryCode(input.country);
   const currency = String(input.currency || "USD").trim().toUpperCase();
+  const language = String(input.locale ?? "").trim().toLowerCase();
+  const normalizedLanguage = language === "pt" ? "pt" : language === "it" ? "it" : language === "en" ? "en" : "es";
   return {
     country: countryCode,
     country_code: countryCode,
@@ -204,7 +209,11 @@ function buildPaymentPayload(input: {
     order_id: input.externalReference || input.serviceId || undefined,
     payer: input.email ? { email: input.email } : undefined,
     description: input.description || input.title || "Pago de TravelGrin",
+    language: normalizedLanguage,
+    payment_method_flow: "REDIRECT",
+    payment_method_id: "CARD",
     success_url: input.successUrl || undefined,
+    callback_url: input.successUrl || undefined,
     back_url: input.cancelUrl || undefined,
     notification_url: String(process.env.DLOCALGO_NOTIFICATION_URL ?? "").trim() || undefined,
     expiration_type: "DAYS",
@@ -229,12 +238,13 @@ export async function createDlocalGoFeaturedCheckout(input: CreateFeaturedChecko
     currency: input.currency,
     amount: input.amount,
     promoCode: input.promoCode,
-    email: input.email,
-    title: input.title,
-    description: input.description,
-    successUrl: input.successUrl,
-    cancelUrl: input.cancelUrl,
-    allowRecurring: planType === "featured_monthly",
+      email: input.email,
+      title: input.title,
+      description: input.description,
+      locale: input.locale,
+      successUrl: input.successUrl,
+      cancelUrl: input.cancelUrl,
+      allowRecurring: planType === "featured_monthly",
   }));
 
   const details = normalizePaymentDetails(data);
@@ -273,6 +283,7 @@ export async function createDlocalGoRecurringCharge(
       email: input.email,
       title: input.title,
       description: input.description,
+      locale: input.locale,
       allowRecurring: true,
     }),
   );
