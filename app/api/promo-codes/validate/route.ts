@@ -10,6 +10,7 @@ export async function POST(req: Request) {
     const code = normalizePromoCode(String(body?.code ?? ""));
     const rawAmount = Number(body?.planAmount ?? 0);
     const planAmount = Number.isFinite(rawAmount) && rawAmount > 0 ? rawAmount : 0;
+    const isPartner = body?.isIntermediario === true || body?.isPartner === true;
 
     if (!code) {
       return NextResponse.json({ ok: false, error: "Ingresa un codigo promocional." }, { status: 400 });
@@ -20,8 +21,11 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: "Codigo promocional invalido." }, { status: 404 });
     }
 
-    const status = promoCodeStatus(promo);
+    const status = promoCodeStatus(promo, { isPartner });
     if (!status.valid) {
+      if (status.reason === "partner_only") {
+        return NextResponse.json({ ok: false, error: "Este codigo promocional aplica solo a partners/intermediarios." }, { status: 400 });
+      }
       if (status.reason === "expired") {
         return NextResponse.json({ ok: false, error: "El codigo promocional ya vencio." }, { status: 400 });
       }
@@ -46,6 +50,7 @@ export async function POST(req: Request) {
         maxUses: promo.maxUses,
         usedCount: promo.usedCount,
         remainingUses: status.remainingUses,
+        scope: promo.scope,
       },
       pricing: {
         originalAmount: planAmount > 0 ? planAmount : null,

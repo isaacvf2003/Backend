@@ -191,6 +191,7 @@ export async function POST(request: Request) {
     const requestedPromoCode = normalizePromoCode(String(body.promoCode ?? ""));
     const rawPlanAmount = Number(body.planAmount ?? 0);
     const planAmount = Number.isFinite(rawPlanAmount) && rawPlanAmount > 0 ? rawPlanAmount : 0;
+    const isPartnerPromoApplicant = body.isIntermediario === true;
     let promoMeta: Record<string, unknown> | null = null;
 
     if ((publicationPlan === "featured" || publicationPlan === "monthly") && requestedPromoCode) {
@@ -198,8 +199,11 @@ export async function POST(request: Request) {
       if (!promo) {
         return NextResponse.json({ ok: false, error: "Codigo promocional invalido." }, { status: 400 });
       }
-      const status = promoCodeStatus(promo);
+      const status = promoCodeStatus(promo, { isPartner: isPartnerPromoApplicant });
       if (!status.valid) {
+        if (status.reason === "partner_only") {
+          return NextResponse.json({ ok: false, error: "Este codigo promocional aplica solo a partners/intermediarios." }, { status: 400 });
+        }
         if (status.reason === "expired") {
           return NextResponse.json({ ok: false, error: "El codigo promocional ya vencio." }, { status: 400 });
         }
@@ -215,6 +219,7 @@ export async function POST(request: Request) {
         code: promo.code,
         promoId: promo.id,
         discountPercent: promo.discountPercent,
+        scope: promo.scope,
         originalAmount: planAmount > 0 ? planAmount : null,
         finalAmount: planAmount > 0 ? finalAmount : null,
       };

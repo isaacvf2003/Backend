@@ -25,6 +25,7 @@ export async function POST(req: Request) {
     const expiresAt = expiresAtRaw ? new Date(expiresAtRaw) : null;
     const maxUsesRaw = String(body?.maxUses ?? "").trim();
     const maxUses = maxUsesRaw ? Number(maxUsesRaw) : null;
+    const scope = String(body?.scope ?? "all").trim().toLowerCase() === "partners" ? "partners" : "all";
     const isActive = body?.isActive !== false;
 
     if (!code) return NextResponse.json({ ok: false, error: "El código es obligatorio." }, { status: 400 });
@@ -40,14 +41,15 @@ export async function POST(req: Request) {
 
     await prisma.$executeRawUnsafe(
       `
-        INSERT INTO promo_codes (id, code, discount_percent, expires_at, max_uses, used_count, is_active, created_at, updated_at)
-        VALUES ($1, $2, $3, $4, $5, 0, $6, NOW(), NOW())
+        INSERT INTO promo_codes (id, code, discount_percent, expires_at, max_uses, used_count, promo_scope, is_active, created_at, updated_at)
+        VALUES ($1, $2, $3, $4, $5, 0, $6, $7, NOW(), NOW())
       `,
       randomUUID(),
       code,
       Math.round(discountPercent),
       expiresAt ?? null,
       maxUses === null ? null : Math.round(maxUses),
+      scope,
       Boolean(isActive),
     );
 
@@ -75,6 +77,7 @@ export async function PUT(req: Request) {
     const expiresAt = expiresAtRaw ? new Date(expiresAtRaw) : null;
     const maxUsesRaw = String(body?.maxUses ?? "").trim();
     const maxUses = maxUsesRaw ? Number(maxUsesRaw) : null;
+    const scope = String(body?.scope ?? "all").trim().toLowerCase() === "partners" ? "partners" : "all";
     const isActive = body?.isActive !== false;
 
     if (!code) return NextResponse.json({ ok: false, error: "El código es obligatorio." }, { status: 400 });
@@ -95,14 +98,16 @@ export async function PUT(req: Request) {
             discount_percent = $2,
             expires_at = $3,
             max_uses = $4,
-            is_active = $5,
+            promo_scope = $5,
+            is_active = $6,
             updated_at = NOW()
-        WHERE id = $6
+        WHERE id = $7
       `,
       code,
       Math.round(discountPercent),
       expiresAt ?? null,
       maxUses === null ? null : Math.round(maxUses),
+      scope,
       Boolean(isActive),
       id,
     );

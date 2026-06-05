@@ -7,6 +7,7 @@ export type PromoCodeRecord = {
   expiresAt: string | null;
   maxUses: number | null;
   usedCount: number;
+  scope: "all" | "partners";
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
@@ -20,6 +21,7 @@ const PROMO_TABLE_SQL = `
     expires_at TIMESTAMPTZ NULL,
     max_uses INTEGER NULL,
     used_count INTEGER NOT NULL DEFAULT 0,
+    promo_scope TEXT NOT NULL DEFAULT 'all',
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -31,6 +33,7 @@ export function normalizePromoCode(value: string) {
 }
 
 function mapPromoRecord(row: any): PromoCodeRecord {
+  const rawScope = String(row.promo_scope ?? row.scope ?? "all").toLowerCase();
   return {
     id: String(row.id),
     code: String(row.code),
@@ -38,6 +41,7 @@ function mapPromoRecord(row: any): PromoCodeRecord {
     expiresAt: row.expires_at ? new Date(row.expires_at).toISOString() : null,
     maxUses: row.max_uses === null || row.max_uses === undefined ? null : Number(row.max_uses),
     usedCount: Number(row.used_count ?? 0),
+    scope: rawScope === "partners" ? "partners" : "all",
     isActive: Boolean(row.is_active),
     createdAt: new Date(row.created_at).toISOString(),
     updatedAt: new Date(row.updated_at).toISOString(),
@@ -46,12 +50,16 @@ function mapPromoRecord(row: any): PromoCodeRecord {
 
 export async function ensurePromoCodesTable() {
   await prisma.$executeRawUnsafe(PROMO_TABLE_SQL);
+  await prisma.$executeRawUnsafe(`
+    ALTER TABLE promo_codes
+    ADD COLUMN IF NOT EXISTS promo_scope TEXT NOT NULL DEFAULT 'all'
+  `);
 }
 
 export async function listPromoCodes() {
   await ensurePromoCodesTable();
   const rows = await prisma.$queryRawUnsafe<any[]>(`
-    SELECT id, code, discount_percent, expires_at, max_uses, used_count, is_active, created_at, updated_at
+    SELECT id, code, discount_percent, expires_at, max_uses, used_count, promo_scope, is_active, created_at, updated_at
     FROM promo_codes
     ORDER BY created_at DESC
   `);
@@ -60,9 +68,13 @@ export async function listPromoCodes() {
 
 export function promoCodeStatus(
   promo: PromoCodeRecord,
+  options: { isPartner?: boolean } = {},
   now = new Date(),
 ): { valid: boolean; reason?: string; remainingUses: number | null } {
   if (!promo.isActive) return { valid: false, reason: "inactive", remainingUses: null };
+  if (promo.scope === "partners" && options.isPartner !== true) {
+    return { valid: false, reason: "partner_only", remainingUses: null };
+  }
   if (promo.expiresAt && new Date(promo.expiresAt).getTime() < now.getTime()) {
     return { valid: false, reason: "expired", remainingUses: 0 };
   }
@@ -80,7 +92,7 @@ export async function findPromoCodeByCode(rawCode: string) {
   if (!code) return null;
   const rows = await prisma.$queryRawUnsafe<any[]>(
     `
-      SELECT id, code, discount_percent, expires_at, max_uses, used_count, is_active, created_at, updated_at
+      SELECT id, code, discount_percent, expires_at, max_uses, used_count, promo_scope, is_active, created_at, updated_at
       FROM promo_codes
       WHERE code = $1
       LIMIT 1
@@ -89,4 +101,3 @@ export async function findPromoCodeByCode(rawCode: string) {
   );
   return rows.length ? mapPromoRecord(rows[0]) : null;
 }
-
