@@ -7,7 +7,6 @@ import {
 import { applyResolvedTravelServicePayment } from "../../_lib/travelServicePaymentFlow";
 import { sendTravelServicePaymentAdminEmail } from "@/app/api/_lib/adminMail";
 
-
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 

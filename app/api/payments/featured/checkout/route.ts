@@ -34,6 +34,7 @@ export async function POST(req: Request) {
     const amount = Number(body?.amount ?? 0);
     const requestedCurrency = String(body?.currency ?? "").trim().toUpperCase();
     const email = String(body?.email ?? "").trim();
+    const locale = String(body?.locale ?? "es").trim().toLowerCase();
     const requestedPaymentType = String(body?.paymentType ?? "one_time").trim().toLowerCase();
     const paymentType = requestedPaymentType === "monthly" ? "monthly" : "one_time";
     const requestedPlanType = String(body?.planType ?? "").trim().toLowerCase();
@@ -75,13 +76,19 @@ export async function POST(req: Request) {
     });
 
     const safeServiceId = encodeURIComponent(serviceId || "");
+    const safeLocale = encodeURIComponent(locale || "es");
     const successUrl = frontendBase
-      ? `${frontendBase}/featured-payment-return?status=success&serviceId=${safeServiceId}`
+      ? `${frontendBase}/featured-payment-return?status=success&serviceId=${safeServiceId}&locale=${safeLocale}`
       : undefined;
     const cancelUrl = frontendBase
-      ? `${frontendBase}/featured-payment-return?status=cancel&serviceId=${safeServiceId}`
+      ? `${frontendBase}/featured-payment-return?status=cancel&serviceId=${safeServiceId}&locale=${safeLocale}`
       : undefined;
-
+    const checkoutTitle = paymentType === "monthly"
+      ? locale === "en" ? "Travelgrin Monthly Plan" : locale === "pt" ? "Travelgrin Plano mensal" : locale === "it" ? "Travelgrin Piano mensile" : "Travelgrin Plan mensual"
+      : locale === "en" ? "Travelgrin Featured Publication" : locale === "pt" ? "Travelgrin Publicacao destacada" : locale === "it" ? "Travelgrin Pubblicazione in evidenza" : "Travelgrin Publicacion destacada";
+    const checkoutDescription = paymentType === "monthly"
+      ? locale === "en" ? "Recurring monthly featured publication payment" : locale === "pt" ? "Pagamento mensal recorrente de publicacao destacada" : locale === "it" ? "Pagamento mensile ricorrente per pubblicazione in evidenza" : "Pago mensual recurrente de publicacion destacada"
+      : locale === "en" ? "One-time featured publication payment for 120 days" : locale === "pt" ? "Pagamento unico de publicacao destacada por 120 dias" : locale === "it" ? "Pagamento unico per pubblicazione in evidenza per 120 giorni" : "Pago unico de publicacion destacada por 120 dias";
     const checkout = await createDlocalGoFeaturedCheckout({
       serviceId,
       externalReference: pending.externalReference,
@@ -90,8 +97,9 @@ export async function POST(req: Request) {
       amount: finalAmount,
       promoCode,
       email,
-      title: paymentType === "monthly" ? "Travelgrin Plan mensual" : "Travelgrin Publicacion Destacada",
-      description: paymentType === "monthly" ? "Pago mensual de publicacion destacada" : "Pago unico de publicacion destacada por 120 dias",
+      title: checkoutTitle,
+      description: checkoutDescription,
+      locale,
       successUrl,
       cancelUrl,
       planType,

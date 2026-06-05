@@ -141,7 +141,8 @@ export async function applyResolvedTravelServicePayment(
   const cancelledByReturn =
     options?.source === "checkout_return" &&
     Boolean(returnStatus) &&
-    ["cancel", "cancelled", "canceled", "back"].includes(String(returnStatus).toLowerCase());
+    ["cancel", "cancelled", "canceled", "back"].includes(String(returnStatus).toLowerCase()) &&
+    !["paid", "processing"].includes(normalizedStatus);
   const storedStatus: TravelServicePaymentStatus = cancelledByReturn
     ? "cancelled"
     : normalizedStatus;
