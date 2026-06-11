@@ -36,6 +36,32 @@ type CreateRecurringChargeInput = {
   locale?: string;
 };
 
+type CreateSubscriptionPlanInput = {
+  name: string;
+  description?: string;
+  country: string;
+  currency: string;
+  amount: number;
+  dayOfMonth?: number | null;
+  maxPeriods?: number | null;
+  successUrl?: string | null;
+  backUrl?: string | null;
+  errorUrl?: string | null;
+  notificationUrl?: string | null;
+};
+
+export type DlocalGoSubscriptionPlanDetails = {
+  id: string | null;
+  planToken: string | null;
+  subscribeUrl: string | null;
+  active: boolean;
+  amount: number | null;
+  currency: string | null;
+  frequencyType: string;
+  frequencyValue: number | null;
+  raw: unknown;
+};
+
 export type DlocalGoPaymentDetails = {
   id: string | null;
   status: string;
@@ -49,7 +75,7 @@ export type DlocalGoPaymentDetails = {
 };
 
 function getApiBase() {
-  return String(process.env.DLOCALGO_API_BASE_URL ?? "https://api-sbx.dlocalgo.com").trim().replace(/\/$/, "");
+  return String(process.env.DLOCALGO_API_URL ?? process.env.DLOCALGO_API_BASE_URL ?? "").trim().replace(/\/$/, "");
 }
 
 function buildEndpoint(pathValue: string) {
@@ -61,9 +87,9 @@ function buildEndpoint(pathValue: string) {
 
 function getAuthHeaders() {
   const apiKey = String(process.env.DLOCALGO_API_KEY ?? "").trim();
-  const apiSecret = String(process.env.DLOCALGO_API_SECRET ?? "").trim();
+  const apiSecret = String(process.env.DLOCALGO_SECRET_KEY ?? process.env.DLOCALGO_API_SECRET ?? "").trim();
   if (!apiKey || !apiSecret) {
-    throw new Error("Faltan DLOCALGO_API_KEY o DLOCALGO_API_SECRET para operar con la API de dLocal Go.");
+    throw new Error("Faltan DLOCALGO_API_KEY y/o DLOCALGO_SECRET_KEY (o DLOCALGO_API_SECRET) para operar con la API de dLocal Go.");
   }
   return {
     "Content-Type": "application/json",
@@ -71,7 +97,24 @@ function getAuthHeaders() {
   } as const;
 }
 
-function normalizeCountryCode(value?: string | null) {
+function normalizeSubscriptionPlanDetails(data: unknown): DlocalGoSubscriptionPlanDetails {
+  const source = data && typeof data === "object" ? (data as Record<string, unknown>) : {};
+  const amountRaw = source.amount ?? source.plan_amount ?? null;
+  const frequencyValueRaw = source.frequency_value ?? source.frequencyValue ?? null;
+  return {
+    id: source.id ? String(source.id) : source.plan_id ? String(source.plan_id) : null,
+    planToken: source.plan_token ? String(source.plan_token) : source.token ? String(source.token) : null,
+    subscribeUrl: extractRedirectUrl(source),
+    active: source.active === false ? false : true,
+    amount: amountRaw === null || amountRaw === undefined ? null : Number(amountRaw),
+    currency: source.currency ? String(source.currency) : null,
+    frequencyType: String(source.frequency_type ?? "MONTHLY").trim().toUpperCase() || "MONTHLY",
+    frequencyValue: frequencyValueRaw === null || frequencyValueRaw === undefined ? null : Number(frequencyValueRaw),
+    raw: data,
+  };
+}
+
+export function normalizeCountryCode(value?: string | null) {
   const raw = String(value ?? "").trim();
   if (!raw) return undefined;
   const normalized = raw
@@ -298,4 +341,27 @@ export async function getDlocalGoPayment(paymentId: string) {
   }
   const data = await requestDlocalGo("GET", `/v1/payments/${encodeURIComponent(id)}`);
   return normalizePaymentDetails(data);
+}
+
+export async function createDlocalGoSubscriptionPlan(input: CreateSubscriptionPlanInput) {
+  const countryCode = normalizeCountryCode(input.country);
+  if (!countryCode) {
+    throw new Error("No se pudo normalizar el país para crear el plan mensual en dLocal Go.");
+  }
+  const data = await requestDlocalGo("POST", "/v1/subscription/plan", {
+    name: String(input.name ?? "").trim(),
+    description: String(input.description ?? "").trim() || undefined,
+    country: countryCode,
+    currency: String(input.currency ?? "USD").trim().toUpperCase(),
+    amount: Number(input.amount ?? 0),
+    frequency_type: "MONTHLY",
+    frequency_value: 1,
+    day_of_month: input.dayOfMonth ?? undefined,
+    max_periods: input.maxPeriods ?? undefined,
+    success_url: input.successUrl ?? undefined,
+    back_url: input.backUrl ?? undefined,
+    error_url: input.errorUrl ?? undefined,
+    notification_url: input.notificationUrl ?? undefined,
+  });
+  return normalizeSubscriptionPlanDetails(data);
 }

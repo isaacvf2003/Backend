@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { resolveFeaturedPlanPriceByCountry } from "@/app/api/_lib/featuredPlanPricing";
 import { createDlocalGoFeaturedCheckout } from "@/app/api/_lib/dlocalgo";
+import { getActiveDlocalSubscriptionPlanByPriceRuleId } from "@/app/api/_lib/dlocalSubscriptionPlans";
 import { createPendingTravelServicePayment, updateTravelServicePaymentByReference } from "../../../_lib/travelServiceBilling";
 import { prisma } from "@/app/lib/prisma";
 
@@ -89,6 +90,68 @@ export async function POST(req: Request) {
     const checkoutDescription = paymentType === "monthly"
       ? locale === "en" ? "Recurring monthly featured publication payment" : locale === "pt" ? "Pagamento mensal recorrente de publicacao destacada" : locale === "it" ? "Pagamento mensile ricorrente per pubblicazione in evidenza" : "Pago mensual recurrente de publicacion destacada"
       : locale === "en" ? "One-time featured publication payment for 120 days" : locale === "pt" ? "Pagamento unico de publicacao destacada por 120 dias" : locale === "it" ? "Pagamento unico per pubblicazione in evidenza per 120 giorni" : "Pago unico de publicacion destacada por 120 dias";
+    if (planType === "featured_monthly") {
+      const subscriptionPlan = priceRule.id && priceRule.id !== "fallback"
+        ? await getActiveDlocalSubscriptionPlanByPriceRuleId(priceRule.id)
+        : null;
+      if (!subscriptionPlan) {
+        return NextResponse.json(
+          { ok: false, errorCode: "subscription_plan_missing", error: "No hay un plan mensual activo configurado para este país." },
+          { status: 400 },
+        );
+      }
+
+      const subscribeUrl = String(subscriptionPlan.subscribeUrl ?? subscriptionPlan.manualSubscribeUrl ?? "").trim();
+      if (!subscriptionPlan.active || !subscribeUrl) {
+        return NextResponse.json(
+          { ok: false, errorCode: "subscription_plan_inactive", error: "El plan mensual existe pero no tiene subscribe_url activo." },
+          { status: 400 },
+        );
+      }
+
+      await updateTravelServicePaymentByReference(pending.externalReference, {
+        checkoutUrl: subscribeUrl,
+        status: "pending",
+        raw: {
+          providerMode: subscriptionPlan.providerMode,
+          subscriptionPlanId: subscriptionPlan.id,
+          dlocalPlanId: subscriptionPlan.dlocalPlanId,
+          planToken: subscriptionPlan.planToken,
+          subscribeUrl,
+          providerRaw: subscriptionPlan.providerRaw ?? null,
+        },
+      });
+
+      await prisma.$executeRawUnsafe(
+        `
+          UPDATE travel_services
+          SET "whatSearching" = COALESCE("whatSearching",'{}')::jsonb || $2::jsonb,
+              "updatedAt" = NOW()
+          WHERE id = $1
+        `,
+        serviceId,
+        JSON.stringify({
+          paymentStatus: "pending",
+          paymentType,
+          planType,
+          featuredExternalReference: pending.externalReference,
+          featuredCheckoutUrl: subscribeUrl,
+          featuredMonthlyPlanId: subscriptionPlan.id,
+          featuredMonthlyDlocalPlanId: subscriptionPlan.dlocalPlanId,
+          planCurrency: finalCurrency,
+          planAmount: finalAmount,
+        }),
+      );
+
+      return NextResponse.json({
+        ok: true,
+        redirectUrl: subscribeUrl,
+        providerMode: subscriptionPlan.providerMode,
+        externalId: subscriptionPlan.dlocalPlanId ?? subscriptionPlan.id,
+        externalReference: pending.externalReference,
+      });
+    }
+
     const checkout = await createDlocalGoFeaturedCheckout({
       serviceId,
       externalReference: pending.externalReference,

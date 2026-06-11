@@ -20,7 +20,41 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: "payment not found" }, { status: 404 });
     }
     if (!payment.providerPaymentId) {
-      return NextResponse.json({ ok: false, error: "provider payment id missing" }, { status: 409 });
+      if (payment.planType !== "featured_monthly") {
+        return NextResponse.json({ ok: false, error: "provider payment id missing" }, { status: 409 });
+      }
+      const normalizedReturn = ["success", "approved", "paid", "completed", "ok"].includes(returnStatus)
+        ? "paid"
+        : ["cancel", "cancelled", "canceled", "back", "failed", "error", "no_payment", "not_found"].includes(returnStatus)
+          ? "cancelled"
+          : payment.status === "paid"
+            ? "paid"
+            : "processing";
+      const syntheticProviderPayment = {
+        id: payment.providerPaymentId,
+        status: normalizedReturn,
+        redirectUrl: payment.checkoutUrl,
+        merchantCheckoutToken: payment.merchantCheckoutToken,
+        orderId: payment.externalReference,
+        country: null,
+        currency: payment.currency,
+        amount: payment.amount,
+        raw: {
+          monthlySubscriptionFlow: true,
+          returnStatus,
+          externalReference: payment.externalReference,
+          checkoutUrl: payment.checkoutUrl,
+          existingRaw: payment.raw ?? null,
+        },
+      };
+      const result = await applyResolvedTravelServicePayment(payment, syntheticProviderPayment, {
+        returnStatus,
+        source: "checkout_return",
+      });
+      return NextResponse.json({
+        ok: true,
+        status: result.normalizedStatus,
+      });
     }
 
     const providerPayment = await getDlocalGoPayment(payment.providerPaymentId);

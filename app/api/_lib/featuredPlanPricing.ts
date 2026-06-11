@@ -1,4 +1,5 @@
 import { prisma } from "@/app/lib/prisma";
+import { randomUUID } from "crypto";
 
 export type FeaturedPlanPriceRule = {
   id: string;
@@ -106,9 +107,125 @@ export async function listFeaturedPlanPrices() {
   return rows.map(mapRule);
 }
 
+export async function getFeaturedPlanPriceById(id: string) {
+  await ensureFeaturedPlanPricesTable();
+  const rows = await prisma.$queryRawUnsafe<any[]>(
+    `
+      SELECT id, country, plan_type, currency, amount, checkout_url, provider_mode, provider_resource_id, provider_checkout_url, provider_raw, is_default, is_active, created_at, updated_at
+      FROM featured_plan_prices
+      WHERE id = $1
+      LIMIT 1
+    `,
+    id,
+  );
+  return rows[0] ? mapRule(rows[0]) : null;
+}
+
 export function normalizePricePlanType(value: string) {
   const normalized = String(value ?? "").trim().toLowerCase();
   return normalized === "featured_monthly" ? "featured_monthly" : "featured_120d";
+}
+
+export async function createFeaturedPlanPriceRule(input: {
+  country?: string | null;
+  planType?: "featured_120d" | "featured_monthly";
+  currency?: "ARS" | "USD";
+  amount: number;
+  checkoutUrl?: string | null;
+  providerMode?: "link" | "api" | null;
+  providerResourceId?: string | null;
+  providerCheckoutUrl?: string | null;
+  providerRaw?: unknown;
+  isDefault?: boolean;
+  isActive?: boolean;
+}) {
+  await ensureFeaturedPlanPricesTable();
+  const id = randomUUID();
+  const normalizedPlanType = normalizePricePlanType(input.planType ?? "featured_120d");
+  if (input.isDefault) {
+    await prisma.$executeRawUnsafe(`UPDATE featured_plan_prices SET is_default = FALSE WHERE is_default = TRUE AND plan_type = $1`, normalizedPlanType);
+  }
+  await prisma.$executeRawUnsafe(
+    `
+      INSERT INTO featured_plan_prices (
+        id, country, plan_type, currency, amount, checkout_url,
+        provider_mode, provider_resource_id, provider_checkout_url, provider_raw,
+        is_default, is_active, created_at, updated_at
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, NOW(), NOW())
+    `,
+    id,
+    input.country ?? null,
+    normalizedPlanType,
+    input.currency ?? "USD",
+    Number(input.amount ?? 0),
+    input.checkoutUrl ?? null,
+    input.providerMode ?? null,
+    input.providerResourceId ?? null,
+    input.providerCheckoutUrl ?? null,
+    input.providerRaw ? JSON.stringify(input.providerRaw) : null,
+    input.isDefault === true,
+    input.isActive !== false,
+  );
+  return getFeaturedPlanPriceById(id);
+}
+
+export async function updateFeaturedPlanPriceRule(input: {
+  id: string;
+  country?: string | null;
+  planType?: "featured_120d" | "featured_monthly";
+  currency?: "ARS" | "USD";
+  amount?: number;
+  checkoutUrl?: string | null;
+  providerMode?: "link" | "api" | null;
+  providerResourceId?: string | null;
+  providerCheckoutUrl?: string | null;
+  providerRaw?: unknown;
+  isDefault?: boolean;
+  isActive?: boolean;
+}) {
+  await ensureFeaturedPlanPricesTable();
+  const current = await getFeaturedPlanPriceById(input.id);
+  const normalizedPlanType = normalizePricePlanType(input.planType ?? current?.planType ?? "featured_120d");
+  if (input.isDefault) {
+    await prisma.$executeRawUnsafe(`UPDATE featured_plan_prices SET is_default = FALSE WHERE is_default = TRUE AND plan_type = $1`, normalizedPlanType);
+  }
+  await prisma.$executeRawUnsafe(
+    `
+      UPDATE featured_plan_prices
+      SET country = $1,
+          plan_type = $2,
+          currency = $3,
+          amount = $4,
+          checkout_url = $5,
+          provider_mode = $6,
+          provider_resource_id = $7,
+          provider_checkout_url = $8,
+          provider_raw = $9::jsonb,
+          is_default = $10,
+          is_active = $11,
+          updated_at = NOW()
+      WHERE id = $12
+    `,
+    input.country ?? current?.country ?? null,
+    normalizedPlanType,
+    input.currency ?? current?.currency ?? "USD",
+    input.amount === undefined ? Number(current?.amount ?? 0) : Number(input.amount),
+    input.checkoutUrl ?? current?.checkoutUrl ?? null,
+    input.providerMode ?? current?.providerMode ?? null,
+    input.providerResourceId ?? current?.providerResourceId ?? null,
+    input.providerCheckoutUrl ?? current?.providerCheckoutUrl ?? null,
+    input.providerRaw ? JSON.stringify(input.providerRaw) : JSON.stringify(current?.providerRaw ?? null),
+    input.isDefault === undefined ? Boolean(current?.isDefault) : input.isDefault,
+    input.isActive === undefined ? Boolean(current?.isActive ?? true) : input.isActive,
+    input.id,
+  );
+  return getFeaturedPlanPriceById(input.id);
+}
+
+export async function deleteFeaturedPlanPriceRule(id: string) {
+  await ensureFeaturedPlanPricesTable();
+  await prisma.$executeRawUnsafe(`DELETE FROM featured_plan_prices WHERE id = $1`, id);
 }
 
 export async function resolveFeaturedPlanPriceByCountry(country: string, planType: string = "featured_120d") {
