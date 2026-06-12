@@ -363,10 +363,9 @@ export async function createDlocalGoSubscriptionPlan(input: CreateSubscriptionPl
   if (!countryCode) {
     throw new Error("No se pudo normalizar el país para crear el plan mensual en dLocal Go.");
   }
-  const data = await requestDlocalGo("POST", "/v1/subscription/plan", {
+  const payload: Record<string, unknown> = {
     name: String(input.name ?? "").trim(),
     description: String(input.description ?? "").trim() || undefined,
-    country: countryCode,
     currency: String(input.currency ?? "USD").trim().toUpperCase(),
     amount: Number(input.amount ?? 0),
     frequency_type: "MONTHLY",
@@ -377,6 +376,10 @@ export async function createDlocalGoSubscriptionPlan(input: CreateSubscriptionPl
     back_url: input.backUrl ?? undefined,
     error_url: input.errorUrl ?? undefined,
     notification_url: input.notificationUrl ?? undefined,
-  });
+  };
+  if (countryCode !== "ALL") {
+    payload.country = countryCode;
+  }
+  const data = await requestDlocalGo("POST", "/v1/subscription/plan", payload);
   return normalizeSubscriptionPlanDetails(data);
 }
