@@ -15,7 +15,7 @@ import {
   listDlocalSubscriptionPlans,
   updateDlocalSubscriptionPlanRecord,
 } from "@/app/api/_lib/dlocalSubscriptionPlans";
-import { createDlocalGoSubscriptionPlan, normalizeCountryCode } from "@/app/api/_lib/dlocalgo";
+import { createDlocalGoSubscriptionPlan, normalizeSubscriptionCountryCode } from "@/app/api/_lib/dlocalgo";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -46,7 +46,7 @@ function resolveDlocalSubscriptionCountry(input: { country: string | null; curre
   if (explicitProviderCountry) return explicitProviderCountry;
   if (input.country) return input.country;
   if (String(input.currency ?? "USD").trim().toUpperCase() === "ARS") return "Argentina";
-  return "US";
+  return "Todos los países";
 }
 
 function normalizeNullableText(value: unknown) {
@@ -115,7 +115,7 @@ export async function POST(req: Request) {
     if (providerMode === "api" && !name) {
       return NextResponse.json({ ok: false, error: "El nombre del plan mensual es obligatorio." }, { status: 400 });
     }
-    if (providerMode === "api" && !normalizeCountryCode(providerCountry)) {
+    if (providerMode === "api" && !normalizeSubscriptionCountryCode(providerCountry)) {
       return NextResponse.json({ ok: false, error: "El país seleccionado no tiene código compatible con dLocal Go." }, { status: 400 });
     }
 
@@ -223,7 +223,7 @@ export async function PUT(req: Request) {
     if (providerMode === "manual" && !manualSubscribeUrl) {
       return NextResponse.json({ ok: false, error: "Debes indicar manual_subscribe_url para el modo manual." }, { status: 400 });
     }
-    if (providerMode === "api" && !normalizeCountryCode(providerCountry)) {
+    if (providerMode === "api" && !normalizeSubscriptionCountryCode(providerCountry)) {
       return NextResponse.json({ ok: false, error: "El país seleccionado no tiene código compatible con dLocal Go." }, { status: 400 });
     }
 

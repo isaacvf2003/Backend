@@ -147,6 +147,21 @@ export function normalizeCountryCode(value?: string | null) {
   return countryCodeMap[normalized];
 }
 
+export function normalizeSubscriptionCountryCode(value?: string | null) {
+  const raw = String(value ?? "").trim();
+  if (!raw) return undefined;
+  const normalized = raw
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "");
+
+  if (["all", "all countries", "todos los paises", "todos los países", "default", "global"].includes(normalized)) {
+    return "ALL";
+  }
+
+  return normalizeCountryCode(raw);
+}
+
 function extractRedirectUrl(data: unknown) {
   if (!data || typeof data !== "object") return null;
   const source = data as Record<string, unknown>;
@@ -344,7 +359,7 @@ export async function getDlocalGoPayment(paymentId: string) {
 }
 
 export async function createDlocalGoSubscriptionPlan(input: CreateSubscriptionPlanInput) {
-  const countryCode = normalizeCountryCode(input.country);
+  const countryCode = normalizeSubscriptionCountryCode(input.country);
   if (!countryCode) {
     throw new Error("No se pudo normalizar el país para crear el plan mensual en dLocal Go.");
   }
