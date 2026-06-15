@@ -41,6 +41,10 @@ function escapeHtml(value: unknown) {
     .replace(/'/g, "&#39;");
 }
 
+function isValidEmailAddress(value: string) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value ?? "").trim());
+}
+
 function isAbsoluteUrl(value: string) {
   return /^https?:\/\//i.test(String(value ?? "").trim());
 }
@@ -475,6 +479,123 @@ export async function sendProviderPortalMagicLinkEmail(params: {
       `,
     }),
   }).catch(() => null);
+}
+
+export async function sendNeedsInfoEmail(params: {
+  email: string;
+  locale?: string | null;
+  recipientName?: string | null;
+  statusReason: string;
+  resumeUrl: string;
+}) {
+  if (getMailProvider() === "none") return;
+  if (!isValidEmailAddress(params.email) || !isAbsoluteUrl(params.resumeUrl)) return;
+  const locale = normalizeLocale(params.locale);
+  const copy = {
+    es: {
+      subject: "Necesitamos que completes informacion de tu publicacion",
+      title: "Necesitamos que completes informacion de tu publicacion",
+      reasonLabel: "Motivo",
+      paidNotice: "Si ya pagaste, no tendras que pagar nuevamente.",
+      cta: "Completar informacion",
+    },
+    en: {
+      subject: "We need you to complete information about your publication",
+      title: "We need you to complete information about your publication",
+      reasonLabel: "Reason",
+      paidNotice: "If you already paid, you will not have to pay again.",
+      cta: "Complete information",
+    },
+    pt: {
+      subject: "Precisamos que voce complete informacoes da sua publicacao",
+      title: "Precisamos que voce complete informacoes da sua publicacao",
+      reasonLabel: "Motivo",
+      paidNotice: "Se voce ja pagou, nao tera que pagar novamente.",
+      cta: "Completar informacoes",
+    },
+    it: {
+      subject: "Abbiamo bisogno che completi le informazioni della tua pubblicazione",
+      title: "Abbiamo bisogno che completi le informazioni della tua pubblicazione",
+      reasonLabel: "Motivo",
+      paidNotice: "Se hai gia pagato, non dovrai pagare di nuovo.",
+      cta: "Completa le informazioni",
+    },
+  } as const;
+  const txt = copy[locale];
+  await sendEmail({
+    to: params.email,
+    subject: txt.subject,
+    html: renderEmailShell({
+      locale,
+      title: txt.title,
+      recipientName: params.recipientName,
+      bodyHtml: `
+        <div style="padding:14px 16px;border-radius:16px;background:#f8fafc;border:1px solid #dbe7f0">
+          <div style="font-size:13px;font-weight:700;color:#0f172a;margin-bottom:6px">${escapeHtml(txt.reasonLabel)}</div>
+          <div style="font-size:15px;line-height:1.7;color:#334155">${escapeHtml(params.statusReason)}</div>
+        </div>
+        <p style="margin:16px 0 0;font-size:15px;line-height:1.7;color:#334155">${escapeHtml(txt.paidNotice)}</p>
+        <div style="margin-top:20px">
+          <a href="${escapeHtml(params.resumeUrl)}" style="display:inline-block;background:linear-gradient(135deg,#12bfc4 0%,#1f56c6 100%);color:#ffffff;text-decoration:none;padding:14px 20px;border-radius:14px;font-weight:700">${escapeHtml(txt.cta)}</a>
+        </div>
+      `,
+    }),
+  });
+}
+
+export async function sendRejectedEmail(params: {
+  email: string;
+  locale?: string | null;
+  recipientName?: string | null;
+  statusReason: string;
+  paymentConfirmed?: boolean;
+}) {
+  if (getMailProvider() === "none") return;
+  if (!isValidEmailAddress(params.email)) return;
+  const locale = normalizeLocale(params.locale);
+  const copy = {
+    es: {
+      subject: "Tu solicitud fue rechazada",
+      title: "Tu solicitud fue rechazada",
+      reasonLabel: "Motivo",
+      refundNotice: "Si ya realizaste el pago, podras solicitar un reembolso desde tu panel. El equipo revisara tu solicitud y, si corresponde, se procesara el reembolso mediante el proveedor de pago.",
+    },
+    en: {
+      subject: "Your request was rejected",
+      title: "Your request was rejected",
+      reasonLabel: "Reason",
+      refundNotice: "If you already completed the payment, you will be able to request a refund from your panel. The team will review your request and, if it applies, the refund will be processed through the payment provider.",
+    },
+    pt: {
+      subject: "Sua solicitacao foi rejeitada",
+      title: "Sua solicitacao foi rejeitada",
+      reasonLabel: "Motivo",
+      refundNotice: "Se voce ja realizou o pagamento, podera solicitar um reembolso pelo seu painel. A equipe revisara sua solicitacao e, se corresponder, o reembolso sera processado pelo provedor de pagamento.",
+    },
+    it: {
+      subject: "La tua richiesta e stata rifiutata",
+      title: "La tua richiesta e stata rifiutata",
+      reasonLabel: "Motivo",
+      refundNotice: "Se hai gia effettuato il pagamento, potrai richiedere un rimborso dal tuo pannello. Il team esaminera la tua richiesta e, se applicabile, il rimborso verra elaborato tramite il fornitore di pagamento.",
+    },
+  } as const;
+  const txt = copy[locale];
+  await sendEmail({
+    to: params.email,
+    subject: txt.subject,
+    html: renderEmailShell({
+      locale,
+      title: txt.title,
+      recipientName: params.recipientName,
+      bodyHtml: `
+        <div style="padding:14px 16px;border-radius:16px;background:#f8fafc;border:1px solid #dbe7f0">
+          <div style="font-size:13px;font-weight:700;color:#0f172a;margin-bottom:6px">${escapeHtml(txt.reasonLabel)}</div>
+          <div style="font-size:15px;line-height:1.7;color:#334155">${escapeHtml(params.statusReason)}</div>
+        </div>
+        ${params.paymentConfirmed ? `<p style="margin:16px 0 0;font-size:15px;line-height:1.7;color:#334155">${escapeHtml(txt.refundNotice)}</p>` : ""}
+      `,
+    }),
+  });
 }
 
 export async function sendMiPlanEmail(params: {

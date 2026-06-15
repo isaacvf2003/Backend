@@ -68,6 +68,45 @@ function mapTravelServicePayment(row: any): TravelServicePaymentRecord {
   };
 }
 
+function parseJsonObject(value: unknown): Record<string, unknown> {
+  if (value && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
+  try {
+    const parsed = JSON.parse(String(value ?? "{}"));
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
+  } catch {}
+  return {};
+}
+
+function mergeRefundSnapshot(rawValue: unknown, serviceExtraValue: unknown) {
+  const raw = parseJsonObject(rawValue);
+  const serviceExtra = parseJsonObject(serviceExtraValue);
+  const refundKeys = [
+    "refundStatus",
+    "refundRequestedAt",
+    "refundReviewedAt",
+    "refundApprovedAt",
+    "refundRejectedAt",
+    "refundProcessingAt",
+    "refundedAt",
+    "refundFailedAt",
+    "refundReason",
+    "refundAdminReason",
+    "refundAmount",
+    "refundCurrency",
+    "refundProviderReference",
+    "refundProviderResponse",
+    "refundProviderError",
+  ] as const;
+  let changed = false;
+  for (const key of refundKeys) {
+    if (serviceExtra[key] !== undefined && raw[key] !== serviceExtra[key]) {
+      raw[key] = serviceExtra[key];
+      changed = true;
+    }
+  }
+  return changed ? raw : (rawValue ?? null);
+}
+
 export async function ensureTravelServicePaymentsTable() {
   await prisma.$executeRawUnsafe(`
     CREATE TABLE IF NOT EXISTS travel_service_payments (
@@ -308,6 +347,7 @@ export async function listTravelServicePayments() {
            p.paid_at,
            p.created_at,
            p.updated_at,
+           ts."whatSearching" AS service_extra,
            COALESCE(NULLIF(p.request_kind, ''), COALESCE(ts."whatSearching"::jsonb->>'requestKind', '')) AS request_kind,
            COALESCE(NULLIF(p.previous_plan, ''), COALESCE(ts."whatSearching"::jsonb->>'previousPlan', '')) AS previous_plan,
            COALESCE(NULLIF(p.requested_plan, ''), COALESCE(ts."whatSearching"::jsonb->>'requestedPlan', '')) AS requested_plan,
@@ -316,5 +356,8 @@ export async function listTravelServicePayments() {
     LEFT JOIN travel_services ts ON ts.id = p.service_id
     ORDER BY p.created_at DESC
   `);
-  return rows.map(mapTravelServicePayment);
+  return rows.map((row) => mapTravelServicePayment({
+    ...row,
+    raw: mergeRefundSnapshot(row.raw, row.service_extra),
+  }));
 }

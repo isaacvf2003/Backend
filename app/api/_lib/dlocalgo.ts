@@ -74,6 +74,15 @@ export type DlocalGoPaymentDetails = {
   raw: unknown;
 };
 
+export type DlocalGoRefundDetails = {
+  id: string | null;
+  paymentId: string | null;
+  amount: number | null;
+  currency: string | null;
+  status: string;
+  raw: unknown;
+};
+
 function getApiBase() {
   return String(process.env.DLOCALGO_API_URL ?? process.env.DLOCALGO_API_BASE_URL ?? "").trim().replace(/\/$/, "");
 }
@@ -95,6 +104,10 @@ function getAuthHeaders() {
     "Content-Type": "application/json",
     Authorization: `Bearer ${apiKey}:${apiSecret}`,
   } as const;
+}
+
+function getDefaultNotificationUrl() {
+  return String(process.env.DLOCALGO_NOTIFICATION_URL ?? "").trim() || undefined;
 }
 
 function normalizeSubscriptionPlanDetails(data: unknown): DlocalGoSubscriptionPlanDetails {
@@ -218,6 +231,20 @@ function normalizePaymentDetails(data: unknown): DlocalGoPaymentDetails {
   };
 }
 
+function normalizeRefundDetails(data: unknown): DlocalGoRefundDetails {
+  const source = data && typeof data === "object" ? (data as Record<string, unknown>) : {};
+  const amountRaw = source.amount ?? source.total_amount ?? null;
+  const amount = amountRaw === null || amountRaw === undefined ? null : Number(amountRaw);
+  return {
+    id: source.id ? String(source.id) : source.refund_id ? String(source.refund_id) : null,
+    paymentId: source.payment_id ? String(source.payment_id) : null,
+    amount: Number.isFinite(amount) ? amount : null,
+    currency: source.currency ? String(source.currency) : null,
+    status: String(source.status ?? "").trim(),
+    raw: data,
+  };
+}
+
 async function readJsonResponse(response: Response) {
   return response.json().catch(() => ({}));
 }
@@ -273,7 +300,7 @@ function buildPaymentPayload(input: {
     success_url: input.successUrl || undefined,
     callback_url: input.successUrl || undefined,
     back_url: input.cancelUrl || undefined,
-    notification_url: String(process.env.DLOCALGO_NOTIFICATION_URL ?? "").trim() || undefined,
+    notification_url: getDefaultNotificationUrl(),
     expiration_type: "DAYS",
     expiration_value: 5,
     allow_recurring: input.allowRecurring === true ? true : undefined,
@@ -358,6 +385,46 @@ export async function getDlocalGoPayment(paymentId: string) {
   return normalizePaymentDetails(data);
 }
 
+export async function createDlocalGoRefund(input: {
+  paymentId: string;
+  amount?: number | null;
+  currency?: string | null;
+  description?: string | null;
+  notificationUrl?: string | null;
+}) {
+  const paymentId = String(input.paymentId ?? "").trim();
+  if (!paymentId) {
+    throw new Error("Falta provider payment id para generar el refund en dLocal Go.");
+  }
+
+  const payload: Record<string, unknown> = {
+    payment_id: paymentId,
+    notification_url: String(input.notificationUrl ?? "").trim() || getDefaultNotificationUrl(),
+  };
+
+  if (Number.isFinite(Number(input.amount))) {
+    payload.amount = Number(input.amount);
+  }
+  if (String(input.currency ?? "").trim()) {
+    payload.currency = String(input.currency ?? "").trim().toUpperCase();
+  }
+  if (String(input.description ?? "").trim()) {
+    payload.description = String(input.description ?? "").trim();
+  }
+
+  const data = await requestDlocalGo("POST", "/v1/refunds", payload);
+  return normalizeRefundDetails(data);
+}
+
+export async function getDlocalGoRefund(refundId: string) {
+  const id = String(refundId ?? "").trim();
+  if (!id) {
+    throw new Error("Falta refund id para consultar el reembolso en dLocal Go.");
+  }
+  const data = await requestDlocalGo("GET", `/v1/refunds/${encodeURIComponent(id)}`);
+  return normalizeRefundDetails(data);
+}
+
 export async function createDlocalGoSubscriptionPlan(input: CreateSubscriptionPlanInput) {
   const countryCode = normalizeSubscriptionCountryCode(input.country);
   if (!countryCode) {
@@ -366,6 +433,7 @@ export async function createDlocalGoSubscriptionPlan(input: CreateSubscriptionPl
   const payload: Record<string, unknown> = {
     name: String(input.name ?? "").trim(),
     description: String(input.description ?? "").trim() || undefined,
+    country: countryCode,
     currency: String(input.currency ?? "USD").trim().toUpperCase(),
     amount: Number(input.amount ?? 0),
     frequency_type: "MONTHLY",
@@ -377,9 +445,6 @@ export async function createDlocalGoSubscriptionPlan(input: CreateSubscriptionPl
     error_url: input.errorUrl ?? undefined,
     notification_url: input.notificationUrl ?? undefined,
   };
-  if (countryCode !== "ALL") {
-    payload.country = countryCode;
-  }
   const data = await requestDlocalGo("POST", "/v1/subscription/plan", payload);
   return normalizeSubscriptionPlanDetails(data);
 }

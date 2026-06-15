@@ -1,8 +1,11 @@
 import { prisma } from '@/app/lib/prisma'
 import { NextResponse } from 'next/server'
-import { sendTravelServiceReceivedEmail, sendTravelServiceStatusEmail } from '@/app/api/_lib/adminMail';
+import { sendNeedsInfoEmail, sendRejectedEmail, sendTravelServiceReceivedEmail } from '@/app/api/_lib/adminMail';
 import { getTravelServiceHistorySourceById, upsertDashboardServiceHistory } from '@/app/api/_lib/dashboardHistory';
 import { findPromoCodeByCode, normalizePromoCode, promoCodeStatus } from '@/app/api/_lib/promoCodes';
+import { createProviderPortalResumeMagicLink, getProviderPortalProfileName } from '@/app/api/_lib/providerPortal';
+import { getLatestTravelServicePaymentByServiceId } from '@/app/api/_lib/travelServiceBilling';
+import { normalizeProviderPaymentStatusForService } from '@/app/api/_lib/travelServicePaymentFlow';
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -87,6 +90,64 @@ function approvalExpiryForPlan(plan: string, base: Date) {
   if (plan === "monthly") return addUtcCalendarMonth(base);
   if (plan === "featured") return addUtcDays(base, 120);
   return addUtcDays(base, 60);
+}
+
+function normalizePersistedTravelServiceStatus(value: string) {
+  const normalized = String(value ?? "").trim().toLowerCase();
+  if (normalized === "rechazado") return "rejected";
+  if (normalized === "falta info") return "needs_info";
+  return normalized;
+}
+
+function normalizeLocaleForMail(value: unknown): "es" | "en" | "pt" | "it" {
+  const raw = String(value ?? "").trim().toLowerCase();
+  if (raw.startsWith("en")) return "en";
+  if (raw.startsWith("pt")) return "pt";
+  if (raw.startsWith("it")) return "it";
+  return "es";
+}
+
+function normalizeEmail(value: unknown) {
+  return String(value ?? "").trim().toLowerCase();
+}
+
+function isValidEmail(value: string) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value ?? "").trim());
+}
+
+function resolveProviderLocale(extra: Record<string, unknown>) {
+  const candidates = [
+    extra.locale,
+    extra.portalLocale,
+    extra.language,
+    extra.profileLocale,
+    Array.isArray(extra.languages) ? extra.languages[0] : null,
+  ];
+  for (const candidate of candidates) {
+    const normalized = normalizeLocaleForMail(candidate);
+    if (normalized) return normalized;
+  }
+  return "es" as const;
+}
+
+function isConfirmedPaymentStatus(value: unknown) {
+  const normalized = String(value ?? "").trim().toLowerCase();
+  return ["paid", "approved", "completed"].includes(normalized);
+}
+
+function shouldSendStatusEmail(params: {
+  previousStatus: string;
+  nextStatus: string;
+  previousReason: string;
+  nextReason: string;
+}) {
+  if (!["needs_info", "rejected"].includes(params.nextStatus)) return false;
+  const previousStatus = String(params.previousStatus ?? "").trim().toLowerCase();
+  const nextStatus = String(params.nextStatus ?? "").trim().toLowerCase();
+  const previousReason = String(params.previousReason ?? "").trim();
+  const nextReason = String(params.nextReason ?? "").trim();
+  if (previousStatus === nextStatus && previousReason === nextReason) return false;
+  return true;
 }
 
 export async function GET() {
@@ -355,13 +416,16 @@ export async function PUT(request: Request) {
   try {
     const body = await request.json();
     const id = String(body?.id ?? "").trim();
-    const status = String(body?.status ?? "").trim().toLowerCase();
+    const status = normalizePersistedTravelServiceStatus(String(body?.status ?? ""));
     const reason = String(body?.reason ?? "").trim();
     if (!id || !status) return NextResponse.json({ ok: false, error: 'id and status are required' }, { status: 400 });
+    if ((status === "rejected" || status === "needs_info") && !reason) {
+      return NextResponse.json({ ok: false, error: "reason is required for rejected and needs_info" }, { status: 400 });
+    }
 
     const schema = await detectServiceSchema();
-    const current = await prisma.$queryRawUnsafe<Array<{ email: string; whatSearching: string | null }>>(`
-      SELECT email, ${q(schema.searchingCol)} as "whatSearching"
+    const current = await prisma.$queryRawUnsafe<Array<{ email: string; currentStatus: string | null; whatSearching: string | null }>>(`
+      SELECT email, ${q(schema.statusCol)} as "currentStatus", ${q(schema.searchingCol)} as "whatSearching"
       FROM ${q('travel_services')}
       WHERE id = $1
       LIMIT 1
@@ -376,9 +440,12 @@ export async function PUT(request: Request) {
     } catch {
       extra = {};
     }
+    const previousStatus = normalizePersistedTravelServiceStatus(String(target.currentStatus ?? ""));
+    const previousReason = String(extra.statusReason ?? "").trim();
+    const nowIso = new Date().toISOString();
     extra.statusReason = reason || null;
+    extra.statusUpdatedAt = nowIso;
     if (status === "aprobado" || status === "approved") {
-      const nowIso = new Date().toISOString();
       if (!String(extra.approvedAt ?? "").trim()) extra.approvedAt = nowIso;
       const currentExpiryRaw = String(extra.expirationAt ?? "").trim();
       const currentExpiry = currentExpiryRaw ? new Date(currentExpiryRaw) : null;
@@ -404,19 +471,63 @@ export async function PUT(request: Request) {
       });
     }
 
-    if (target.email) {
-      const baseUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim() || process.env.APP_URL?.trim() || "";
-      await sendTravelServiceStatusEmail({
-        email: target.email,
-        status: status as "aprobado" | "rechazado" | "falta info" | "pendiente",
-        reason: ["rechazado", "falta info"].includes(status) ? reason : "",
-        reapplyUrl: baseUrl ? `${baseUrl.replace(/\/$/, "")}/` : "",
-        locale: String(extra.locale ?? "es"),
-        recipientName: String(extra.name ?? ""),
-        keepFreeUrl: baseUrl ? `${baseUrl.replace(/\/$/, "")}/?featuredPayment=keep_free&serviceId=${encodeURIComponent(id)}` : "",
-        featuredOneTimeUrl: baseUrl ? `${baseUrl.replace(/\/$/, "")}/?featuredPayment=upgrade_one_time&serviceId=${encodeURIComponent(id)}` : "",
-        featuredMonthlyUrl: baseUrl ? `${baseUrl.replace(/\/$/, "")}/?featuredPayment=upgrade_monthly&serviceId=${encodeURIComponent(id)}` : "",
-      });
+    if (shouldSendStatusEmail({
+      previousStatus,
+      nextStatus: status,
+      previousReason,
+      nextReason: reason,
+    })) {
+      const extraEmailCandidates = [
+        target.email,
+        extra.email,
+        extra.portalOwnerEmail,
+        (extra.draftData as Record<string, unknown> | undefined)?.email,
+      ].map((value) => normalizeEmail(value));
+      const recipientEmail = extraEmailCandidates.find((value) => isValidEmail(value)) ?? "";
+      const locale = resolveProviderLocale(extra);
+      const recipientName = String(extra.name ?? "").trim() || await getProviderPortalProfileName(recipientEmail || normalizeEmail(target.email)).catch(() => "");
+      const latestPayment = await getLatestTravelServicePaymentByServiceId(id).catch(() => null);
+      const normalizedPaymentStatus = normalizeProviderPaymentStatusForService(String(latestPayment?.status ?? extra.paymentStatus ?? ""));
+      const paymentConfirmed = isConfirmedPaymentStatus(latestPayment?.status) ||
+        isConfirmedPaymentStatus(latestPayment?.returnStatus) ||
+        normalizedPaymentStatus === "paid" ||
+        String(extra.paymentStatus ?? "").trim().toLowerCase() === "paid";
+
+      if (!recipientEmail) {
+        console.warn("[travel-services] Estado guardado sin email de destinatario", { id, status });
+      } else if (status === "needs_info") {
+        try {
+          const magicLink = await createProviderPortalResumeMagicLink({
+            email: recipientEmail,
+            submissionId: id,
+          });
+          if (!magicLink.link) {
+            console.warn("[travel-services] No se pudo generar magic link para needs_info", { id, email: recipientEmail, throttled: magicLink.throttled });
+          } else {
+            await sendNeedsInfoEmail({
+              email: recipientEmail,
+              locale,
+              recipientName,
+              statusReason: reason,
+              resumeUrl: magicLink.link,
+            });
+          }
+        } catch (mailError) {
+          console.warn("[travel-services] Fallo envio email needs_info", { id, email: recipientEmail, error: mailError instanceof Error ? mailError.message : "unknown" });
+        }
+      } else if (status === "rejected") {
+        try {
+          await sendRejectedEmail({
+            email: recipientEmail,
+            locale,
+            recipientName,
+            statusReason: reason,
+            paymentConfirmed,
+          });
+        } catch (mailError) {
+          console.warn("[travel-services] Fallo envio email rejected", { id, email: recipientEmail, error: mailError instanceof Error ? mailError.message : "unknown" });
+        }
+      }
     }
 
     return NextResponse.json({ ok: true, item: { id, status } });

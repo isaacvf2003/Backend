@@ -18,6 +18,14 @@ type PortalCookiePayload = {
   kind: "provider-portal";
 };
 
+type PortalResumePayload = {
+  email: string;
+  submissionId: string;
+  action: "resume_submission";
+  exp: number;
+  iat?: number;
+};
+
 function q(identifier: string) {
   return `"${identifier.replace(/"/g, '""')}"`;
 }
@@ -241,6 +249,72 @@ export async function createProviderPortalMagicLink(email: string) {
   return { throttled: false, link };
 }
 
+export async function createProviderPortalResumeMagicLink(input: {
+  email: string;
+  submissionId: string;
+  expiresIn?: string | number;
+}) {
+  const magicLink = await createProviderPortalMagicLink(input.email);
+  if (!magicLink.link) return magicLink;
+  const { token: resumeToken } = createProviderPortalResumeToken({
+    email: input.email,
+    submissionId: input.submissionId,
+    expiresIn: input.expiresIn,
+  });
+  const resumeUrl = new URL(magicLink.link);
+  resumeUrl.searchParams.set("resume", resumeToken);
+  return {
+    ...magicLink,
+    link: resumeUrl.toString(),
+  };
+}
+
+export function createProviderPortalResumeToken(input: {
+  email: string;
+  submissionId: string;
+  expiresIn?: string | number;
+}) {
+  const normalizedEmail = normalizeEmail(input.email);
+  const submissionId = String(input.submissionId ?? "").trim();
+  const token = jwt.sign(
+    {
+      email: normalizedEmail,
+      submissionId,
+      action: "resume_submission",
+    },
+    getPortalSecret(),
+    { expiresIn: input.expiresIn ?? "7d" },
+  );
+  const decoded = jwt.decode(token) as PortalResumePayload | null;
+  return {
+    token,
+    payload: decoded,
+  };
+}
+
+export function verifyProviderPortalResumeToken(token: string) {
+  try {
+    const payload = jwt.verify(token, getPortalSecret()) as PortalResumePayload;
+    if (
+      !payload ||
+      payload.action !== "resume_submission" ||
+      !normalizeEmail(payload.email) ||
+      !String(payload.submissionId ?? "").trim() ||
+      !Number.isFinite(Number(payload.exp))
+    ) {
+      return null;
+    }
+    return {
+      ...payload,
+      email: normalizeEmail(payload.email),
+      submissionId: String(payload.submissionId ?? "").trim(),
+      action: "resume_submission" as const,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function consumeProviderPortalMagicLink(rawToken: string) {
   await ensureProviderPortalTables();
   const tokenHash = hashMagicToken(rawToken);
@@ -347,6 +421,7 @@ export async function getProviderPortalDashboard(email: string) {
 
   const serviceIds = rows.map((row) => String(row.id ?? "")).filter(Boolean);
   const latestPaidPaymentsByServiceId = new Map<string, string>();
+  const latestPaymentSnapshotByServiceId = new Map<string, { status: string; returnStatus: string; paidAt: string | null }>();
   if (serviceIds.length) {
     try {
       const paymentRows = await prisma.$queryRawUnsafe<Array<{ service_id: string; paid_at: Date | string | null }>>(
@@ -369,6 +444,33 @@ export async function getProviderPortalDashboard(email: string) {
       // Si la tabla de pagos todavia no existe en un entorno antiguo,
       // el portal sigue funcionando con la fecha almacenada en la solicitud.
     }
+    try {
+      const latestPaymentRows = await prisma.$queryRawUnsafe<Array<{
+        service_id: string;
+        status: string | null;
+        return_status: string | null;
+        paid_at: Date | string | null;
+      }>>(
+        `
+          SELECT DISTINCT ON (service_id) service_id, status, return_status, paid_at
+          FROM travel_service_payments
+          WHERE service_id = ANY($1::text[])
+          ORDER BY service_id, created_at DESC
+        `,
+        serviceIds,
+      );
+      latestPaymentRows.forEach((row) => {
+        const serviceId = String(row.service_id ?? "").trim();
+        if (!serviceId) return;
+        latestPaymentSnapshotByServiceId.set(serviceId, {
+          status: String(row.status ?? "").trim(),
+          returnStatus: String(row.return_status ?? "").trim(),
+          paidAt: row.paid_at ? new Date(row.paid_at).toISOString() : null,
+        });
+      });
+    } catch {
+      // Entornos sin tabla de pagos o esquemas viejos siguen usando el snapshot del JSON.
+    }
   }
 
   const submissionItems = rows.map((row) => {
@@ -376,19 +478,36 @@ export async function getProviderPortalDashboard(email: string) {
     const planType = normalizePlanType(extra.publicationPlan ?? extra.requestedPlan ?? extra.planType);
     const createdAt = row.createdAt ? new Date(String(row.createdAt)).toISOString() : null;
     const rowId = String(row.id ?? "");
+    const latestPayment = latestPaymentSnapshotByServiceId.get(rowId);
     const expiryIso = computeExpiryIso(extra, createdAt, latestPaidPaymentsByServiceId.get(rowId) ?? null);
     return {
       id: rowId,
       email: String(row.email ?? normalizedEmail),
       taxonomyType: String(row.taxonomyType ?? ""),
       status: String(row.status ?? ""),
+      statusReason: String(extra.statusReason ?? ""),
+      statusUpdatedAt: String(extra.statusUpdatedAt ?? ""),
+      refundStatus: String(extra.refundStatus ?? ""),
+      refundRequestedAt: String(extra.refundRequestedAt ?? ""),
+      refundReviewedAt: String(extra.refundReviewedAt ?? ""),
+      refundApprovedAt: String(extra.refundApprovedAt ?? ""),
+      refundRejectedAt: String(extra.refundRejectedAt ?? ""),
+      refundProcessingAt: String(extra.refundProcessingAt ?? ""),
+      refundedAt: String(extra.refundedAt ?? ""),
+      refundFailedAt: String(extra.refundFailedAt ?? ""),
+      refundReason: String(extra.refundReason ?? ""),
+      refundAdminReason: String(extra.refundAdminReason ?? ""),
+      refundAmount: extra.refundAmount ?? null,
+      refundCurrency: String(extra.refundCurrency ?? ""),
+      refundProviderReference: String(extra.refundProviderReference ?? ""),
       createdAt,
       updatedAt: row.updatedAt ? new Date(String(row.updatedAt)).toISOString() : null,
       country: String(row.country ?? ""),
       destinationCountry: String(row.destinationCountry ?? ""),
       profileName: String(extra.name ?? ""),
       planType,
-      paymentStatus: String(extra.paymentStatus ?? ""),
+      paymentStatus: String(latestPayment?.status ?? extra.paymentStatus ?? ""),
+      paymentReturnStatus: String(latestPayment?.returnStatus ?? extra.paymentReturnStatus ?? ""),
       paymentType: String(extra.paymentType ?? ""),
       approvedAt: String(extra.approvedAt ?? ""),
       expirationAt: expiryIso,
@@ -398,6 +517,7 @@ export async function getProviderPortalDashboard(email: string) {
       previousPlan: String(extra.previousPlan ?? ""),
       requestedPlan: String(extra.requestedPlan ?? ""),
       sourceServiceId: String(extra.sourceServiceId ?? ""),
+      whatSearchingRaw: String(row.whatSearching ?? ""),
       draftData: extra,
     };
   });
