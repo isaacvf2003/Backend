@@ -217,8 +217,8 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
       });
     }
 
-    if (currentStatus !== "needs_info") {
-      return NextResponse.json({ ok: false, error: "Only needs_info submissions can be resumed." }, { status: 409 });
+    if (!["needs_info", "rejected"].includes(currentStatus)) {
+      return NextResponse.json({ ok: false, error: "Only needs_info or rejected submissions can be resumed." }, { status: 409 });
     }
     const publicationPlan = normalizePlanType(body.publicationPlan ?? currentExtra.publicationPlan ?? currentExtra.requestedPlan ?? currentExtra.planType);
     const requestedPlan = normalizeText(body.requestedPlan ?? currentExtra.requestedPlan) || (publicationPlan === "monthly" ? "featured_monthly" : publicationPlan === "featured" ? "featured_120d" : "basic_free");
@@ -289,7 +289,8 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
       statusReason: null,
       statusUpdatedAt: nowIso,
       resubmittedAt: nowIso,
-      resubmittedFromNeedsInfo: true,
+      resubmittedFromNeedsInfo: currentStatus === "needs_info",
+      resubmittedFromRejected: currentStatus === "rejected",
       resumeAction: "resume_submission",
     };
 
