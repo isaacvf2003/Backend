@@ -152,16 +152,25 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
 
     const currentExtra = parseJsonObject(row.whatSearching);
     const latestPayment = await getLatestTravelServicePaymentByServiceId(submissionId).catch(() => null);
+    const sourceServiceId = normalizeText(currentExtra.sourceServiceId);
+    const sourcePayment =
+      sourceServiceId && sourceServiceId !== submissionId
+        ? await getLatestTravelServicePaymentByServiceId(sourceServiceId).catch(() => null)
+        : null;
+    const effectivePayment =
+      [latestPayment, sourcePayment].find((payment) => payment && (payment.providerPaymentId || isConfirmedPaymentStatus(payment.status))) ??
+      latestPayment ??
+      sourcePayment;
     const nowIso = new Date().toISOString();
     const currentStatus = normalizeStatus(row.status);
     const action = normalizeText((body as Record<string, unknown>)?.action).toLowerCase();
 
     if (action === "request_refund") {
-      if (!["needs_info", "rejected"].includes(currentStatus)) {
-        return NextResponse.json({ ok: false, error: "Refunds are only available for rejected or needs_info submissions." }, { status: 409 });
+      if (currentStatus !== "rejected") {
+        return NextResponse.json({ ok: false, error: "Refunds are only available for rejected submissions." }, { status: 409 });
       }
 
-      const paymentStatus = normalizeText(latestPayment?.status ?? currentExtra.paymentStatus).toLowerCase();
+      const paymentStatus = normalizeText(effectivePayment?.status ?? currentExtra.paymentStatus).toLowerCase();
       if (!isConfirmedPaymentStatus(paymentStatus)) {
         return NextResponse.json({ ok: false, error: "Only confirmed payments can request a refund." }, { status: 409 });
       }
@@ -170,7 +179,7 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
         return NextResponse.json({ ok: false, error: "This submission already has an active or completed refund." }, { status: 409 });
       }
 
-      const providerPaymentId = normalizeText(latestPayment?.providerPaymentId ?? currentExtra.providerPaymentId);
+      const providerPaymentId = normalizeText(effectivePayment?.providerPaymentId ?? currentExtra.providerPaymentId);
       if (!providerPaymentId) {
         return NextResponse.json({ ok: false, error: "Missing provider payment id for this submission." }, { status: 409 });
       }
@@ -187,8 +196,8 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
         refundFailedAt: null,
         refundReason: normalizeText(currentExtra.statusReason ?? currentExtra.refundReason) || null,
         refundAdminReason: null,
-        refundAmount: latestPayment?.amount ?? currentExtra.planAmount ?? null,
-        refundCurrency: normalizeText(latestPayment?.currency ?? currentExtra.planCurrency) || null,
+        refundAmount: effectivePayment?.amount ?? currentExtra.planAmount ?? null,
+        refundCurrency: normalizeText(effectivePayment?.currency ?? currentExtra.planCurrency) || null,
         refundProviderReference: null,
         refundProviderResponse: null,
         refundProviderError: null,
@@ -217,8 +226,8 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
       });
     }
 
-    if (!["needs_info", "rejected"].includes(currentStatus)) {
-      return NextResponse.json({ ok: false, error: "Only needs_info or rejected submissions can be resumed." }, { status: 409 });
+    if (currentStatus === "rejected") {
+      return NextResponse.json({ ok: false, error: "Rejected submissions cannot be edited from this flow." }, { status: 409 });
     }
     const publicationPlan = normalizePlanType(body.publicationPlan ?? currentExtra.publicationPlan ?? currentExtra.requestedPlan ?? currentExtra.planType);
     const requestedPlan = normalizeText(body.requestedPlan ?? currentExtra.requestedPlan) || (publicationPlan === "monthly" ? "featured_monthly" : publicationPlan === "featured" ? "featured_120d" : "basic_free");
@@ -282,10 +291,10 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
       locale: body.locale ?? currentExtra.locale ?? "es",
       paymentType: body.paymentType ?? currentExtra.paymentType ?? "",
       planType: body.planType ?? currentExtra.planType ?? requestedPlan,
-      paymentStatus: normalizeText(latestPayment?.status ?? currentExtra.paymentStatus),
-      paymentReturnStatus: normalizeText(latestPayment?.returnStatus ?? currentExtra.paymentReturnStatus),
-      providerPaymentId: normalizeText(latestPayment?.providerPaymentId ?? currentExtra.providerPaymentId),
-      merchantCheckoutToken: normalizeText(latestPayment?.merchantCheckoutToken ?? currentExtra.merchantCheckoutToken),
+      paymentStatus: normalizeText(effectivePayment?.status ?? currentExtra.paymentStatus),
+      paymentReturnStatus: normalizeText(effectivePayment?.returnStatus ?? currentExtra.paymentReturnStatus),
+      providerPaymentId: normalizeText(effectivePayment?.providerPaymentId ?? currentExtra.providerPaymentId),
+      merchantCheckoutToken: normalizeText(effectivePayment?.merchantCheckoutToken ?? currentExtra.merchantCheckoutToken),
       statusReason: null,
       statusUpdatedAt: nowIso,
       resubmittedAt: nowIso,
@@ -296,8 +305,8 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
 
     const categoryValue = schema.categoryIsJson ? JSON.stringify(category[0] ?? "") : String(category[0] ?? "");
     const typeProfileValue = schema.typeProfileIsJson ? JSON.stringify(typeProfile[0] ?? "") : String(typeProfile[0] ?? "");
-    const categorySqlValue = schema.categoryIsJson ? "CAST($3 AS jsonb)" : "$3";
-    const typeProfileSqlValue = schema.typeProfileIsJson ? "CAST($4 AS jsonb)" : "$4";
+    const categorySqlValue = schema.categoryIsJson ? "CAST($2 AS jsonb)" : "$2";
+    const typeProfileSqlValue = schema.typeProfileIsJson ? "CAST($3 AS jsonb)" : "$3";
 
     await prisma.$executeRawUnsafe(
       `
@@ -306,17 +315,17 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
           ${q(schema.typeCol)} = $1,
           category = ${categorySqlValue},
           ${q("typeProfile")} = ${typeProfileSqlValue},
-          ${q("email")} = $5,
-          ${q("isOfrezco")} = $6,
-          ${q("isIntermediario")} = $7,
-          ${q("country")} = $8,
-          ${q("destinationCountry")} = $9,
-          ${q(schema.searchingCol)} = $10,
-          ${q(schema.statusCol)} = $11,
-          contanos = $12,
-          website = $13,
+          ${q("email")} = $4,
+          ${q("isOfrezco")} = $5,
+          ${q("isIntermediario")} = $6,
+          ${q("country")} = $7,
+          ${q("destinationCountry")} = $8,
+          ${q(schema.searchingCol)} = $9,
+          ${q(schema.statusCol)} = $10,
+          contanos = $11,
+          website = $12,
           ${q("updatedAt")} = NOW()
-        WHERE id = $14
+        WHERE id = $13
       `,
       "oferente",
       categoryValue,
