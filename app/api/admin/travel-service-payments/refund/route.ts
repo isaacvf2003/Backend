@@ -113,16 +113,32 @@ export async function POST(request: NextRequest) {
     }
 
     const currentExtra = parseJsonObject(row.whatSearching);
-    const latestPayment = await getLatestTravelServicePaymentByServiceId(submissionId).catch(() => null);
     const sourceServiceId = normalizeText(currentExtra.sourceServiceId);
-    const sourcePayment =
-      sourceServiceId && sourceServiceId !== submissionId
-        ? await getLatestTravelServicePaymentByServiceId(sourceServiceId).catch(() => null)
-        : null;
+    const paymentRows = await prisma.$queryRawUnsafe<any[]>(
+      `
+        SELECT * FROM travel_service_payments
+        WHERE service_id = $1 OR (source_service_id = $1 AND source_service_id IS NOT NULL AND source_service_id <> '')
+           OR (service_id = $2 AND $2 IS NOT NULL AND $2 <> '')
+           OR (source_service_id = $2 AND $2 IS NOT NULL AND $2 <> '')
+        ORDER BY created_at DESC
+      `,
+      submissionId,
+      sourceServiceId,
+    );
+    const payments = paymentRows.map(row => ({
+      ...row,
+      status: String(row.status || "").toLowerCase(),
+      providerPaymentId: String(row.provider_payment_id || "").trim(),
+      amount: row.amount ? Number(row.amount) : null,
+      currency: row.currency ? String(row.currency).toUpperCase() : null,
+      returnStatus: String(row.return_status || "").trim(),
+      merchantCheckoutToken: String(row.merchant_checkout_token || "").trim(),
+    }));
+
     const effectivePayment =
-      [latestPayment, sourcePayment].find((p) => p && (p.providerPaymentId || isConfirmedPaymentStatus(p.status))) ??
-      latestPayment ??
-      sourcePayment;
+      payments.find((p) => p.providerPaymentId || isConfirmedPaymentStatus(p.status)) ??
+      payments[0] ??
+      null;
 
     const paymentStatus = normalizeText(effectivePayment?.status ?? currentExtra.paymentStatus).toLowerCase();
     const providerPaymentId = normalizeText(effectivePayment?.providerPaymentId ?? currentExtra.providerPaymentId);
