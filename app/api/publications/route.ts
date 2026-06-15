@@ -236,18 +236,62 @@ export async function GET(req: Request) {
   const dynamicKeys = dynamicGroups.map((g) => g.key).filter((k) => k && k !== "price");
 
   const categoryTaxonomyTypes = await prisma.category.findMany({
-    select: { description: true, taxonomyType: true },
+    select: { id: true, description: true, taxonomyType: true, parentId: true },
   });
   const knownCategoryLabels = categoryTaxonomyTypes.map((category) => String(category.description ?? "")).filter(Boolean);
   const categoryList = splitCsvWithKnownValues(rawCategory, knownCategoryLabels);
   const subcategoryList = splitCsvWithKnownValues(rawSubcategory, knownCategoryLabels);
 
   const taxonomyTypeByCategory = new Map<string, string>();
+  const categoryIdByNormalizedLabel = new Map<string, string>();
+  const categoryLabelById = new Map<string, string>();
+  const childrenByParentId = new Map<string, string[]>();
   categoryTaxonomyTypes.forEach((c) => {
     if (c.description && c.taxonomyType) {
       taxonomyTypeByCategory.set(norm(c.description), String(c.taxonomyType));
     }
+    if (c.id && c.description) {
+      const normalizedLabel = norm(c.description);
+      categoryIdByNormalizedLabel.set(normalizedLabel, c.id);
+      categoryLabelById.set(c.id, normalizedLabel);
+    }
+    if (c.parentId && c.id) {
+      const siblings = childrenByParentId.get(c.parentId) ?? [];
+      siblings.push(c.id);
+      childrenByParentId.set(c.parentId, siblings);
+    }
   });
+
+  const descendantCategoryLabels = new Map<string, Set<string>>();
+  const descendantsForLabel = (label: string) => {
+    const normalized = norm(label);
+    const cached = descendantCategoryLabels.get(normalized);
+    if (cached) return cached;
+
+    const rootId = categoryIdByNormalizedLabel.get(normalized);
+    const collected = new Set<string>(normalized ? [normalized] : []);
+    if (!rootId) {
+      descendantCategoryLabels.set(normalized, collected);
+      return collected;
+    }
+
+    const queue = [rootId];
+    const seen = new Set<string>(queue);
+    while (queue.length) {
+      const currentId = queue.shift()!;
+      const currentLabel = categoryLabelById.get(currentId);
+      if (currentLabel) collected.add(currentLabel);
+      const children = childrenByParentId.get(currentId) ?? [];
+      children.forEach((childId) => {
+        if (seen.has(childId)) return;
+        seen.add(childId);
+        queue.push(childId);
+      });
+    }
+
+    descendantCategoryLabels.set(normalized, collected);
+    return collected;
+  };
 
   const optionIdByGroupValue = new Map<string, Map<string, Set<string>>>();
   for (const group of dynamicGroups) {
@@ -498,7 +542,18 @@ export async function GET(req: Request) {
       const wantedSubs = subcategoryList.map(norm);
       const wantedCats = categoryList.map(norm);
       if (wantedSubs.length && !wantedSubs.some((wantedSub) => subcategoryValues.includes(wantedSub))) return false;
-      if (wantedCats.length && !wantedCats.some((wantedCat) => categoryValues.includes(wantedCat))) return false;
+      if (
+        wantedCats.length &&
+        !wantedCats.some((wantedCat) => {
+          const allowedLabels = descendantsForLabel(wantedCat);
+          return (
+            categoryValues.some((value) => allowedLabels.has(value)) ||
+            subcategoryValues.some((value) => allowedLabels.has(value))
+          );
+        })
+      ) {
+        return false;
+      }
     }
 
     if (firstOrderedFilter) {
@@ -508,7 +563,9 @@ export async function GET(req: Request) {
         const fields = (p as any)?.fields ?? {};
         candidateValues = [
           norm((p as any).category),
+          norm((p as any).subcategory),
           ...(Array.isArray(fields.categorySelections) ? fields.categorySelections.map((entry: any) => norm(String(entry ?? ""))) : []),
+          ...(Array.isArray(fields.subcategorySelections) ? fields.subcategorySelections.map((entry: any) => norm(String(entry ?? ""))) : []),
         ].filter(Boolean);
       } else if (firstOrderedFilter.key === "subcategory") {
         const fields = (p as any)?.fields ?? {};
@@ -519,7 +576,15 @@ export async function GET(req: Request) {
       } else {
         candidateValues = publicationValuesByTaxonomyType(p, firstOrderedFilter.key);
       }
-      if (!wanted.some((value) => candidateValues.includes(value))) return false;
+      if (firstOrderedFilter.key === "category") {
+        const matchesFirstCategory = wanted.some((value) => {
+          const allowedLabels = descendantsForLabel(value);
+          return candidateValues.some((candidate) => allowedLabels.has(candidate));
+        });
+        if (!matchesFirstCategory) return false;
+      } else if (!wanted.some((value) => candidateValues.includes(value))) {
+        return false;
+      }
     }
 
     if (taxonomyTypeList.length) {
