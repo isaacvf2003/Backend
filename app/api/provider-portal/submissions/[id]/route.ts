@@ -226,9 +226,6 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
       });
     }
 
-    if (currentStatus === "rejected") {
-      return NextResponse.json({ ok: false, error: "Rejected submissions cannot be edited from this flow." }, { status: 409 });
-    }
     const publicationPlan = normalizePlanType(body.publicationPlan ?? currentExtra.publicationPlan ?? currentExtra.requestedPlan ?? currentExtra.planType);
     const requestedPlan = normalizeText(body.requestedPlan ?? currentExtra.requestedPlan) || (publicationPlan === "monthly" ? "featured_monthly" : publicationPlan === "featured" ? "featured_120d" : "basic_free");
     const category = toStringArray(body.category ?? currentExtra.category);
