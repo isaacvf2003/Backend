@@ -539,6 +539,7 @@ export async function GET(req: Request) {
         : [];
       const categoryValues = Array.from(new Set([norm((p as any).category), ...fieldCategorySelections].filter(Boolean)));
       const subcategoryValues = Array.from(new Set([norm((p as any).subcategory), ...fieldSubcategorySelections].filter(Boolean)));
+      const flexibleValues = publicationFlexibleValues(p);
       const wantedSubs = subcategoryList.map(norm);
       const wantedCats = categoryList.map(norm);
       if (wantedSubs.length && !wantedSubs.some((wantedSub) => subcategoryValues.includes(wantedSub))) return false;
@@ -548,7 +549,8 @@ export async function GET(req: Request) {
           const allowedLabels = descendantsForLabel(wantedCat);
           return (
             categoryValues.some((value) => allowedLabels.has(value)) ||
-            subcategoryValues.some((value) => allowedLabels.has(value))
+            subcategoryValues.some((value) => allowedLabels.has(value)) ||
+            flexibleValues.some((value) => allowedLabels.has(value))
           );
         })
       ) {
@@ -566,6 +568,7 @@ export async function GET(req: Request) {
           norm((p as any).subcategory),
           ...(Array.isArray(fields.categorySelections) ? fields.categorySelections.map((entry: any) => norm(String(entry ?? ""))) : []),
           ...(Array.isArray(fields.subcategorySelections) ? fields.subcategorySelections.map((entry: any) => norm(String(entry ?? ""))) : []),
+          ...publicationFlexibleValues(p),
         ].filter(Boolean);
       } else if (firstOrderedFilter.key === "subcategory") {
         const fields = (p as any)?.fields ?? {};
