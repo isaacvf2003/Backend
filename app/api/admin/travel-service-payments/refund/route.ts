@@ -108,17 +108,27 @@ export async function POST(request: NextRequest) {
     }
 
     const currentStatus = normalizeStatus(row.status);
-    if (!["needs_info", "rejected"].includes(currentStatus)) {
-      return NextResponse.json({ ok: false, error: "Refunds are only available for rejected or needs_info submissions." }, { status: 409 });
+    if (currentStatus !== "rejected") {
+      return NextResponse.json({ ok: false, error: "Refunds are only available for rejected submissions." }, { status: 409 });
     }
 
     const currentExtra = parseJsonObject(row.whatSearching);
     const latestPayment = await getLatestTravelServicePaymentByServiceId(submissionId).catch(() => null);
-    const paymentStatus = normalizeText(latestPayment?.status ?? currentExtra.paymentStatus).toLowerCase();
-    const providerPaymentId = normalizeText(latestPayment?.providerPaymentId ?? currentExtra.providerPaymentId);
+    const sourceServiceId = normalizeText(currentExtra.sourceServiceId);
+    const sourcePayment =
+      sourceServiceId && sourceServiceId !== submissionId
+        ? await getLatestTravelServicePaymentByServiceId(sourceServiceId).catch(() => null)
+        : null;
+    const effectivePayment =
+      [latestPayment, sourcePayment].find((p) => p && (p.providerPaymentId || isConfirmedPaymentStatus(p.status))) ??
+      latestPayment ??
+      sourcePayment;
+
+    const paymentStatus = normalizeText(effectivePayment?.status ?? currentExtra.paymentStatus).toLowerCase();
+    const providerPaymentId = normalizeText(effectivePayment?.providerPaymentId ?? currentExtra.providerPaymentId);
     const currentRefundStatus = normalizeRefundStatus(currentExtra.refundStatus);
-    const baseAmount = latestPayment?.amount ?? (Number.isFinite(Number(currentExtra.refundAmount)) ? Number(currentExtra.refundAmount) : null);
-    const baseCurrency = normalizeText(latestPayment?.currency ?? currentExtra.refundCurrency ?? currentExtra.planCurrency) || null;
+    const baseAmount = effectivePayment?.amount ?? (Number.isFinite(Number(currentExtra.refundAmount)) ? Number(currentExtra.refundAmount) : null);
+    const baseCurrency = normalizeText(effectivePayment?.currency ?? currentExtra.refundCurrency ?? currentExtra.planCurrency) || null;
     const nowIso = new Date().toISOString();
 
     const persistExtra = async (patch: Record<string, unknown>) => {
