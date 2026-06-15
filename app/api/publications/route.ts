@@ -400,6 +400,16 @@ export async function GET(req: Request) {
     return Array.from(new Set(values));
   };
 
+  const firstOrderedFilter = (() => {
+    for (const [rawKey, rawValue] of url.searchParams.entries()) {
+      const key = normalizeTaxonomyTypeKey(rawKey);
+      if (!["category", "subcategory", ...allDynamicKeys.map(normalizeTaxonomyTypeKey)].includes(key)) continue;
+      const values = splitCsv(rawValue).map(norm).filter(Boolean);
+      if (values.length) return { key, values };
+    }
+    return null;
+  })();
+
   const publicationFlexibleValues = (publication: any) => {
     const fields = (publication as any)?.fields ?? {};
     const values: string[] = [];
@@ -489,6 +499,27 @@ export async function GET(req: Request) {
       const wantedCats = categoryList.map(norm);
       if (wantedSubs.length && !wantedSubs.some((wantedSub) => subcategoryValues.includes(wantedSub))) return false;
       if (wantedCats.length && !wantedCats.some((wantedCat) => categoryValues.includes(wantedCat))) return false;
+    }
+
+    if (firstOrderedFilter) {
+      const wanted = firstOrderedFilter.values;
+      let candidateValues: string[] = [];
+      if (firstOrderedFilter.key === "category") {
+        const fields = (p as any)?.fields ?? {};
+        candidateValues = [
+          norm((p as any).category),
+          ...(Array.isArray(fields.categorySelections) ? fields.categorySelections.map((entry: any) => norm(String(entry ?? ""))) : []),
+        ].filter(Boolean);
+      } else if (firstOrderedFilter.key === "subcategory") {
+        const fields = (p as any)?.fields ?? {};
+        candidateValues = [
+          norm((p as any).subcategory),
+          ...(Array.isArray(fields.subcategorySelections) ? fields.subcategorySelections.map((entry: any) => norm(String(entry ?? ""))) : []),
+        ].filter(Boolean);
+      } else {
+        candidateValues = publicationValuesByTaxonomyType(p, firstOrderedFilter.key);
+      }
+      if (!wanted.some((value) => candidateValues.includes(value))) return false;
     }
 
     if (taxonomyTypeList.length) {
