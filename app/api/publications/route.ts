@@ -448,7 +448,13 @@ export async function GET(req: Request) {
     for (const [rawKey, rawValue] of url.searchParams.entries()) {
       const key = normalizeTaxonomyTypeKey(rawKey);
       if (!["category", "subcategory", ...allDynamicKeys.map(normalizeTaxonomyTypeKey)].includes(key)) continue;
-      const values = splitCsv(rawValue).map(norm).filter(Boolean);
+      const values = (
+        key === "category" || key === "subcategory"
+          ? splitCsvWithKnownValues(rawValue, knownCategoryLabels)
+          : splitCsv(rawValue)
+      )
+        .map(norm)
+        .filter(Boolean);
       if (values.length) return { key, values };
     }
     return null;
