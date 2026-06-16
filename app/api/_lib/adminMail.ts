@@ -189,6 +189,49 @@ export async function sendAdminPasswordResetCode(params: { email: string; code: 
   });
 }
 
+export async function sendRefundSuccessEmail(params: {
+  email: string;
+  locale?: string | null;
+  recipientName?: string | null;
+}) {
+  if (getMailProvider() === "none") return;
+  if (!isValidEmailAddress(params.email)) return;
+  const locale = normalizeLocale(params.locale);
+  const copy = {
+    es: {
+      subject: "Tu reembolso fue procesado exitosamente",
+      title: "Tu reembolso fue procesado",
+      body: "Tu reembolso ha sido procesado exitosamente. La solicitud fue reembolsada y no se requiere ninguna acción adicional de tu parte.",
+    },
+    en: {
+      subject: "Your refund was processed successfully",
+      title: "Your refund was processed",
+      body: "Your refund has been processed successfully. The request was refunded and no further action is needed on your part.",
+    },
+    pt: {
+      subject: "Seu reembolso foi processado com sucesso",
+      title: "Seu reembolso foi processado",
+      body: "Seu reembolso foi processado com sucesso. A solicitação foi reembolsada e nenhuma ação adicional é necessária de sua parte.",
+    },
+    it: {
+      subject: "Il tuo rimborso è stato elaborato con successo",
+      title: "Il tuo rimborso è stato elaborato",
+      body: "Il tuo rimborso è stato elaborato con successo. La richiesta è stata rimborsata e non è richiesta alcuna ulteriore azione da parte tua.",
+    },
+  } as const;
+  const txt = copy[locale];
+  await sendEmail({
+    to: params.email,
+    subject: txt.subject,
+    html: renderEmailShell({
+      locale,
+      title: txt.title,
+      recipientName: params.recipientName,
+      bodyHtml: `<p style="margin:0;font-size:16px;line-height:1.7;color:#334155">${escapeHtml(txt.body)}</p>`,
+    }),
+  });
+}
+
 export async function sendTravelServiceReceivedEmail(params: {
   email: string;
   locale?: string | null;
