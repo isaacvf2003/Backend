@@ -3,6 +3,7 @@ import prisma from "@/app/lib/prisma";
 import { requireAdmin } from "@/app/api/_lib/guard";
 import { createDlocalGoRefund } from "@/app/api/_lib/dlocalgo";
 import { getLatestTravelServicePaymentByServiceId } from "@/app/api/_lib/travelServiceBilling";
+import { sendRefundSuccessEmail } from "@/app/api/_lib/adminMail";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -237,6 +238,15 @@ export async function POST(request: NextRequest) {
         refundedAt: mappedStatus === "refunded" ? settledAt : null,
         refundFailedAt: mappedStatus === "refund_failed" ? settledAt : null,
       });
+
+      if (mappedStatus === "refunded") {
+        await sendRefundSuccessEmail({
+          email: String(row.email).trim(),
+          locale: String(currentExtra.locale ?? "es"),
+          recipientName: String(currentExtra.name ?? "").trim(),
+        }).catch(() => null);
+      }
+
       return NextResponse.json({
         ok: true,
         item: {
