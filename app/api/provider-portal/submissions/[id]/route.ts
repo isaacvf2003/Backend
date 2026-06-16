@@ -181,8 +181,8 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
     const action = normalizeText((body as Record<string, unknown>)?.action).toLowerCase();
 
     if (action === "request_refund") {
-      if (currentStatus !== "rejected") {
-        return NextResponse.json({ ok: false, error: "Refunds are only available for rejected submissions." }, { status: 409 });
+      if (!["rejected", "needs_info"].includes(currentStatus)) {
+        return NextResponse.json({ ok: false, error: "Refunds are only available for rejected or needs-info submissions." }, { status: 409 });
       }
 
       const paymentStatus = normalizeText(effectivePayment?.status ?? currentExtra.paymentStatus).toLowerCase();
