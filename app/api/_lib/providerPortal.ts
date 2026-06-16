@@ -421,7 +421,7 @@ export async function getProviderPortalDashboard(email: string) {
 
   const serviceIds = rows.map((row) => String(row.id ?? "")).filter(Boolean);
   const latestPaidPaymentsByServiceId = new Map<string, string>();
-  const latestPaymentSnapshotByServiceId = new Map<string, { status: string; returnStatus: string; paidAt: string | null }>();
+  const latestPaymentSnapshotByServiceId = new Map<string, { status: string; returnStatus: string; paidAt: string | null; providerPaymentId: string | null }>();
   if (serviceIds.length) {
     try {
       const paymentRows = await prisma.$queryRawUnsafe<Array<{ service_id: string; paid_at: Date | string | null }>>(
@@ -450,9 +450,10 @@ export async function getProviderPortalDashboard(email: string) {
         status: string | null;
         return_status: string | null;
         paid_at: Date | string | null;
+        provider_payment_id: string | null;
       }>>(
         `
-          SELECT DISTINCT ON (service_id) service_id, status, return_status, paid_at
+          SELECT DISTINCT ON (service_id) service_id, status, return_status, paid_at, provider_payment_id
           FROM travel_service_payments
           WHERE service_id = ANY($1::text[])
           ORDER BY service_id, created_at DESC
@@ -466,6 +467,7 @@ export async function getProviderPortalDashboard(email: string) {
           status: String(row.status ?? "").trim(),
           returnStatus: String(row.return_status ?? "").trim(),
           paidAt: row.paid_at ? new Date(row.paid_at).toISOString() : null,
+            providerPaymentId: row.provider_payment_id ? String(row.provider_payment_id).trim() : null,
         });
       });
     } catch {
@@ -508,6 +510,7 @@ export async function getProviderPortalDashboard(email: string) {
       planType,
       paymentStatus: String(latestPayment?.status ?? extra.paymentStatus ?? ""),
       paymentReturnStatus: String(latestPayment?.returnStatus ?? extra.paymentReturnStatus ?? ""),
+      providerPaymentId: String(latestPayment?.providerPaymentId ?? extra.providerPaymentId ?? ""),
       paymentType: String(extra.paymentType ?? ""),
       approvedAt: String(extra.approvedAt ?? ""),
       expirationAt: expiryIso,
