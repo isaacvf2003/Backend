@@ -108,8 +108,8 @@ export async function POST(request: NextRequest) {
     }
 
     const currentStatus = normalizeStatus(row.status);
-    if (currentStatus !== "rejected") {
-      return NextResponse.json({ ok: false, error: "Refunds are only available for rejected submissions." }, { status: 409 });
+    if (!["rejected", "needs_info"].includes(currentStatus)) {
+      return NextResponse.json({ ok: false, error: "Refunds are only available for rejected or needs-info submissions." }, { status: 409 });
     }
 
     const currentExtra = parseJsonObject(row.whatSearching);
