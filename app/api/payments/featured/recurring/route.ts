@@ -65,6 +65,7 @@ async function getAutoRecurringCandidates() {
     WHERE p.plan_type = 'featured_monthly'
       AND p.status = 'paid'
       AND p.merchant_checkout_token IS NOT NULL
+      AND (ts."whatSearching"::jsonb->>'recurringStatus' IS NULL OR ts."whatSearching"::jsonb->>'recurringStatus' <> 'cancelled_at_period_end')
     ORDER BY p.service_id, p.created_at DESC
   `);
 
@@ -109,6 +110,7 @@ async function getRecurringCandidateByServiceId(serviceId: string) {
         AND p.plan_type = 'featured_monthly'
         AND p.status = 'paid'
         AND p.merchant_checkout_token IS NOT NULL
+        AND (ts."whatSearching"::jsonb->>'recurringStatus' IS NULL OR ts."whatSearching"::jsonb->>'recurringStatus' <> 'cancelled_at_period_end')
       ORDER BY p.created_at DESC
       LIMIT 1
     `,
