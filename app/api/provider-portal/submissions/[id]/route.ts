@@ -3,6 +3,8 @@ import prisma from "@/app/lib/prisma";
 import { getProviderPortalSession } from "@/app/api/_lib/providerPortal";
 import { getTravelServiceHistorySourceById, upsertDashboardServiceHistory } from "@/app/api/_lib/dashboardHistory";
 import { getLatestTravelServicePaymentByServiceId } from "@/app/api/_lib/travelServiceBilling";
+import { cancelDlocalGoSubscription } from "@/app/api/_lib/dlocalgo";
+import { sendSubscriptionCancelledEmail } from "@/app/api/_lib/adminMail";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -237,6 +239,98 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
           id: submissionId,
           refundStatus: "refund_requested",
           refundRequestedAt: nowIso,
+        },
+      });
+    }
+
+    if (action === "cancel_subscription") {
+      const planType = normalizePlanType(currentExtra.publicationPlan ?? currentExtra.requestedPlan ?? currentExtra.planType);
+      if (planType !== "monthly") {
+        return NextResponse.json({ ok: false, error: "Cancellation is only available for monthly subscriptions." }, { status: 409 });
+      }
+
+      if (currentExtra.recurringStatus === "cancelled_at_period_end") {
+        return NextResponse.json({ ok: false, error: "Subscription is already cancelled." }, { status: 409 });
+      }
+
+      const paymentStatus = normalizeText(effectivePayment?.status ?? currentExtra.paymentStatus).toLowerCase();
+      if (!isConfirmedPaymentStatus(paymentStatus)) {
+        return NextResponse.json({ ok: false, error: "Only active paid subscriptions can be cancelled." }, { status: 409 });
+      }
+
+      const subscriptionId = normalizeText(currentExtra.featuredMonthlyDlocalPlanId || currentExtra.dlocalPlanId || currentExtra.providerPaymentId);
+      
+      let cancellationProviderResponse = null;
+      let cancellationProviderError = null;
+      let success = true;
+
+      if (subscriptionId) {
+        try {
+          const dlocalResult = await cancelDlocalGoSubscription(subscriptionId);
+          cancellationProviderResponse = dlocalResult.raw;
+        } catch (error) {
+          console.error("Failed to cancel subscription in dLocal Go:", error);
+          cancellationProviderError = error instanceof Error ? error.message : "unknown";
+          success = false;
+        }
+      }
+
+      if (!success) {
+        const failedExtra = {
+          ...currentExtra,
+          recurringStatus: "cancellation_pending_manual_provider_action",
+          recurringCancellationError: cancellationProviderError,
+          recurringCancellationAttemptedAt: nowIso,
+        };
+
+        await prisma.$executeRawUnsafe(
+          `UPDATE ${q("travel_services")} SET ${q(schema.searchingCol)} = $2, ${q("updatedAt")} = NOW() WHERE id = $1`,
+          submissionId,
+          JSON.stringify(failedExtra),
+        );
+
+        return NextResponse.json({
+          ok: false,
+          error: "No se pudo cancelar automáticamente en dLocal Go. Por favor contacta a soporte.",
+          errorCode: "cancellation_failed",
+        }, { status: 500 });
+      }
+
+      const nextExtra = {
+        ...currentExtra,
+        recurringStatus: "cancelled_at_period_end",
+        recurringCancelledAt: nowIso,
+        recurringCancelEffectiveAt: currentExtra.expirationAt || currentExtra.featuredExpiresAt || null,
+        recurringCancellationRequestedBy: sessionEmail,
+        recurringCancellationSource: "provider_portal",
+        recurringCancellationProviderResponse: cancellationProviderResponse,
+      };
+
+      await prisma.$executeRawUnsafe(
+        `
+          UPDATE ${q("travel_services")}
+          SET ${q(schema.searchingCol)} = $2,
+              ${q("updatedAt")} = NOW()
+          WHERE id = $1
+        `,
+        submissionId,
+        JSON.stringify(nextExtra),
+      );
+
+      await sendSubscriptionCancelledEmail({
+        email: sessionEmail,
+        locale: String(currentExtra.locale || "es"),
+        recipientName: String(currentExtra.name || ""),
+        expirationIso: String(nextExtra.recurringCancelEffectiveAt || ""),
+      }).catch(err => console.error("Failed to send cancellation email:", err));
+
+      return NextResponse.json({
+        ok: true,
+        item: {
+          id: submissionId,
+          recurringStatus: "cancelled_at_period_end",
+          recurringCancelledAt: nowIso,
+          recurringCancelEffectiveAt: nextExtra.recurringCancelEffectiveAt,
         },
       });
     }
