@@ -448,3 +448,16 @@ export async function createDlocalGoSubscriptionPlan(input: CreateSubscriptionPl
   const data = await requestDlocalGo("POST", "/v1/subscription/plan", payload);
   return normalizeSubscriptionPlanDetails(data);
 }
+
+export async function cancelDlocalGoSubscription(subscriptionId: string) {
+  const id = String(subscriptionId ?? "").trim();
+  if (!id) {
+    throw new Error("Falta id de suscripción para cancelar en dLocal Go.");
+  }
+  try {
+    const data = await requestDlocalGo("POST", `/v1/subscription/${encodeURIComponent(id)}/cancel`);
+    return { ok: true, raw: data };
+  } catch (error) {
+    throw error;
+  }
+}

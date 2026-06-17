@@ -199,6 +199,23 @@ export async function applyResolvedTravelServicePayment(
       recurringLastStatus: isMonthlyPlan ? "paid" : String(current.recurringLastStatus ?? ""),
       recurringLastChargedAt: isMonthlyPlan ? (paidAt ?? new Date()).toISOString() : String(current.recurringLastChargedAt ?? ""),
     });
+
+    // Synchronize Publication expiration if it exists
+    try {
+      const linkedPublications = await prisma.$queryRawUnsafe<Array<{ id: string }>>(
+        `SELECT id FROM publications WHERE fields->>'sourceServiceId' = $1 LIMIT 1`,
+        payment.serviceId,
+      );
+      if (linkedPublications?.[0]?.id) {
+        await prisma.$executeRawUnsafe(
+          `UPDATE publications SET expiration = $1, "updatedAt" = NOW() WHERE id = $2`,
+          expiry.toISOString(),
+          linkedPublications[0].id,
+        );
+      }
+    } catch (err) {
+      console.error("[travelServicePaymentFlow] Failed to sync publication expiration:", err);
+    }
   } else if (storedStatus === "failed" || storedStatus === "cancelled") {
     if (options?.source !== "recurring") {
       await updateTravelServiceLifecycleStatus(payment.serviceId, storedStatus === "cancelled" ? "pago_cancelado" : "pago_fallido");

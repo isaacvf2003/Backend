@@ -520,6 +520,9 @@ export async function getProviderPortalDashboard(email: string) {
       previousPlan: String(extra.previousPlan ?? ""),
       requestedPlan: String(extra.requestedPlan ?? ""),
       sourceServiceId: String(extra.sourceServiceId ?? ""),
+      recurringStatus: String(extra.recurringStatus ?? ""),
+      recurringCancelledAt: String(extra.recurringCancelledAt ?? ""),
+      recurringCancelEffectiveAt: String(extra.recurringCancelEffectiveAt ?? ""),
       whatSearchingRaw: String(row.whatSearching ?? ""),
       draftData: extra,
     };
