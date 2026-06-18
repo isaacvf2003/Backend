@@ -115,6 +115,13 @@ function isValidEmail(value: string) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value ?? "").trim());
 }
 
+function resolvePortalOwnerEmail(extra: Record<string, unknown>, fallbackEmail: unknown) {
+  const portalOwnerEmail = normalizeEmail(extra.portalOwnerEmail);
+  if (extra.submittedViaPortal === true && isValidEmail(portalOwnerEmail)) return portalOwnerEmail;
+  const fallback = normalizeEmail(fallbackEmail);
+  return isValidEmail(fallback) ? fallback : String(fallbackEmail ?? "").trim();
+}
+
 function resolveProviderLocale(extra: Record<string, unknown>) {
   const candidates = [
     extra.locale,
@@ -177,12 +184,14 @@ export async function GET() {
 
     const items = rows.map((row) => {
       const extra = parseExtraData(row.whatSearching);
+      const canonicalEmail = resolvePortalOwnerEmail(extra, row.email);
       return {
         id: String(row.id ?? ''),
         taxonomyType: String(row.taxonomyType ?? ''),
         category: extra.category ?? row.category ?? '',
         typeProfile: extra.typeProfile ?? row.typeProfile ?? '',
-        email: String(row.email ?? ''),
+        email: canonicalEmail,
+        submittedEmail: String(row.email ?? ''),
         name: String(extra.name ?? ''),
         phone: String(extra.phone ?? ''),
         isOfrezco: Boolean(row.isOfrezco),
@@ -253,6 +262,11 @@ export async function POST(request: Request) {
     const rawPlanAmount = Number(body.planAmount ?? 0);
     const planAmount = Number.isFinite(rawPlanAmount) && rawPlanAmount > 0 ? rawPlanAmount : 0;
     const isPartnerPromoApplicant = body.isIntermediario === true;
+    const portalOwnerEmail = normalizeEmail(body.portalOwnerEmail ?? body.email ?? "");
+    const submittedViaPortal = body.submittedViaPortal === true;
+    const persistedEmail = submittedViaPortal && isValidEmail(portalOwnerEmail)
+      ? portalOwnerEmail
+      : String(body.email ?? '').trim();
     let promoMeta: Record<string, unknown> | null = null;
 
     if ((publicationPlan === "featured" || publicationPlan === "monthly") && requestedPromoCode) {
@@ -336,8 +350,9 @@ export async function POST(request: Request) {
       planCurrency: body.planCurrency ?? "USD",
       discountedPlanAmount: body.discountedPlanAmount ?? 0,
       acceptedTerms: body.acceptedTerms === true,
-      submittedViaPortal: body.submittedViaPortal === true,
-      portalOwnerEmail: String(body.portalOwnerEmail ?? body.email ?? "").trim().toLowerCase(),
+      submittedViaPortal,
+      portalOwnerEmail,
+      submittedEmail: String(body.email ?? "").trim(),
       locale: body.locale ?? "es",
       matchAlertEnabled: body.matchAlertEnabled === true,
       matchAlertSearchUrl: String(body.matchAlertSearchUrl ?? "").trim(),
@@ -363,7 +378,7 @@ export async function POST(request: Request) {
         String(body.taxonomyType || 'oferente'),
         categoryValue,
         typeProfileValue,
-        String(body.email ?? ''),
+        persistedEmail,
         Boolean(body.isOfrezco),
         Boolean(body.isIntermediario),
         String(body.country ?? ''),
@@ -478,9 +493,9 @@ export async function PUT(request: Request) {
       nextReason: reason,
     })) {
       const extraEmailCandidates = [
+        extra.portalOwnerEmail,
         target.email,
         extra.email,
-        extra.portalOwnerEmail,
         (extra.draftData as Record<string, unknown> | undefined)?.email,
       ].map((value) => normalizeEmail(value));
       const recipientEmail = extraEmailCandidates.find((value) => isValidEmail(value)) ?? "";
