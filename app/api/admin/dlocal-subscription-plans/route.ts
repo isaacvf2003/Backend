@@ -20,6 +20,52 @@ import { createDlocalGoSubscriptionPlan, normalizeSubscriptionCountryCode } from
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
+function normalizeBaseUrl(value: string | null | undefined) {
+  return String(value ?? "").trim().replace(/\/$/, "");
+}
+
+function resolveOriginFromReferer(value: string | null | undefined) {
+  const raw = String(value ?? "").trim();
+  if (!raw) return "";
+  try {
+    return new URL(raw).origin.replace(/\/$/, "");
+  } catch {
+    return "";
+  }
+}
+
+function getFrontendBaseUrl(req: Request) {
+  return normalizeBaseUrl(
+    process.env.FRONTEND_URL
+    || process.env.NEXT_PUBLIC_SITE_URL
+    || process.env.NEXT_PUBLIC_APP_URL
+    || req.headers.get("origin")
+    || resolveOriginFromReferer(req.headers.get("referer"))
+    || "",
+  );
+}
+
+function getBackendBaseUrl(req: Request) {
+  return normalizeBaseUrl(
+    process.env.BACKEND_API_URL
+    || process.env.BACKEND_URL
+    || process.env.NEXT_PUBLIC_API_URL
+    || new URL(req.url).origin
+    || "",
+  );
+}
+
+function buildInternalSubscriptionUrls(req: Request) {
+  const frontendBase = getFrontendBaseUrl(req);
+  const backendBase = getBackendBaseUrl(req);
+  return {
+    successUrl: frontendBase ? `${frontendBase}/featured-payment-return?status=success` : null,
+    backUrl: frontendBase ? `${frontendBase}/featured-payment-return?status=cancel` : null,
+    errorUrl: frontendBase ? `${frontendBase}/featured-payment-return?status=cancel` : null,
+    notificationUrl: backendBase ? `${backendBase}/api/dlocalgo/webhook` : null,
+  };
+}
+
 function normalizeCurrency(value: string) {
   return String(value ?? "").trim().toUpperCase() === "ARS" ? "ARS" : "USD";
 }
@@ -91,10 +137,7 @@ export async function POST(req: Request) {
     const name = normalizeNullableText(body?.name);
     const description = normalizeNullableText(body?.description);
     const manualSubscribeUrl = normalizeNullableText(body?.manualSubscribeUrl);
-    const successUrl = normalizeNullableText(body?.successUrl);
-    const backUrl = normalizeNullableText(body?.backUrl);
-    const errorUrl = normalizeNullableText(body?.errorUrl);
-    const notificationUrl = normalizeNullableText(body?.notificationUrl);
+    const internalUrls = buildInternalSubscriptionUrls(req);
     const dayOfMonth = normalizeNullableNumber(body?.dayOfMonth);
     const maxPeriods = normalizeNullableNumber(body?.maxPeriods);
     const providerCountry = resolveDlocalSubscriptionCountry({
@@ -142,10 +185,10 @@ export async function POST(req: Request) {
         amount,
         dayOfMonth,
         maxPeriods,
-        successUrl: successUrl ?? undefined,
-        backUrl: backUrl ?? undefined,
-        errorUrl: errorUrl ?? undefined,
-        notificationUrl: notificationUrl ?? undefined,
+        successUrl: internalUrls.successUrl ?? undefined,
+        backUrl: internalUrls.backUrl ?? undefined,
+        errorUrl: internalUrls.errorUrl ?? undefined,
+        notificationUrl: internalUrls.notificationUrl ?? undefined,
       });
     }
 
@@ -159,10 +202,10 @@ export async function POST(req: Request) {
       frequencyValue: 1,
       dayOfMonth,
       maxPeriods,
-      successUrl,
-      backUrl,
-      errorUrl,
-      notificationUrl,
+      successUrl: providerMode === "api" ? internalUrls.successUrl : null,
+      backUrl: providerMode === "api" ? internalUrls.backUrl : null,
+      errorUrl: providerMode === "api" ? internalUrls.errorUrl : null,
+      notificationUrl: providerMode === "api" ? internalUrls.notificationUrl : null,
       manualSubscribeUrl,
       providerMode,
       dlocalPlanId: remotePlan?.id ?? null,
@@ -205,10 +248,7 @@ export async function PUT(req: Request) {
     const name = normalizeNullableText(body?.name ?? current.name);
     const description = normalizeNullableText(body?.description ?? current.description ?? "");
     const manualSubscribeUrl = normalizeNullableText(body?.manualSubscribeUrl ?? current.manualSubscribeUrl ?? "");
-    const successUrl = normalizeNullableText(body?.successUrl ?? current.successUrl ?? "");
-    const backUrl = normalizeNullableText(body?.backUrl ?? current.backUrl ?? "");
-    const errorUrl = normalizeNullableText(body?.errorUrl ?? current.errorUrl ?? "");
-    const notificationUrl = normalizeNullableText(body?.notificationUrl ?? current.notificationUrl ?? "");
+    const internalUrls = buildInternalSubscriptionUrls(req);
     const dayOfMonth = normalizeNullableNumber(body?.dayOfMonth ?? current.dayOfMonth);
     const maxPeriods = normalizeNullableNumber(body?.maxPeriods ?? current.maxPeriods);
     const providerCountry = resolveDlocalSubscriptionCountry({
@@ -264,10 +304,10 @@ export async function PUT(req: Request) {
         || amount !== current.amount
         || dayOfMonth !== current.dayOfMonth
         || maxPeriods !== current.maxPeriods
-        || successUrl !== current.successUrl
-        || backUrl !== current.backUrl
-        || errorUrl !== current.errorUrl
-        || notificationUrl !== current.notificationUrl
+        || internalUrls.successUrl !== current.successUrl
+        || internalUrls.backUrl !== current.backUrl
+        || internalUrls.errorUrl !== current.errorUrl
+        || internalUrls.notificationUrl !== current.notificationUrl
         || country !== current.country
         || !current.country);
 
@@ -280,10 +320,10 @@ export async function PUT(req: Request) {
         amount,
         dayOfMonth,
         maxPeriods,
-        successUrl: successUrl ?? undefined,
-        backUrl: backUrl ?? undefined,
-        errorUrl: errorUrl ?? undefined,
-        notificationUrl: notificationUrl ?? undefined,
+        successUrl: internalUrls.successUrl ?? undefined,
+        backUrl: internalUrls.backUrl ?? undefined,
+        errorUrl: internalUrls.errorUrl ?? undefined,
+        notificationUrl: internalUrls.notificationUrl ?? undefined,
       });
     }
 
@@ -298,15 +338,17 @@ export async function PUT(req: Request) {
       frequencyValue: 1,
       dayOfMonth,
       maxPeriods,
-      successUrl,
-      backUrl,
-      errorUrl,
-      notificationUrl,
+      successUrl: providerMode === "api" ? internalUrls.successUrl : null,
+      backUrl: providerMode === "api" ? internalUrls.backUrl : null,
+      errorUrl: providerMode === "api" ? internalUrls.errorUrl : null,
+      notificationUrl: providerMode === "api" ? internalUrls.notificationUrl : null,
       manualSubscribeUrl,
       providerMode,
       dlocalPlanId: remotePlan?.id ?? current.dlocalPlanId,
       planToken: remotePlan?.planToken ?? current.planToken,
-      subscribeUrl: remotePlan?.subscribeUrl ?? manualSubscribeUrl ?? current.subscribeUrl,
+      subscribeUrl: providerMode === "api"
+        ? (remotePlan?.subscribeUrl ?? current.subscribeUrl)
+        : manualSubscribeUrl,
       providerRaw: remotePlan?.raw ?? current.providerRaw,
       active: isActive,
     });
