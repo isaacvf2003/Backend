@@ -258,20 +258,28 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
         return NextResponse.json({ ok: false, error: "Only active paid subscriptions can be cancelled." }, { status: 409 });
       }
 
-      const subscriptionId = normalizeText(currentExtra.featuredMonthlyDlocalPlanId || currentExtra.dlocalPlanId || currentExtra.providerPaymentId);
+      // Determine if it is backend-managed (using merchantCheckoutToken for on-demand recurring charges)
+      const isBackendManaged = Boolean(currentExtra.merchantCheckoutToken || effectivePayment?.merchantCheckoutToken);
       
       let cancellationProviderResponse = null;
       let cancellationProviderError = null;
       let success = true;
 
-      if (subscriptionId) {
-        try {
-          const dlocalResult = await cancelDlocalGoSubscription(subscriptionId);
-          cancellationProviderResponse = dlocalResult.raw;
-        } catch (error) {
-          console.error("Failed to cancel subscription in dLocal Go:", error);
-          cancellationProviderError = error instanceof Error ? error.message : "unknown";
-          success = false;
+      // Only attempt dLocal cancellation if it's NOT backend managed.
+      // If backend managed, we don't have a dLocal subscription to cancel, just stop internal charges.
+      if (!isBackendManaged) {
+        const subscriptionId = normalizeText(currentExtra.featuredMonthlyDlocalPlanId || currentExtra.dlocalPlanId || currentExtra.providerPaymentId);
+        
+        if (subscriptionId && subscriptionId.startsWith("SUB_")) {
+          try {
+            const dlocalResult = await cancelDlocalGoSubscription(subscriptionId);
+            cancellationProviderResponse = dlocalResult.raw;
+          } catch (error) {
+            console.error("Failed to cancel subscription in dLocal Go:", error);
+            cancellationProviderError = error instanceof Error ? error.message : "unknown";
+            // If truly dLocal-managed, cancellation is required to stop autocharges.
+            success = false;
+          }
         }
       }
 
