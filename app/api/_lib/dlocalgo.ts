@@ -430,14 +430,17 @@ export async function createDlocalGoSubscriptionPlan(input: CreateSubscriptionPl
   if (!countryCode) {
     throw new Error("No se pudo normalizar el país para crear el plan mensual en dLocal Go.");
   }
-
   // Mandatory URLs for dLocal Go plan creation to avoid 403 on card fields
-  const fallbackOrigin = String(process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_APP_URL || "https://travelgrin.com").replace(/\/$/, "");
+  const fallbackOrigin = String(
+    process.env.NEXT_PUBLIC_SITE_URL ||
+    process.env.NEXT_PUBLIC_APP_URL ||
+    "https://travelgrin.com"
+  ).replace(/\/$/, "");
+
   const successUrl = input.successUrl || `${fallbackOrigin}/featured-payment-return?status=success`;
   const backUrl = input.backUrl || `${fallbackOrigin}/featured-payment-return?status=cancel`;
   const errorUrl = input.errorUrl || backUrl;
   const notificationUrl = input.notificationUrl || getDefaultNotificationUrl();
-
   const payload: Record<string, unknown> = {
     name: String(input.name ?? "").trim(),
     description: String(input.description ?? "").trim() || undefined,
@@ -462,10 +465,12 @@ export async function cancelDlocalGoSubscription(subscriptionId: string) {
   if (!id) {
     throw new Error("Falta id de suscripción para cancelar en dLocal Go.");
   }
+
   // Only attempt to call dLocal Go cancellation if it looks like a subscription ID (SUB_...)
   if (!id.startsWith("SUB_")) {
     return { ok: false, message: "Not a dLocal subscription ID", raw: null };
   }
+
   try {
     const data = await requestDlocalGo("POST", `/v1/subscription/${encodeURIComponent(id)}/cancel`);
     return { ok: true, raw: data };
