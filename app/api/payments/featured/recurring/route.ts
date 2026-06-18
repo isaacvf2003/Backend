@@ -21,6 +21,7 @@ type RecurringCandidate = {
   merchantCheckoutToken: string | null;
   expirationAt: string | null;
   recurringLastChargedAt: string | null;
+  monthlyAutoRenew: boolean;
 };
 
 function parseJsonObject(value: unknown) {
@@ -33,6 +34,7 @@ function parseJsonObject(value: unknown) {
 }
 
 function shouldChargeCandidate(candidate: RecurringCandidate) {
+  if (!candidate.monthlyAutoRenew) return false;
   if (!candidate.merchantCheckoutToken || !candidate.amount || !candidate.currency) return false;
   const now = Date.now();
   const expiry = candidate.expirationAt ? new Date(candidate.expirationAt).getTime() : 0;
@@ -65,7 +67,6 @@ async function getAutoRecurringCandidates() {
     WHERE p.plan_type = 'featured_monthly'
       AND p.status = 'paid'
       AND p.merchant_checkout_token IS NOT NULL
-      AND (ts."whatSearching"::jsonb->>'recurringStatus' IS NULL OR ts."whatSearching"::jsonb->>'recurringStatus' <> 'cancelled_at_period_end')
     ORDER BY p.service_id, p.created_at DESC
   `);
 
@@ -81,6 +82,9 @@ async function getAutoRecurringCandidates() {
         merchantCheckoutToken: row.merchant_checkout_token ? String(row.merchant_checkout_token) : null,
         expirationAt: String(extra.expirationAt ?? extra.featuredExpiresAt ?? "").trim() || null,
         recurringLastChargedAt: String(extra.recurringLastChargedAt ?? "").trim() || null,
+        monthlyAutoRenew:
+          extra.monthlyAutoRenew !== false &&
+          String(extra.monthlySubscriptionStatus ?? "").trim().toLowerCase() !== "cancelled",
       } satisfies RecurringCandidate;
     })
     .filter(shouldChargeCandidate);
@@ -110,7 +114,6 @@ async function getRecurringCandidateByServiceId(serviceId: string) {
         AND p.plan_type = 'featured_monthly'
         AND p.status = 'paid'
         AND p.merchant_checkout_token IS NOT NULL
-        AND (ts."whatSearching"::jsonb->>'recurringStatus' IS NULL OR ts."whatSearching"::jsonb->>'recurringStatus' <> 'cancelled_at_period_end')
       ORDER BY p.created_at DESC
       LIMIT 1
     `,
@@ -128,6 +131,9 @@ async function getRecurringCandidateByServiceId(serviceId: string) {
     merchantCheckoutToken: row.merchant_checkout_token ? String(row.merchant_checkout_token) : null,
     expirationAt: String(extra.expirationAt ?? extra.featuredExpiresAt ?? "").trim() || null,
     recurringLastChargedAt: String(extra.recurringLastChargedAt ?? "").trim() || null,
+    monthlyAutoRenew:
+      extra.monthlyAutoRenew !== false &&
+      String(extra.monthlySubscriptionStatus ?? "").trim().toLowerCase() !== "cancelled",
   } satisfies RecurringCandidate;
 }
 
