@@ -3,8 +3,6 @@ import prisma from "@/app/lib/prisma";
 import { getProviderPortalSession } from "@/app/api/_lib/providerPortal";
 import { getTravelServiceHistorySourceById, upsertDashboardServiceHistory } from "@/app/api/_lib/dashboardHistory";
 import { getLatestTravelServicePaymentByServiceId } from "@/app/api/_lib/travelServiceBilling";
-import { cancelDlocalGoSubscription } from "@/app/api/_lib/dlocalgo";
-import { sendSubscriptionCancelledEmail } from "@/app/api/_lib/adminMail";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -101,6 +99,13 @@ function isRefundBlockedStatus(value: unknown) {
   return ["refund_requested", "refund_reviewing", "refund_processing", "refunded"].includes(normalizeRefundStatus(value));
 }
 
+function isCancelledMonthlySubscription(extra: Record<string, unknown>) {
+  return (
+    extra.monthlyAutoRenew === false ||
+    String(extra.monthlySubscriptionStatus ?? "").trim().toLowerCase() === "cancelled"
+  );
+}
+
 export async function PUT(request: NextRequest, context: { params: Promise<{ id: string }> }) {
   try {
     const session = await getProviderPortalSession();
@@ -181,13 +186,90 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
     const nowIso = new Date().toISOString();
     const currentStatus = normalizeStatus(row.status);
     const action = normalizeText((body as Record<string, unknown>)?.action).toLowerCase();
+    const currentPlan = normalizePlanType(currentExtra.publicationPlan ?? currentExtra.requestedPlan ?? currentExtra.planType);
+    const requestedPublicationPlan = normalizePlanType(body.publicationPlan ?? currentPlan);
+    const requestKind = normalizeText(body.requestKind ?? currentExtra.requestKind).toLowerCase();
+    const previousPlan = normalizePlanType(body.previousPlan ?? currentExtra.previousPlan);
+    const paymentStatus = normalizeText(effectivePayment?.status ?? currentExtra.paymentStatus).toLowerCase();
+    const providerPaymentId = normalizeText(effectivePayment?.providerPaymentId ?? currentExtra.providerPaymentId);
+    const merchantCheckoutToken = normalizeText(effectivePayment?.merchantCheckoutToken ?? currentExtra.merchantCheckoutToken);
+
+    const wantsMonthlyCancellation =
+      currentPlan === "monthly" &&
+      requestedPublicationPlan === "basic_free" &&
+      (
+        action === "cancel_monthly_subscription" ||
+        requestKind === "downgrade_free" ||
+        previousPlan === "monthly"
+      );
+
+    if (wantsMonthlyCancellation) {
+      if (!isConfirmedPaymentStatus(paymentStatus)) {
+        return NextResponse.json(
+          { ok: false, error: "Solo las suscripciones mensuales activas y pagadas pueden cancelarse." },
+          { status: 409 },
+        );
+      }
+
+      if (isCancelledMonthlySubscription(currentExtra)) {
+        return NextResponse.json({
+          ok: true,
+          item: {
+            id: submissionId,
+            monthlySubscriptionStatus: "cancelled",
+            monthlyAutoRenew: false,
+            monthlySubscriptionCancelledAt: String(currentExtra.monthlySubscriptionCancelledAt ?? nowIso),
+            expirationAt: String(currentExtra.expirationAt ?? currentExtra.featuredExpiresAt ?? ""),
+          },
+        });
+      }
+
+      const nextExtra = {
+        ...currentExtra,
+        publicationPlan: "monthly",
+        requestedPlan: normalizeText(currentExtra.requestedPlan) || "featured_monthly",
+        planType: normalizeText(currentExtra.planType) || "featured_monthly",
+        paymentType: normalizeText(currentExtra.paymentType) || "monthly",
+        paymentStatus,
+        paymentReturnStatus: normalizeText(effectivePayment?.returnStatus ?? currentExtra.paymentReturnStatus),
+        providerPaymentId,
+        merchantCheckoutToken,
+        monthlyAutoRenew: false,
+        monthlyCancelAtPeriodEnd: true,
+        monthlySubscriptionStatus: "cancelled",
+        monthlySubscriptionCancelledAt: nowIso,
+        monthlySubscriptionCancelReason: "user_requested",
+        monthlySubscriptionCancelSource: "provider_portal",
+        statusUpdatedAt: nowIso,
+      };
+
+      await prisma.$executeRawUnsafe(
+        `
+          UPDATE ${q("travel_services")}
+          SET ${q(schema.searchingCol)} = $2,
+              ${q("updatedAt")} = NOW()
+          WHERE id = $1
+        `,
+        submissionId,
+        JSON.stringify(nextExtra),
+      );
+
+      return NextResponse.json({
+        ok: true,
+        item: {
+          id: submissionId,
+          monthlySubscriptionStatus: "cancelled",
+          monthlyAutoRenew: false,
+          monthlySubscriptionCancelledAt: nowIso,
+          expirationAt: String(nextExtra.expirationAt ?? nextExtra.featuredExpiresAt ?? ""),
+        },
+      });
+    }
 
     if (action === "request_refund") {
       if (!["rejected", "needs_info"].includes(currentStatus)) {
         return NextResponse.json({ ok: false, error: "Refunds are only available for rejected or needs-info submissions." }, { status: 409 });
       }
-
-      const paymentStatus = normalizeText(effectivePayment?.status ?? currentExtra.paymentStatus).toLowerCase();
       if (!isConfirmedPaymentStatus(paymentStatus)) {
         return NextResponse.json({ ok: false, error: "Only confirmed payments can request a refund." }, { status: 409 });
       }
@@ -195,8 +277,6 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
       if (isRefundBlockedStatus(currentExtra.refundStatus)) {
         return NextResponse.json({ ok: false, error: "This submission already has an active or completed refund." }, { status: 409 });
       }
-
-      const providerPaymentId = normalizeText(effectivePayment?.providerPaymentId ?? currentExtra.providerPaymentId);
       if (!providerPaymentId) {
         return NextResponse.json({ ok: false, error: "Missing provider payment id for this submission." }, { status: 409 });
       }
@@ -243,107 +323,7 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
       });
     }
 
-    if (action === "cancel_subscription") {
-      const planType = normalizePlanType(currentExtra.publicationPlan ?? currentExtra.requestedPlan ?? currentExtra.planType);
-      if (planType !== "monthly") {
-        return NextResponse.json({ ok: false, error: "Cancellation is only available for monthly subscriptions." }, { status: 409 });
-      }
-
-      if (currentExtra.recurringStatus === "cancelled_at_period_end") {
-        return NextResponse.json({ ok: false, error: "Subscription is already cancelled." }, { status: 409 });
-      }
-
-      const paymentStatus = normalizeText(effectivePayment?.status ?? currentExtra.paymentStatus).toLowerCase();
-      if (!isConfirmedPaymentStatus(paymentStatus)) {
-        return NextResponse.json({ ok: false, error: "Only active paid subscriptions can be cancelled." }, { status: 409 });
-      }
-
-      // Determine if it is backend-managed (using merchantCheckoutToken for on-demand recurring charges)
-      const isBackendManaged = Boolean(currentExtra.merchantCheckoutToken || effectivePayment?.merchantCheckoutToken);
-      
-      let cancellationProviderResponse = null;
-      let cancellationProviderError = null;
-      let success = true;
-
-      // Only attempt dLocal cancellation if it's NOT backend managed.
-      // If backend managed, we don't have a dLocal subscription to cancel, just stop internal charges.
-      if (!isBackendManaged) {
-        const subscriptionId = normalizeText(currentExtra.featuredMonthlyDlocalPlanId || currentExtra.dlocalPlanId || currentExtra.providerPaymentId);
-        
-        if (subscriptionId && subscriptionId.startsWith("SUB_")) {
-          try {
-            const dlocalResult = await cancelDlocalGoSubscription(subscriptionId);
-            cancellationProviderResponse = dlocalResult.raw;
-          } catch (error) {
-            console.error("Failed to cancel subscription in dLocal Go:", error);
-            cancellationProviderError = error instanceof Error ? error.message : "unknown";
-            // If truly dLocal-managed, cancellation is required to stop autocharges.
-            success = false;
-          }
-        }
-      }
-
-      if (!success) {
-        const failedExtra = {
-          ...currentExtra,
-          recurringStatus: "cancellation_pending_manual_provider_action",
-          recurringCancellationError: cancellationProviderError,
-          recurringCancellationAttemptedAt: nowIso,
-        };
-
-        await prisma.$executeRawUnsafe(
-          `UPDATE ${q("travel_services")} SET ${q(schema.searchingCol)} = $2, ${q("updatedAt")} = NOW() WHERE id = $1`,
-          submissionId,
-          JSON.stringify(failedExtra),
-        );
-
-        return NextResponse.json({
-          ok: false,
-          error: "No se pudo cancelar automáticamente en dLocal Go. Por favor contacta a soporte.",
-          errorCode: "cancellation_failed",
-        }, { status: 500 });
-      }
-
-      const nextExtra = {
-        ...currentExtra,
-        recurringStatus: "cancelled_at_period_end",
-        recurringCancelledAt: nowIso,
-        recurringCancelEffectiveAt: currentExtra.expirationAt || currentExtra.featuredExpiresAt || null,
-        recurringCancellationRequestedBy: sessionEmail,
-        recurringCancellationSource: "provider_portal",
-        recurringCancellationProviderResponse: cancellationProviderResponse,
-      };
-
-      await prisma.$executeRawUnsafe(
-        `
-          UPDATE ${q("travel_services")}
-          SET ${q(schema.searchingCol)} = $2,
-              ${q("updatedAt")} = NOW()
-          WHERE id = $1
-        `,
-        submissionId,
-        JSON.stringify(nextExtra),
-      );
-
-      await sendSubscriptionCancelledEmail({
-        email: sessionEmail,
-        locale: String(currentExtra.locale || "es"),
-        recipientName: String(currentExtra.name || ""),
-        expirationIso: String(nextExtra.recurringCancelEffectiveAt || ""),
-      }).catch(err => console.error("Failed to send cancellation email:", err));
-
-      return NextResponse.json({
-        ok: true,
-        item: {
-          id: submissionId,
-          recurringStatus: "cancelled_at_period_end",
-          recurringCancelledAt: nowIso,
-          recurringCancelEffectiveAt: nextExtra.recurringCancelEffectiveAt,
-        },
-      });
-    }
-
-    const publicationPlan = normalizePlanType(body.publicationPlan ?? currentExtra.publicationPlan ?? currentExtra.requestedPlan ?? currentExtra.planType);
+    const publicationPlan = requestedPublicationPlan;
     const requestedPlan = normalizeText(body.requestedPlan ?? currentExtra.requestedPlan) || (publicationPlan === "monthly" ? "featured_monthly" : publicationPlan === "featured" ? "featured_120d" : "basic_free");
     const category = toStringArray(body.category ?? currentExtra.category);
     const typeProfile = toStringArray(body.typeProfile ?? currentExtra.typeProfile);
@@ -405,10 +385,22 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
       locale: body.locale ?? currentExtra.locale ?? "es",
       paymentType: body.paymentType ?? currentExtra.paymentType ?? "",
       planType: body.planType ?? currentExtra.planType ?? requestedPlan,
-      paymentStatus: normalizeText(effectivePayment?.status ?? currentExtra.paymentStatus),
+      paymentStatus,
       paymentReturnStatus: normalizeText(effectivePayment?.returnStatus ?? currentExtra.paymentReturnStatus),
-      providerPaymentId: normalizeText(effectivePayment?.providerPaymentId ?? currentExtra.providerPaymentId),
-      merchantCheckoutToken: normalizeText(effectivePayment?.merchantCheckoutToken ?? currentExtra.merchantCheckoutToken),
+      providerPaymentId,
+      merchantCheckoutToken,
+      monthlyAutoRenew: publicationPlan === "monthly"
+        ? (currentExtra.monthlyAutoRenew !== false)
+        : false,
+      monthlySubscriptionStatus: publicationPlan === "monthly"
+        ? normalizeText(currentExtra.monthlySubscriptionStatus) || "active"
+        : "",
+      monthlySubscriptionCancelledAt: publicationPlan === "monthly"
+        ? normalizeText(currentExtra.monthlySubscriptionCancelledAt)
+        : "",
+      monthlyCancelAtPeriodEnd: publicationPlan === "monthly"
+        ? currentExtra.monthlyCancelAtPeriodEnd === true
+        : false,
       statusReason: null,
       statusUpdatedAt: nowIso,
       resubmittedAt: nowIso,
