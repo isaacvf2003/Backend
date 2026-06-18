@@ -15,7 +15,7 @@ import {
   listDlocalSubscriptionPlans,
   updateDlocalSubscriptionPlanRecord,
 } from "@/app/api/_lib/dlocalSubscriptionPlans";
-import { createDlocalGoSubscriptionPlan, normalizeSubscriptionCountryCode } from "@/app/api/_lib/dlocalgo";
+import { createDlocalGoSubscriptionPlan, resolveDlocalGoCountry } from "@/app/api/_lib/dlocalgo";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -145,6 +145,9 @@ export async function POST(req: Request) {
       currency,
       providerCountry: normalizeNullableText(body?.providerCountry),
     });
+    const resolvedProviderCountry = providerMode === "api"
+      ? resolveDlocalGoCountry(providerCountry, { allowGlobal: true })
+      : null;
 
     if (planType !== "featured_monthly") {
       return NextResponse.json({ ok: false, error: "Este endpoint solo administra planes mensuales." }, { status: 400 });
@@ -158,7 +161,7 @@ export async function POST(req: Request) {
     if (providerMode === "api" && !name) {
       return NextResponse.json({ ok: false, error: "El nombre del plan mensual es obligatorio." }, { status: 400 });
     }
-    if (providerMode === "api" && !normalizeSubscriptionCountryCode(providerCountry)) {
+    if (providerMode === "api" && !resolvedProviderCountry) {
       return NextResponse.json({ ok: false, error: "El país seleccionado no tiene código compatible con dLocal Go." }, { status: 400 });
     }
 
@@ -256,6 +259,9 @@ export async function PUT(req: Request) {
       currency,
       providerCountry: normalizeNullableText(body?.providerCountry),
     });
+    const resolvedProviderCountry = providerMode === "api"
+      ? resolveDlocalGoCountry(providerCountry, { allowGlobal: true })
+      : null;
 
     if (!Number.isFinite(amount) || amount <= 0) {
       return NextResponse.json({ ok: false, error: "El precio mensual debe ser mayor a 0." }, { status: 400 });
@@ -263,7 +269,7 @@ export async function PUT(req: Request) {
     if (providerMode === "manual" && !manualSubscribeUrl) {
       return NextResponse.json({ ok: false, error: "Debes indicar manual_subscribe_url para el modo manual." }, { status: 400 });
     }
-    if (providerMode === "api" && !normalizeSubscriptionCountryCode(providerCountry)) {
+    if (providerMode === "api" && !resolvedProviderCountry) {
       return NextResponse.json({ ok: false, error: "El país seleccionado no tiene código compatible con dLocal Go." }, { status: 400 });
     }
 
