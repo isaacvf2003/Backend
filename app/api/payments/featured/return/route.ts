@@ -24,11 +24,16 @@ export async function POST(req: Request) {
         return NextResponse.json({ ok: false, error: "provider payment id missing" }, { status: 409 });
       }
       const alreadyPaidMonthly = payment.status === "paid" || Boolean(payment.paidAt);
+      const cancelledByLauncher = ["abandoned", "launch_cancel", "closed"].includes(returnStatus);
       const normalizedReturn = alreadyPaidMonthly
         ? "paid"
         : ["success", "approved", "paid", "completed", "ok"].includes(returnStatus)
-        ? "paid"
-        : ["cancel", "cancelled", "canceled", "back", "failed", "error", "no_payment", "not_found"].includes(returnStatus)
+          ? "paid"
+          : ["cancel", "cancelled", "canceled", "back"].includes(returnStatus)
+            // dLocal Go subscriptions can bounce back with `cancel` even when the
+            // subscription and first charge were completed successfully.
+            ? "paid"
+            : cancelledByLauncher || ["failed", "error", "no_payment", "not_found"].includes(returnStatus)
           ? "cancelled"
           : payment.status === "paid"
             ? "paid"
