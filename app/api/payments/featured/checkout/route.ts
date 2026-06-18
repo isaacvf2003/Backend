@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { resolveFeaturedPlanPriceByCountry } from "@/app/api/_lib/featuredPlanPricing";
-import { createDlocalGoFeaturedCheckout } from "@/app/api/_lib/dlocalgo";
+import {
+  buildDlocalGoSubscriptionCheckoutUrl,
+  createDlocalGoFeaturedCheckout,
+  resolveDlocalGoCountry,
+} from "@/app/api/_lib/dlocalgo";
 import { getActiveDlocalSubscriptionPlanByPriceRuleId } from "@/app/api/_lib/dlocalSubscriptionPlans";
 import { createPendingTravelServicePayment, updateTravelServicePaymentByReference } from "../../../_lib/travelServiceBilling";
 import { prisma } from "@/app/lib/prisma";
@@ -101,7 +105,14 @@ export async function POST(req: Request) {
         );
       }
 
-      const subscribeUrl = String(subscriptionPlan.subscribeUrl ?? subscriptionPlan.manualSubscribeUrl ?? "").trim();
+      const subscribeUrl = subscriptionPlan.providerMode === "api"
+        ? buildDlocalGoSubscriptionCheckoutUrl({
+            subscribeUrl: subscriptionPlan.subscribeUrl,
+            planToken: subscriptionPlan.planToken,
+            email,
+            externalId: pending.externalReference,
+          })
+        : String(subscriptionPlan.manualSubscribeUrl ?? subscriptionPlan.subscribeUrl ?? "").trim();
       if (!subscriptionPlan.active || !subscribeUrl) {
         return NextResponse.json(
           { ok: false, errorCode: "subscription_plan_inactive", error: "El plan mensual existe pero no tiene subscribe_url activo." },
@@ -150,6 +161,18 @@ export async function POST(req: Request) {
         externalId: subscriptionPlan.dlocalPlanId ?? subscriptionPlan.id,
         externalReference: pending.externalReference,
       });
+    }
+
+    const resolvedCheckoutCountry = resolveDlocalGoCountry(country);
+    if (!resolvedCheckoutCountry?.countryCode) {
+      return NextResponse.json(
+        {
+          ok: false,
+          errorCode: "dlocalgo_country_unsupported",
+          error: "El pais de pasaporte seleccionado no es compatible con dLocal Go para pagos con tarjeta.",
+        },
+        { status: 400 },
+      );
     }
 
     const checkout = await createDlocalGoFeaturedCheckout({
