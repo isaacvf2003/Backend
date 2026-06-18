@@ -512,6 +512,11 @@ export async function getProviderPortalDashboard(email: string) {
       paymentReturnStatus: String(latestPayment?.returnStatus ?? extra.paymentReturnStatus ?? ""),
       providerPaymentId: String(latestPayment?.providerPaymentId ?? extra.providerPaymentId ?? ""),
       paymentType: String(extra.paymentType ?? ""),
+      monthlyAutoRenew:
+        extra.monthlyAutoRenew !== false &&
+        String(extra.monthlySubscriptionStatus ?? "").trim().toLowerCase() !== "cancelled",
+      monthlySubscriptionStatus: String(extra.monthlySubscriptionStatus ?? ""),
+      monthlySubscriptionCancelledAt: String(extra.monthlySubscriptionCancelledAt ?? ""),
       approvedAt: String(extra.approvedAt ?? ""),
       expirationAt: expiryIso,
       category: Array.isArray(extra.category) ? extra.category : [],
@@ -520,9 +525,6 @@ export async function getProviderPortalDashboard(email: string) {
       previousPlan: String(extra.previousPlan ?? ""),
       requestedPlan: String(extra.requestedPlan ?? ""),
       sourceServiceId: String(extra.sourceServiceId ?? ""),
-      recurringStatus: String(extra.recurringStatus ?? ""),
-      recurringCancelledAt: String(extra.recurringCancelledAt ?? ""),
-      recurringCancelEffectiveAt: String(extra.recurringCancelEffectiveAt ?? ""),
       whatSearchingRaw: String(row.whatSearching ?? ""),
       draftData: extra,
     };
@@ -599,6 +601,22 @@ export async function getProviderPortalDashboard(email: string) {
       requestedPlan: String(fields.requestedPlan ?? matchedSubmission?.requestedPlan ?? matchedDraft.requestedPlan ?? ""),
       relatedSubmissionId: String(matchedSubmission?.id ?? ""),
       relatedProfileName: String(matchedSubmission?.profileName ?? matchedDraft.name ?? "").trim(),
+      monthlyAutoRenew:
+        matchedSubmission?.monthlyAutoRenew ??
+        (
+          matchedDraft.monthlyAutoRenew !== false &&
+          String(matchedDraft.monthlySubscriptionStatus ?? "").trim().toLowerCase() !== "cancelled"
+        ),
+      monthlySubscriptionStatus: String(
+        matchedSubmission?.monthlySubscriptionStatus ??
+        matchedDraft.monthlySubscriptionStatus ??
+        "",
+      ),
+      monthlySubscriptionCancelledAt: String(
+        matchedSubmission?.monthlySubscriptionCancelledAt ??
+        matchedDraft.monthlySubscriptionCancelledAt ??
+        "",
+      ),
     };
   });
 

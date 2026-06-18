@@ -232,59 +232,6 @@ export async function sendRefundSuccessEmail(params: {
   });
 }
 
-export async function sendSubscriptionCancelledEmail(params: {
-  email: string;
-  locale?: string | null;
-  recipientName?: string | null;
-  expirationIso?: string | null;
-}) {
-  if (getMailProvider() === "none") return;
-  if (!isValidEmailAddress(params.email)) return;
-  const locale = normalizeLocale(params.locale);
-
-  const dictionary = {
-    es: {
-      subject: "Tu suscripción mensual fue cancelada",
-      title: "Suscripción cancelada",
-      body: "Tu suscripción mensual fue cancelada exitosamente. Tu publicación permanecerá activa hasta el final del periodo ya pagado",
-      noCharges: "No se realizarán más cobros por esta suscripción.",
-    },
-    en: {
-      subject: "Your monthly subscription was cancelled",
-      title: "Subscription cancelled",
-      body: "Your monthly subscription was cancelled successfully. Your publication will remain active until the end of the already-paid period",
-      noCharges: "No further charges will be made for this subscription.",
-    },
-    pt: {
-      subject: "Sua assinatura mensal foi cancelada",
-      title: "Assinatura cancelada",
-      body: "Sua assinatura mensal foi cancelada com sucesso. Sua publicação permanecerá ativa até o final do período já pago",
-      noCharges: "Não haverá novas cobranças para esta assinatura.",
-    },
-    it: {
-      subject: "La tua iscrizione mensile è stata annullata",
-      title: "Iscrizione annullata",
-      body: "La tua iscrizione mensile è stata annullata con successo. La tua pubblicazione rimarrà attiva fino alla fine del periodo già pagato",
-      noCharges: "Non verranno effettuati ulteriori addebiti per questa iscrizione.",
-    },
-  } as const;
-
-  const txt = dictionary[locale];
-  const dateStr = params.expirationIso ? new Date(params.expirationIso).toLocaleString(locale === "en" ? "en-US" : "es-AR") : "";
-  const bodyText = `${txt.body}${dateStr ? `: ${dateStr}` : "."} ${txt.noCharges}`;
-
-  await sendEmail({
-    to: params.email,
-    subject: txt.subject,
-    html: renderEmailShell({
-      locale,
-      title: txt.title,
-      recipientName: params.recipientName,
-      bodyHtml: `<p style="margin:0;font-size:16px;line-height:1.7;color:#334155">${escapeHtml(bodyText)}</p>`,
-    }),
-  });
-}
-
 export async function sendTravelServiceReceivedEmail(params: {
   email: string;
   locale?: string | null;

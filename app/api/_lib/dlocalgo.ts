@@ -286,10 +286,7 @@ function buildPaymentPayload(input: {
   const currency = String(input.currency || "USD").trim().toUpperCase();
   const language = String(input.locale ?? "").trim().toLowerCase();
   const normalizedLanguage = language === "pt" ? "pt" : language === "it" ? "it" : language === "en" ? "en" : "es";
-  
-  // Use successUrl as callback_url if provided, but prioritize back_url for cancellations
-  // dLocal Go hosted checkout often requires these URLs to match the domain where checkout was initiated.
-  const payload: Record<string, unknown> = {
+  return {
     country: countryCode,
     country_code: countryCode,
     currency,
@@ -300,8 +297,13 @@ function buildPaymentPayload(input: {
     language: normalizedLanguage,
     payment_method_flow: "REDIRECT",
     payment_method_id: "CARD",
+    success_url: input.successUrl || undefined,
+    callback_url: input.successUrl || undefined,
+    back_url: input.cancelUrl || undefined,
+    notification_url: getDefaultNotificationUrl(),
     expiration_type: "DAYS",
     expiration_value: 5,
+    allow_recurring: input.allowRecurring === true ? true : undefined,
     metadata: {
       service_id: input.serviceId || null,
       external_reference: input.externalReference || null,
@@ -309,26 +311,6 @@ function buildPaymentPayload(input: {
       promo_code: input.promoCode ? String(input.promoCode).trim().toUpperCase() : null,
     },
   };
-
-  if (input.successUrl) {
-    payload.success_url = input.successUrl;
-    payload.callback_url = input.successUrl;
-  }
-  
-  if (input.cancelUrl) {
-    payload.back_url = input.cancelUrl;
-  }
-
-  const notificationUrl = getDefaultNotificationUrl();
-  if (notificationUrl) {
-    payload.notification_url = notificationUrl;
-  }
-
-  if (input.allowRecurring === true) {
-    payload.allow_recurring = true;
-  }
-
-  return payload;
 }
 
 export async function createDlocalGoFeaturedCheckout(input: CreateFeaturedCheckoutInput): Promise<CreateFeaturedCheckoutResult> {
@@ -448,11 +430,6 @@ export async function createDlocalGoSubscriptionPlan(input: CreateSubscriptionPl
   if (!countryCode) {
     throw new Error("No se pudo normalizar el país para crear el plan mensual en dLocal Go.");
   }
-
-  // Mandatory URLs for dLocal Go plan creation to avoid 403 on card fields.
-  // IMPORTANT: We use the provided URLs from input if available. 
-  // If not, we omit them to let dLocal Go use account-level defaults, 
-  // as hardcoding a mismatched domain (like travelgrin.com in a sandbox env) can trigger 403s.
   const payload: Record<string, unknown> = {
     name: String(input.name ?? "").trim(),
     description: String(input.description ?? "").trim() || undefined,
@@ -463,28 +440,11 @@ export async function createDlocalGoSubscriptionPlan(input: CreateSubscriptionPl
     frequency_value: 1,
     day_of_month: input.dayOfMonth ?? undefined,
     max_periods: input.maxPeriods ?? undefined,
-    success_url: input.successUrl || undefined,
-    back_url: input.backUrl || undefined,
-    error_url: input.errorUrl || undefined,
-    notification_url: input.notificationUrl || getDefaultNotificationUrl() || undefined,
+    success_url: input.successUrl ?? undefined,
+    back_url: input.backUrl ?? undefined,
+    error_url: input.errorUrl ?? undefined,
+    notification_url: input.notificationUrl ?? undefined,
   };
   const data = await requestDlocalGo("POST", "/v1/subscription/plan", payload);
   return normalizeSubscriptionPlanDetails(data);
-}
-
-export async function cancelDlocalGoSubscription(subscriptionId: string) {
-  const id = String(subscriptionId ?? "").trim();
-  if (!id) {
-    throw new Error("Falta id de suscripción para cancelar en dLocal Go.");
-  }
-  // Only attempt to call dLocal Go cancellation if it looks like a subscription ID (SUB_...)
-  if (!id.startsWith("SUB_")) {
-    return { ok: false, message: "Not a dLocal subscription ID", raw: null };
-  }
-  try {
-    const data = await requestDlocalGo("POST", `/v1/subscription/${encodeURIComponent(id)}/cancel`);
-    return { ok: true, raw: data };
-  } catch (error) {
-    throw error;
-  }
 }

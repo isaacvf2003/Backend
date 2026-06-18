@@ -126,6 +126,34 @@ async function updateTravelServicePaymentSnapshot(serviceId: string, patch: Reco
   return next;
 }
 
+async function syncLinkedPublicationExpiry(input: {
+  serviceId: string;
+  sourceServiceId?: string | null;
+  expirationIso: string;
+}) {
+  const publicationSourceIds = Array.from(
+    new Set(
+      [input.serviceId, String(input.sourceServiceId ?? "").trim()]
+        .map((value) => String(value ?? "").trim())
+        .filter(Boolean),
+    ),
+  );
+  if (!publicationSourceIds.length) return;
+
+  for (const sourceId of publicationSourceIds) {
+    await prisma.$executeRawUnsafe(
+      `
+        UPDATE publications
+        SET expiration = $2,
+            "updatedAt" = NOW()
+        WHERE COALESCE(fields->>'sourceServiceId', '') = $1
+      `,
+      sourceId,
+      input.expirationIso,
+    );
+  }
+}
+
 export async function applyResolvedTravelServicePayment(
   payment: TravelServicePaymentRecord,
   providerPayment: DlocalGoPaymentDetails,
@@ -198,24 +226,16 @@ export async function applyResolvedTravelServicePayment(
       paymentReadyForAdminReview: options?.source === "recurring" ? false : true,
       recurringLastStatus: isMonthlyPlan ? "paid" : String(current.recurringLastStatus ?? ""),
       recurringLastChargedAt: isMonthlyPlan ? (paidAt ?? new Date()).toISOString() : String(current.recurringLastChargedAt ?? ""),
+      monthlyAutoRenew: isMonthlyPlan ? true : current.monthlyAutoRenew,
+      monthlySubscriptionStatus: isMonthlyPlan ? "active" : current.monthlySubscriptionStatus,
+      monthlySubscriptionCancelledAt: isMonthlyPlan ? null : current.monthlySubscriptionCancelledAt,
+      monthlyCancelAtPeriodEnd: isMonthlyPlan ? false : current.monthlyCancelAtPeriodEnd,
     });
-
-    // Synchronize Publication expiration if it exists
-    try {
-      const linkedPublications = await prisma.$queryRawUnsafe<Array<{ id: string }>>(
-        `SELECT id FROM publications WHERE fields->>'sourceServiceId' = $1 LIMIT 1`,
-        payment.serviceId,
-      );
-      if (linkedPublications?.[0]?.id) {
-        await prisma.$executeRawUnsafe(
-          `UPDATE publications SET expiration = $1, "updatedAt" = NOW() WHERE id = $2`,
-          expiry.toISOString(),
-          linkedPublications[0].id,
-        );
-      }
-    } catch (err) {
-      console.error("[travelServicePaymentFlow] Failed to sync publication expiration:", err);
-    }
+    await syncLinkedPublicationExpiry({
+      serviceId: payment.serviceId,
+      sourceServiceId: payment.sourceServiceId,
+      expirationIso: expiry.toISOString(),
+    });
   } else if (storedStatus === "failed" || storedStatus === "cancelled") {
     if (options?.source !== "recurring") {
       await updateTravelServiceLifecycleStatus(payment.serviceId, storedStatus === "cancelled" ? "pago_cancelado" : "pago_fallido");
