@@ -430,6 +430,14 @@ export async function createDlocalGoSubscriptionPlan(input: CreateSubscriptionPl
   if (!countryCode) {
     throw new Error("No se pudo normalizar el país para crear el plan mensual en dLocal Go.");
   }
+
+  // Mandatory URLs for dLocal Go plan creation to avoid 403 on card fields
+  const fallbackOrigin = String(process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_APP_URL || "https://travelgrin.com").replace(/\/$/, "");
+  const successUrl = input.successUrl || `${fallbackOrigin}/featured-payment-return?status=success`;
+  const backUrl = input.backUrl || `${fallbackOrigin}/featured-payment-return?status=cancel`;
+  const errorUrl = input.errorUrl || backUrl;
+  const notificationUrl = input.notificationUrl || getDefaultNotificationUrl();
+
   const payload: Record<string, unknown> = {
     name: String(input.name ?? "").trim(),
     description: String(input.description ?? "").trim() || undefined,
@@ -440,10 +448,10 @@ export async function createDlocalGoSubscriptionPlan(input: CreateSubscriptionPl
     frequency_value: 1,
     day_of_month: input.dayOfMonth ?? undefined,
     max_periods: input.maxPeriods ?? undefined,
-    success_url: input.successUrl ?? undefined,
-    back_url: input.backUrl ?? undefined,
-    error_url: input.errorUrl ?? undefined,
-    notification_url: input.notificationUrl ?? undefined,
+    success_url: successUrl,
+    back_url: backUrl,
+    error_url: errorUrl,
+    notification_url: notificationUrl,
   };
   const data = await requestDlocalGo("POST", "/v1/subscription/plan", payload);
   return normalizeSubscriptionPlanDetails(data);
@@ -453,6 +461,10 @@ export async function cancelDlocalGoSubscription(subscriptionId: string) {
   const id = String(subscriptionId ?? "").trim();
   if (!id) {
     throw new Error("Falta id de suscripción para cancelar en dLocal Go.");
+  }
+  // Only attempt to call dLocal Go cancellation if it looks like a subscription ID (SUB_...)
+  if (!id.startsWith("SUB_")) {
+    return { ok: false, message: "Not a dLocal subscription ID", raw: null };
   }
   try {
     const data = await requestDlocalGo("POST", `/v1/subscription/${encodeURIComponent(id)}/cancel`);
