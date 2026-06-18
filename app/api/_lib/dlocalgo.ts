@@ -87,6 +87,16 @@ function getApiBase() {
   return String(process.env.DLOCALGO_API_URL ?? process.env.DLOCALGO_API_BASE_URL ?? "").trim().replace(/\/$/, "");
 }
 
+function getCheckoutBase() {
+  const explicitBase = String(process.env.DLOCALGO_CHECKOUT_URL ?? "").trim().replace(/\/$/, "");
+  if (explicitBase) return explicitBase;
+
+  const apiBase = getApiBase().toLowerCase();
+  if (apiBase.includes("api-sbx.dlocalgo.com")) return "https://checkout-sbx.dlocalgo.com";
+  if (apiBase.includes("api.dlocalgo.com")) return "https://checkout.dlocalgo.com";
+  return "";
+}
+
 function buildEndpoint(pathValue: string) {
   const apiBase = getApiBase();
   const endpointPath = String(pathValue ?? "").trim();
@@ -213,6 +223,38 @@ export function normalizeSubscriptionCountryCode(value?: string | null) {
   }
 
   return normalizeCountryCode(raw);
+}
+
+export function buildDlocalGoSubscriptionCheckoutUrl(input: {
+  subscribeUrl?: string | null;
+  planToken?: string | null;
+  email?: string | null;
+  externalId?: string | null;
+}) {
+  const rawSubscribeUrl = String(input.subscribeUrl ?? "").trim();
+  const planToken = String(input.planToken ?? "").trim();
+  let baseUrl = rawSubscribeUrl;
+
+  const looksLikeValidateSubscription = /\/validate\/subscription\//i.test(rawSubscribeUrl);
+  if (!looksLikeValidateSubscription) {
+    const checkoutBase = getCheckoutBase();
+    if (checkoutBase && planToken) {
+      baseUrl = `${checkoutBase}/validate/subscription/${encodeURIComponent(planToken)}`;
+    }
+  }
+
+  if (!baseUrl) return "";
+
+  try {
+    const url = new URL(baseUrl);
+    const email = String(input.email ?? "").trim();
+    const externalId = String(input.externalId ?? "").trim();
+    if (email) url.searchParams.set("email", email);
+    if (externalId) url.searchParams.set("external_id", externalId);
+    return url.toString();
+  } catch {
+    return baseUrl;
+  }
 }
 
 function extractRedirectUrl(data: unknown) {
