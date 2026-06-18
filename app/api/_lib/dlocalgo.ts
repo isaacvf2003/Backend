@@ -341,6 +341,7 @@ function buildPaymentPayload(input: {
     language: normalizedLanguage,
     payment_method_flow: "REDIRECT",
     payment_method_id: "CARD",
+    allow_transparent: true,
     success_url: input.successUrl || undefined,
     callback_url: input.successUrl || undefined,
     back_url: input.cancelUrl || undefined,
