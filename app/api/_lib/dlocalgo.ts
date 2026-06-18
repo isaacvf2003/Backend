@@ -135,32 +135,72 @@ export function normalizeCountryCode(value?: string | null) {
     .normalize("NFD")
     .replace(/\p{Diacritic}/gu, "");
   const countryCodeMap: Record<string, string> = {
+    ar: "AR",
     argentina: "AR",
+    bo: "BO",
     bolivia: "BO",
+    br: "BR",
     brasil: "BR",
     brazil: "BR",
+    cl: "CL",
     chile: "CL",
+    co: "CO",
     colombia: "CO",
+    cr: "CR",
     "costa rica": "CR",
+    ec: "EC",
     ecuador: "EC",
+    gt: "GT",
     guatemala: "GT",
+    id: "ID",
     indonesia: "ID",
+    ke: "KE",
     kenia: "KE",
     kenya: "KE",
+    my: "MY",
     malasia: "MY",
     malaysia: "MY",
+    mx: "MX",
     mexico: "MX",
+    ng: "NG",
     nigeria: "NG",
+    pa: "PA",
     panama: "PA",
+    pe: "PE",
     peru: "PE",
+    py: "PY",
     paraguay: "PY",
+    uy: "UY",
     uruguay: "UY",
   };
   if (/^[A-Z]{2}$/.test(raw)) return raw.toUpperCase();
   return countryCodeMap[normalized];
 }
 
+function isGlobalCountrySelection(value?: string | null) {
+  const normalized = String(value ?? "")
+    .trim()
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "");
+  if (!normalized) return false;
+  return ["all", "all countries", "todos", "todos los paises", "todos los paÃ­ses", "default", "global"].includes(normalized);
+}
+
+export function resolveDlocalGoCountry(
+  value?: string | null,
+  options?: { allowGlobal?: boolean },
+): { scope: "global"; countryCode: null } | { scope: "specific"; countryCode: string } | null {
+  if (options?.allowGlobal && isGlobalCountrySelection(value)) {
+    return { scope: "global", countryCode: null };
+  }
+  const countryCode = normalizeCountryCode(value);
+  if (!countryCode) return null;
+  return { scope: "specific", countryCode };
+}
+
 export function normalizeSubscriptionCountryCode(value?: string | null) {
+  return resolveDlocalGoCountry(value, { allowGlobal: true })?.countryCode ?? undefined;
   const raw = String(value ?? "").trim();
   if (!raw) return undefined;
   const normalized = raw
@@ -282,12 +322,16 @@ function buildPaymentPayload(input: {
   allowRecurring?: boolean;
   locale?: string;
 }) {
-  const countryCode = normalizeCountryCode(input.country);
+  const resolvedCountry = resolveDlocalGoCountry(input.country);
+  if (!resolvedCountry?.countryCode) {
+    throw new Error("El pais seleccionado no es compatible con dLocal Go para pagos con tarjeta.");
+  }
+  const countryCode = resolvedCountry.countryCode;
   const currency = String(input.currency || "USD").trim().toUpperCase();
   const language = String(input.locale ?? "").trim().toLowerCase();
   const normalizedLanguage = language === "pt" ? "pt" : language === "it" ? "it" : language === "en" ? "en" : "es";
   return {
-    country: countryCode,
+    country: resolvedCountry.scope === "specific" ? resolvedCountry.countryCode : undefined,
     country_code: countryCode,
     currency,
     amount: Number(input.amount ?? 0),
@@ -426,8 +470,12 @@ export async function getDlocalGoRefund(refundId: string) {
 }
 
 export async function createDlocalGoSubscriptionPlan(input: CreateSubscriptionPlanInput) {
+  const resolvedCountry = resolveDlocalGoCountry(input.country, { allowGlobal: true });
+  if (!resolvedCountry) {
+    throw new Error("El pais seleccionado no es compatible con dLocal Go para crear el plan mensual.");
+  }
   const countryCode = normalizeSubscriptionCountryCode(input.country);
-  if (!countryCode) {
+  if (!countryCode && resolvedCountry.scope === "specific") {
     throw new Error("No se pudo normalizar el país para crear el plan mensual en dLocal Go.");
   }
   const payload: Record<string, unknown> = {
