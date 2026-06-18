@@ -42,13 +42,12 @@ export async function POST(req: Request) {
     const planType = requestedPlanType === "featured_monthly" || paymentType === "monthly"
       ? "featured_monthly"
       : "featured_120d";
-    const origin = req.headers.get("origin") || "";
     const frontendBase = String(
-      origin ||
-      process.env.FRONTEND_URL ||
-      process.env.NEXT_PUBLIC_SITE_URL ||
-      process.env.NEXT_PUBLIC_APP_URL ||
-      ""
+      process.env.FRONTEND_URL ??
+      process.env.NEXT_PUBLIC_SITE_URL ??
+      process.env.NEXT_PUBLIC_APP_URL ??
+      req.headers.get("origin") ??
+      "",
     ).trim().replace(/\/$/, "");
 
     const priceRule = await resolveFeaturedPlanPriceByCountry(country, planType);
