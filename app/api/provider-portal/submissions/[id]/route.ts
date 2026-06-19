@@ -254,6 +254,34 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
         JSON.stringify(nextExtra),
       );
 
+      const linkedPublicationIds = Array.from(
+        new Set(
+          [submissionId, sourceServiceId]
+            .map((value) => normalizeText(value))
+            .filter(Boolean),
+        ),
+      );
+      for (const linkedSourceId of linkedPublicationIds) {
+        await prisma.$executeRawUnsafe(
+          `
+            UPDATE publications
+            SET fields = COALESCE(fields, '{}'::jsonb) || $2::jsonb,
+                "updatedAt" = NOW()
+            WHERE COALESCE(fields->>'sourceServiceId', '') = $1
+          `,
+          linkedSourceId,
+          JSON.stringify({
+            monthlyAutoRenew: false,
+            monthlyCancelAtPeriodEnd: true,
+            monthlySubscriptionStatus: "cancelled",
+            monthlySubscriptionCancelledAt: nowIso,
+            monthlySubscriptionCancelReason: "user_requested",
+            monthlySubscriptionCancelSource: "provider_portal",
+            monthlyCancellationNotice: "subscription_cancelled_by_provider",
+          }),
+        );
+      }
+
       return NextResponse.json({
         ok: true,
         item: {
