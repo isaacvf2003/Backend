@@ -78,6 +78,29 @@ function parseExtraData(value: unknown): Record<string, unknown> {
   }
 }
 
+function extractProviderPaymentId(candidate: unknown) {
+  const source = candidate && typeof candidate === "object" ? (candidate as Record<string, unknown>) : parseExtraData(candidate);
+  const direct = String(
+    source.provider_payment_id ??
+    source.providerPaymentId ??
+    source.payment_id ??
+    source.id ??
+    "",
+  ).trim();
+  if (direct) return direct;
+
+  const nested = source.providerRaw && typeof source.providerRaw === "object"
+    ? (source.providerRaw as Record<string, unknown>)
+    : parseExtraData(source.providerRaw);
+  return String(
+    nested.provider_payment_id ??
+    nested.providerPaymentId ??
+    nested.payment_id ??
+    nested.id ??
+    "",
+  ).trim();
+}
+
 function normalizePlanType(value: unknown) {
   const raw = String(value ?? "basic_free").trim().toLowerCase();
   if (raw === "featured" || raw === "featured_120d") return "featured";
@@ -451,9 +474,10 @@ export async function getProviderPortalDashboard(email: string) {
         return_status: string | null;
         paid_at: Date | string | null;
         provider_payment_id: string | null;
+        raw: unknown;
       }>>(
         `
-          SELECT DISTINCT ON (service_id) service_id, status, return_status, paid_at, provider_payment_id
+          SELECT DISTINCT ON (service_id) service_id, status, return_status, paid_at, provider_payment_id, raw
           FROM travel_service_payments
           WHERE service_id = ANY($1::text[])
           ORDER BY service_id, created_at DESC
@@ -467,7 +491,10 @@ export async function getProviderPortalDashboard(email: string) {
           status: String(row.status ?? "").trim(),
           returnStatus: String(row.return_status ?? "").trim(),
           paidAt: row.paid_at ? new Date(row.paid_at).toISOString() : null,
-            providerPaymentId: row.provider_payment_id ? String(row.provider_payment_id).trim() : null,
+          providerPaymentId: extractProviderPaymentId({
+            provider_payment_id: row.provider_payment_id,
+            raw: row.raw,
+          }) || null,
         });
       });
     } catch {
