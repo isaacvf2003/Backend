@@ -232,6 +232,72 @@ export async function sendRefundSuccessEmail(params: {
   });
 }
 
+export async function sendMonthlySubscriptionCancelledEmail(params: {
+  email: string;
+  locale?: string | null;
+  recipientName?: string | null;
+  publicationName?: string | null;
+  expirationLabel?: string | null;
+}) {
+  if (getMailProvider() === "none") return;
+  if (!isValidEmailAddress(params.email)) return;
+  const locale = normalizeLocale(params.locale);
+  const copy = {
+    es: {
+      subject: "Tu plan mensual fue cancelado",
+      title: "Plan mensual cancelado",
+      body: "Tu suscripcion mensual quedo cancelada. No se haran renovaciones futuras.",
+      until: "Tu publicacion seguira disponible hasta terminar el periodo ya pagado.",
+      item: "Publicacion",
+      expires: "Disponible hasta",
+    },
+    en: {
+      subject: "Your monthly plan was cancelled",
+      title: "Monthly plan cancelled",
+      body: "Your monthly subscription has been cancelled. There will be no future renewals.",
+      until: "Your publication will remain available until the already paid period ends.",
+      item: "Publication",
+      expires: "Available until",
+    },
+    pt: {
+      subject: "Seu plano mensal foi cancelado",
+      title: "Plano mensal cancelado",
+      body: "Sua assinatura mensal foi cancelada. Nao havera renovacoes futuras.",
+      until: "Sua publicacao continuara disponivel ate o fim do periodo ja pago.",
+      item: "Publicacao",
+      expires: "Disponivel ate",
+    },
+    it: {
+      subject: "Il tuo piano mensile e stato cancellato",
+      title: "Piano mensile cancellato",
+      body: "Il tuo abbonamento mensile e stato cancellato. Non ci saranno rinnovi futuri.",
+      until: "La tua pubblicazione restera disponibile fino alla fine del periodo gia pagato.",
+      item: "Pubblicazione",
+      expires: "Disponibile fino a",
+    },
+  } as const;
+  const txt = copy[locale];
+  const rows = [
+    params.publicationName ? `<p style="margin:0 0 8px;font-size:14px;color:#475569"><strong>${escapeHtml(txt.item)}:</strong> ${escapeHtml(params.publicationName)}</p>` : "",
+    params.expirationLabel ? `<p style="margin:0;font-size:14px;color:#475569"><strong>${escapeHtml(txt.expires)}:</strong> ${escapeHtml(params.expirationLabel)}</p>` : "",
+  ].filter(Boolean).join("");
+
+  await sendEmail({
+    to: params.email,
+    subject: txt.subject,
+    html: renderEmailShell({
+      locale,
+      title: txt.title,
+      recipientName: params.recipientName,
+      bodyHtml: `
+        <p style="margin:0 0 12px;font-size:16px;line-height:1.7;color:#334155">${escapeHtml(txt.body)}</p>
+        <p style="margin:0 0 16px;font-size:15px;line-height:1.7;color:#475569">${escapeHtml(txt.until)}</p>
+        ${rows ? `<div style="border:1px solid #dbeafe;background:#eff6ff;border-radius:16px;padding:14px 16px">${rows}</div>` : ""}
+      `,
+    }),
+  });
+}
+
 export async function sendTravelServiceReceivedEmail(params: {
   email: string;
   locale?: string | null;
