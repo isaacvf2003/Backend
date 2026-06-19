@@ -3,6 +3,7 @@ import prisma from "@/app/lib/prisma";
 import { getProviderPortalSession } from "@/app/api/_lib/providerPortal";
 import { getTravelServiceHistorySourceById, upsertDashboardServiceHistory } from "@/app/api/_lib/dashboardHistory";
 import { getLatestTravelServicePaymentByServiceId } from "@/app/api/_lib/travelServiceBilling";
+import { sendMonthlySubscriptionCancelledEmail } from "@/app/api/_lib/adminMail";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -188,20 +189,13 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
     const action = normalizeText((body as Record<string, unknown>)?.action).toLowerCase();
     const currentPlan = normalizePlanType(currentExtra.publicationPlan ?? currentExtra.requestedPlan ?? currentExtra.planType);
     const requestedPublicationPlan = normalizePlanType(body.publicationPlan ?? currentPlan);
-    const requestKind = normalizeText(body.requestKind ?? currentExtra.requestKind).toLowerCase();
-    const previousPlan = normalizePlanType(body.previousPlan ?? currentExtra.previousPlan);
     const paymentStatus = normalizeText(effectivePayment?.status ?? currentExtra.paymentStatus).toLowerCase();
     const providerPaymentId = normalizeText(effectivePayment?.providerPaymentId ?? currentExtra.providerPaymentId);
     const merchantCheckoutToken = normalizeText(effectivePayment?.merchantCheckoutToken ?? currentExtra.merchantCheckoutToken);
 
     const wantsMonthlyCancellation =
       currentPlan === "monthly" &&
-      requestedPublicationPlan === "basic_free" &&
-      (
-        action === "cancel_monthly_subscription" ||
-        requestKind === "downgrade_free" ||
-        previousPlan === "monthly"
-      );
+      action === "cancel_monthly_subscription";
 
     if (wantsMonthlyCancellation) {
       if (!isConfirmedPaymentStatus(paymentStatus)) {
@@ -281,6 +275,18 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
           }),
         );
       }
+
+      const emailLocale = normalizeText((body as Record<string, unknown>)?.locale ?? currentExtra.locale ?? currentExtra.language ?? "es");
+      const expirationLabel = normalizeText(nextExtra.expirationAt ?? nextExtra.featuredExpiresAt);
+      await sendMonthlySubscriptionCancelledEmail({
+        email: rowEmail || sessionEmail,
+        locale: emailLocale,
+        recipientName: normalizeText(currentExtra.name ?? row.email ?? sessionEmail),
+        publicationName: normalizeText(currentExtra.profileName ?? currentExtra.name),
+        expirationLabel,
+      }).catch((error) => {
+        console.error("Monthly cancellation email failed", error);
+      });
 
       return NextResponse.json({
         ok: true,
