@@ -1,6 +1,12 @@
 import { NextResponse } from "next/server";
 import { randomUUID } from "crypto";
 import { prisma } from "@/app/lib/prisma";
+import { getDlocalGoPayment } from "@/app/api/_lib/dlocalgo";
+import {
+  getTravelServicePaymentByProviderPaymentId,
+  getTravelServicePaymentByReference,
+} from "@/app/api/_lib/travelServiceBilling";
+import { applyResolvedTravelServicePayment } from "@/app/api/_lib/travelServicePaymentFlow";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -53,6 +59,44 @@ export async function POST(req: Request) {
       referenceId,
       JSON.stringify(payload ?? {}),
     );
+
+    const externalReference = String(
+      (payload && typeof payload === "object"
+        ? (payload as Record<string, unknown>).external_reference ??
+          (payload as Record<string, unknown>).reference_id ??
+          (payload as Record<string, unknown>).order_id ??
+          ((payload as Record<string, unknown>).data && typeof (payload as Record<string, unknown>).data === "object"
+            ? ((payload as Record<string, unknown>).data as Record<string, unknown>).external_reference ??
+              ((payload as Record<string, unknown>).data as Record<string, unknown>).reference_id ??
+              ((payload as Record<string, unknown>).data as Record<string, unknown>).order_id
+            : "")
+        : "") ?? "",
+    ).trim();
+
+    const providerPaymentId = String(
+      (payload && typeof payload === "object"
+        ? (payload as Record<string, unknown>).payment_id ??
+          (payload as Record<string, unknown>).id ??
+          ((payload as Record<string, unknown>).data && typeof (payload as Record<string, unknown>).data === "object"
+            ? ((payload as Record<string, unknown>).data as Record<string, unknown>).payment_id ??
+              ((payload as Record<string, unknown>).data as Record<string, unknown>).id
+            : "")
+        : "") ?? "",
+    ).trim();
+
+    const payment =
+      (externalReference ? await getTravelServicePaymentByReference(externalReference) : null) ??
+      (providerPaymentId ? await getTravelServicePaymentByProviderPaymentId(providerPaymentId) : null);
+
+    const finalProviderPaymentId = providerPaymentId || payment?.providerPaymentId || "";
+    if (payment && finalProviderPaymentId) {
+      const providerPayment = await getDlocalGoPayment(finalProviderPaymentId);
+      const result = await applyResolvedTravelServicePayment(payment, providerPayment, {
+        returnStatus: providerPayment.status,
+        source: "webhook",
+      });
+      return NextResponse.json({ ok: true, status: result.normalizedStatus });
+    }
 
     return NextResponse.json({ ok: true });
   } catch (error) {
