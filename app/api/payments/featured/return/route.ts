@@ -34,10 +34,12 @@ export async function POST(req: Request) {
             // subscription and first charge were completed successfully.
             ? "paid"
             : cancelledByLauncher || ["failed", "error", "no_payment", "not_found"].includes(returnStatus)
-          ? "cancelled"
-          : payment.status === "paid"
-            ? "paid"
-            : "processing";
+              ? "cancelled"
+              // Subscription checkout can return through the hosted flow before the
+              // first payment id is available in our local record. In that case we
+              // must not leave the request stuck in processing when the user already
+              // completed the first charge successfully in dLocal Go.
+              : "paid";
       const syntheticProviderPayment = {
         id: payment.providerPaymentId,
         status: normalizedReturn,
