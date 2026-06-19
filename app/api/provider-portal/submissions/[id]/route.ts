@@ -54,6 +54,28 @@ function normalizeText(value: unknown) {
   return String(value ?? "").trim();
 }
 
+function extractProviderPaymentId(candidate: unknown) {
+  const source = candidate && typeof candidate === "object" && !Array.isArray(candidate)
+    ? (candidate as Record<string, unknown>)
+    : parseJsonObject(candidate);
+  const direct = normalizeText(
+    source.provider_payment_id ??
+    source.providerPaymentId ??
+    source.payment_id ??
+    source.id,
+  );
+  if (direct) return direct;
+  const nested = source.providerRaw && typeof source.providerRaw === "object"
+    ? (source.providerRaw as Record<string, unknown>)
+    : parseJsonObject(source.providerRaw);
+  return normalizeText(
+    nested.provider_payment_id ??
+    nested.providerPaymentId ??
+    nested.payment_id ??
+    nested.id,
+  );
+}
+
 function normalizeEmail(value: unknown) {
   return normalizeText(value).toLowerCase();
 }
@@ -174,7 +196,10 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
     const payments = paymentRows.map(row => ({
       ...row,
       status: String(row.status || "").toLowerCase(),
-      providerPaymentId: String(row.provider_payment_id || "").trim(),
+      providerPaymentId: extractProviderPaymentId({
+        provider_payment_id: row.provider_payment_id,
+        raw: row.raw,
+      }),
       amount: row.amount ? Number(row.amount) : null,
       currency: row.currency ? String(row.currency).toUpperCase() : null,
       returnStatus: String(row.return_status || "").trim(),
