@@ -86,6 +86,17 @@ function isConfirmedPaymentStatus(value: unknown) {
   return ["paid", "approved", "completed", "success"].includes(normalized);
 }
 
+function pickEffectivePayment<T extends { status?: unknown; returnStatus?: unknown; providerPaymentId?: unknown }>(payments: T[]) {
+  return (
+    payments.find((payment) =>
+      isConfirmedPaymentStatus(payment.status) || isConfirmedPaymentStatus(payment.returnStatus),
+    ) ??
+    payments.find((payment) => normalizeText(payment.providerPaymentId)) ??
+    payments[0] ??
+    null
+  );
+}
+
 function mapProviderRefundStatus(value: unknown) {
   const normalized = normalizeRefundStatus(value);
   if (normalized === "success") return "refunded" as const;
@@ -161,10 +172,7 @@ export async function POST(request: NextRequest) {
       merchantCheckoutToken: String(row.merchant_checkout_token || "").trim(),
     }));
 
-    const effectivePayment =
-      payments.find((p) => p.providerPaymentId || isConfirmedPaymentStatus(p.status)) ??
-      payments[0] ??
-      null;
+    const effectivePayment = pickEffectivePayment(payments);
 
     const paymentStatus = normalizeText(effectivePayment?.status ?? currentExtra.paymentStatus).toLowerCase();
     const providerPaymentId = normalizeText(effectivePayment?.providerPaymentId ?? currentExtra.providerPaymentId);
