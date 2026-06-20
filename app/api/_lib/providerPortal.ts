@@ -442,7 +442,16 @@ export async function getProviderPortalDashboard(email: string) {
     normalizedEmail,
   );
 
-  const serviceIds = rows.map((row) => String(row.id ?? "")).filter(Boolean);
+  const serviceIds = Array.from(
+    new Set(
+      rows.flatMap((row) => {
+        const rowId = String(row.id ?? "").trim();
+        const extra = parseExtraData(row.whatSearching);
+        const sourceServiceId = String(extra.sourceServiceId ?? "").trim();
+        return [rowId, sourceServiceId].filter(Boolean);
+      }),
+    ),
+  );
   const latestPaidPaymentsByServiceId = new Map<string, string>();
   const latestPaymentSnapshotByServiceId = new Map<string, { status: string; returnStatus: string; paidAt: string | null; providerPaymentId: string | null }>();
   if (serviceIds.length) {
