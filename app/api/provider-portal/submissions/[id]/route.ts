@@ -114,6 +114,17 @@ function isConfirmedPaymentStatus(value: unknown) {
   return ["paid", "approved", "completed", "success"].includes(normalized);
 }
 
+function pickEffectivePayment<T extends { status?: unknown; returnStatus?: unknown; providerPaymentId?: unknown }>(payments: T[]) {
+  return (
+    payments.find((payment) =>
+      isConfirmedPaymentStatus(payment.status) || isConfirmedPaymentStatus(payment.returnStatus),
+    ) ??
+    payments.find((payment) => normalizeText(payment.providerPaymentId)) ??
+    payments[0] ??
+    null
+  );
+}
+
 function normalizeRefundStatus(value: unknown) {
   return normalizeText(value).toLowerCase();
 }
@@ -205,10 +216,7 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
       returnStatus: String(row.return_status || "").trim(),
       merchantCheckoutToken: String(row.merchant_checkout_token || "").trim(),
     }));
-    const effectivePayment =
-      payments.find((p) => p.providerPaymentId || isConfirmedPaymentStatus(p.status)) ??
-      payments[0] ??
-      null;
+    const effectivePayment = pickEffectivePayment(payments);
     const nowIso = new Date().toISOString();
     const currentStatus = normalizeStatus(row.status);
     const action = normalizeText((body as Record<string, unknown>)?.action).toLowerCase();
