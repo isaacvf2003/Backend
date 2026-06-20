@@ -101,6 +101,39 @@ function extractProviderPaymentId(candidate: unknown) {
   ).trim();
 }
 
+function isConfirmedPaymentSnapshot(status: unknown, returnStatus: unknown) {
+  const values = [status, returnStatus].map((value) => String(value ?? "").trim().toLowerCase());
+  return values.some((value) => ["paid", "approved", "completed", "success", "ok", "accepted", "aceptado"].includes(value));
+}
+
+function chooseBetterPaymentSnapshot<
+  T extends {
+    status: string;
+    returnStatus: string;
+    providerPaymentId: string | null;
+    paidAt?: string | null;
+    createdAt?: string | null;
+  },
+>(current: T | undefined, candidate: T) {
+  if (!current) return candidate;
+
+  const currentConfirmed = isConfirmedPaymentSnapshot(current.status, current.returnStatus);
+  const candidateConfirmed = isConfirmedPaymentSnapshot(candidate.status, candidate.returnStatus);
+  if (candidateConfirmed !== currentConfirmed) return candidateConfirmed ? candidate : current;
+
+  const currentHasProviderPayment = Boolean(String(current.providerPaymentId ?? "").trim());
+  const candidateHasProviderPayment = Boolean(String(candidate.providerPaymentId ?? "").trim());
+  if (candidateHasProviderPayment !== currentHasProviderPayment) return candidateHasProviderPayment ? candidate : current;
+
+  const currentPaidTime = current.paidAt ? new Date(current.paidAt).getTime() : 0;
+  const candidatePaidTime = candidate.paidAt ? new Date(candidate.paidAt).getTime() : 0;
+  if (candidatePaidTime !== currentPaidTime) return candidatePaidTime > currentPaidTime ? candidate : current;
+
+  const currentCreatedTime = current.createdAt ? new Date(current.createdAt).getTime() : 0;
+  const candidateCreatedTime = candidate.createdAt ? new Date(candidate.createdAt).getTime() : 0;
+  return candidateCreatedTime >= currentCreatedTime ? candidate : current;
+}
+
 function normalizePlanType(value: unknown) {
   const raw = String(value ?? "basic_free").trim().toLowerCase();
   if (raw === "featured" || raw === "featured_120d") return "featured";
@@ -453,24 +486,30 @@ export async function getProviderPortalDashboard(email: string) {
     ),
   );
   const latestPaidPaymentsByServiceId = new Map<string, string>();
-  const latestPaymentSnapshotByServiceId = new Map<string, { status: string; returnStatus: string; paidAt: string | null; providerPaymentId: string | null }>();
+  const latestPaymentSnapshotByServiceId = new Map<string, { status: string; returnStatus: string; paidAt: string | null; providerPaymentId: string | null; createdAt: string | null }>();
+  const latestProviderPaymentIdByServiceId = new Map<string, string>();
   if (serviceIds.length) {
     try {
-      const paymentRows = await prisma.$queryRawUnsafe<Array<{ service_id: string; paid_at: Date | string | null }>>(
+      const paymentRows = await prisma.$queryRawUnsafe<Array<{ service_id: string; source_service_id: string | null; paid_at: Date | string | null }>>(
         `
-          SELECT DISTINCT ON (service_id) service_id, paid_at
+          SELECT service_id, source_service_id, paid_at
           FROM travel_service_payments
-          WHERE service_id = ANY($1::text[])
+          WHERE (service_id = ANY($1::text[]) OR source_service_id = ANY($1::text[]))
             AND status = 'paid'
             AND paid_at IS NOT NULL
-          ORDER BY service_id, paid_at DESC, created_at DESC
+          ORDER BY created_at DESC, paid_at DESC
         `,
         serviceIds,
       );
       paymentRows.forEach((row) => {
-        const serviceId = String(row.service_id ?? "").trim();
         const paidAt = row.paid_at ? new Date(row.paid_at).toISOString() : "";
-        if (serviceId && paidAt) latestPaidPaymentsByServiceId.set(serviceId, paidAt);
+        if (!paidAt) return;
+        [row.service_id, row.source_service_id].forEach((candidate) => {
+          const serviceId = String(candidate ?? "").trim();
+          if (serviceId && !latestPaidPaymentsByServiceId.has(serviceId)) {
+            latestPaidPaymentsByServiceId.set(serviceId, paidAt);
+          }
+        });
       });
     } catch {
       // Si la tabla de pagos todavia no existe en un entorno antiguo,
@@ -479,31 +518,42 @@ export async function getProviderPortalDashboard(email: string) {
     try {
       const latestPaymentRows = await prisma.$queryRawUnsafe<Array<{
         service_id: string;
+        source_service_id: string | null;
         status: string | null;
         return_status: string | null;
         paid_at: Date | string | null;
+        created_at: Date | string | null;
         provider_payment_id: string | null;
         raw: unknown;
       }>>(
         `
-          SELECT DISTINCT ON (service_id) service_id, status, return_status, paid_at, provider_payment_id, raw
+          SELECT service_id, source_service_id, status, return_status, paid_at, created_at, provider_payment_id, raw
           FROM travel_service_payments
-          WHERE service_id = ANY($1::text[])
-          ORDER BY service_id, created_at DESC
+          WHERE (service_id = ANY($1::text[]) OR source_service_id = ANY($1::text[]))
+          ORDER BY created_at DESC
         `,
         serviceIds,
       );
       latestPaymentRows.forEach((row) => {
-        const serviceId = String(row.service_id ?? "").trim();
-        if (!serviceId) return;
-        latestPaymentSnapshotByServiceId.set(serviceId, {
+        const snapshot = {
           status: String(row.status ?? "").trim(),
           returnStatus: String(row.return_status ?? "").trim(),
           paidAt: row.paid_at ? new Date(row.paid_at).toISOString() : null,
+          createdAt: row.created_at ? new Date(row.created_at).toISOString() : null,
           providerPaymentId: extractProviderPaymentId({
             provider_payment_id: row.provider_payment_id,
             raw: row.raw,
           }) || null,
+        };
+        [row.service_id, row.source_service_id].forEach((candidate) => {
+          const serviceId = String(candidate ?? "").trim();
+          if (serviceId) {
+            const currentSnapshot = latestPaymentSnapshotByServiceId.get(serviceId);
+            latestPaymentSnapshotByServiceId.set(serviceId, chooseBetterPaymentSnapshot(currentSnapshot, snapshot));
+            if (snapshot.providerPaymentId && !latestProviderPaymentIdByServiceId.has(serviceId)) {
+              latestProviderPaymentIdByServiceId.set(serviceId, snapshot.providerPaymentId);
+            }
+          }
         });
       });
     } catch {
@@ -520,6 +570,9 @@ export async function getProviderPortalDashboard(email: string) {
     const latestPayment =
       latestPaymentSnapshotByServiceId.get(rowId) ??
       (sourceServiceId ? latestPaymentSnapshotByServiceId.get(sourceServiceId) : undefined);
+    const latestProviderPaymentId =
+      latestProviderPaymentIdByServiceId.get(rowId) ??
+      (sourceServiceId ? latestProviderPaymentIdByServiceId.get(sourceServiceId) : undefined);
     const latestPaidAt =
       latestPaidPaymentsByServiceId.get(rowId) ??
       (sourceServiceId ? latestPaidPaymentsByServiceId.get(sourceServiceId) ?? null : null);
@@ -552,7 +605,7 @@ export async function getProviderPortalDashboard(email: string) {
       planType,
       paymentStatus: String(latestPayment?.status ?? extra.paymentStatus ?? ""),
       paymentReturnStatus: String(latestPayment?.returnStatus ?? extra.paymentReturnStatus ?? ""),
-      providerPaymentId: String(latestPayment?.providerPaymentId ?? extra.providerPaymentId ?? ""),
+      providerPaymentId: String(latestProviderPaymentId ?? latestPayment?.providerPaymentId ?? extra.providerPaymentId ?? ""),
       paymentType: String(extra.paymentType ?? ""),
       monthlyAutoRenew:
         extra.monthlyAutoRenew !== false &&
