@@ -507,8 +507,14 @@ export async function getProviderPortalDashboard(email: string) {
     const planType = normalizePlanType(extra.publicationPlan ?? extra.requestedPlan ?? extra.planType);
     const createdAt = row.createdAt ? new Date(String(row.createdAt)).toISOString() : null;
     const rowId = String(row.id ?? "");
-    const latestPayment = latestPaymentSnapshotByServiceId.get(rowId);
-    const expiryIso = computeExpiryIso(extra, createdAt, latestPaidPaymentsByServiceId.get(rowId) ?? null);
+    const sourceServiceId = String(extra.sourceServiceId ?? "").trim();
+    const latestPayment =
+      latestPaymentSnapshotByServiceId.get(rowId) ??
+      (sourceServiceId ? latestPaymentSnapshotByServiceId.get(sourceServiceId) : undefined);
+    const latestPaidAt =
+      latestPaidPaymentsByServiceId.get(rowId) ??
+      (sourceServiceId ? latestPaidPaymentsByServiceId.get(sourceServiceId) ?? null : null);
+    const expiryIso = computeExpiryIso(extra, createdAt, latestPaidAt ?? null);
     return {
       id: rowId,
       email: String(row.email ?? normalizedEmail),
@@ -551,7 +557,7 @@ export async function getProviderPortalDashboard(email: string) {
       requestKind: String(extra.requestKind ?? ""),
       previousPlan: String(extra.previousPlan ?? ""),
       requestedPlan: String(extra.requestedPlan ?? ""),
-      sourceServiceId: String(extra.sourceServiceId ?? ""),
+      sourceServiceId,
       whatSearchingRaw: String(row.whatSearching ?? ""),
       draftData: extra,
     };
