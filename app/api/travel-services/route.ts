@@ -460,6 +460,8 @@ export async function PUT(request: Request) {
     const nowIso = new Date().toISOString();
     extra.statusReason = reason || null;
     extra.statusUpdatedAt = nowIso;
+    const normalizedPublicationPlan = String(extra.publicationPlan ?? extra.requestedPlan ?? extra.planType ?? "").trim().toLowerCase();
+    const isMonthlyRequest = ["monthly", "featured_monthly"].includes(normalizedPublicationPlan);
     if (status === "aprobado" || status === "approved") {
       if (!String(extra.approvedAt ?? "").trim()) extra.approvedAt = nowIso;
       const currentExpiryRaw = String(extra.expirationAt ?? "").trim();
@@ -469,6 +471,13 @@ export async function PUT(request: Request) {
         const until = approvalExpiryForPlan(plan, new Date());
         extra.expirationAt = until.toISOString();
       }
+    } else if (status === "rejected" && isMonthlyRequest) {
+      extra.monthlyAutoRenew = false;
+      extra.monthlyCancelAtPeriodEnd = true;
+      extra.monthlySubscriptionStatus = "cancelled";
+      extra.monthlySubscriptionCancelledAt = nowIso;
+      extra.monthlySubscriptionCancelReason = "admin_rejected";
+      extra.monthlySubscriptionCancelSource = "admin_review";
     }
 
     await prisma.$executeRawUnsafe(`
@@ -484,6 +493,36 @@ export async function PUT(request: Request) {
         lifecycleStatus: status,
         isDeleted: false,
       });
+    }
+
+    if (status === "rejected" && isMonthlyRequest) {
+      const linkedPublicationIds = Array.from(
+        new Set(
+          [id, String(extra.sourceServiceId ?? "").trim()]
+            .map((value) => String(value ?? "").trim())
+            .filter(Boolean),
+        ),
+      );
+      for (const linkedSourceId of linkedPublicationIds) {
+        await prisma.$executeRawUnsafe(
+          `
+            UPDATE publications
+            SET fields = COALESCE(fields, '{}'::jsonb) || $2::jsonb,
+                ${q('updatedAt')} = NOW()
+            WHERE COALESCE(fields->>'sourceServiceId', '') = $1
+          `,
+          linkedSourceId,
+          JSON.stringify({
+            monthlyAutoRenew: false,
+            monthlyCancelAtPeriodEnd: true,
+            monthlySubscriptionStatus: "cancelled",
+            monthlySubscriptionCancelledAt: nowIso,
+            monthlySubscriptionCancelReason: "admin_rejected",
+            monthlySubscriptionCancelSource: "admin_review",
+            monthlyCancellationNotice: "subscription_cancelled_by_admin_rejection",
+          }),
+        );
+      }
     }
 
     if (shouldSendStatusEmail({
