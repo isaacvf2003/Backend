@@ -1,7 +1,6 @@
 import { prisma } from "@/app/lib/prisma";
 import { NextResponse } from "next/server";
 import { sendMiPlanEmail } from "@/app/api/_lib/adminMail";
-import { rateLimit, rejectLargeRequest } from "@/app/api/_lib/security";
 
 type PlanMailItem = {
   title?: string;
@@ -22,16 +21,12 @@ function isValidEmail(value: string) {
 
 export async function POST(request: Request) {
   try {
-    const tooLarge = rejectLargeRequest(request, 128 * 1024);
-    if (tooLarge) return tooLarge;
-    const limited = rateLimit(request, "save-email", 10, 10 * 60 * 1000);
-    if (limited) return limited;
     const body = await request.json();
     const email = normalizeEmail(body?.email);
     const locale = String(body?.locale ?? "es");
     const recipientName = String(body?.name ?? "").trim();
     const source = String(body?.source ?? "newsletter").trim().toLowerCase();
-    const planItems = Array.isArray(body?.items) ? (body.items as PlanMailItem[]).slice(0, 20) : [];
+    const planItems = Array.isArray(body?.items) ? (body.items as PlanMailItem[]) : [];
 
     if (!email || !isValidEmail(email)) {
       return NextResponse.json({ ok: false, error: "Email is required" }, { status: 400 });

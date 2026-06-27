@@ -1,5 +1,4 @@
 // app/api/generate-description/route.js
-import { rateLimit, rejectLargeRequest } from "@/app/api/_lib/security";
 
 function cleanText(value) {
   return (value || '').toString().trim();
@@ -38,10 +37,6 @@ function buildDescription({ typeProfile, selectedCategory, actingAs, userMessage
 
 export async function POST(request) {
   try {
-    const tooLarge = rejectLargeRequest(request, 32 * 1024);
-    if (tooLarge) return tooLarge;
-    const limited = rateLimit(request, "generate-description", 20, 10 * 60 * 1000);
-    if (limited) return limited;
     const {
       typeProfile,
       selectedCategory,

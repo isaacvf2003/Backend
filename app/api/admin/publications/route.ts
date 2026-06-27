@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/app/lib/prisma";
 import { upsertDashboardPublicationHistory } from "@/app/api/_lib/dashboardHistory";
-import { requireAdmin } from "@/app/api/_lib/guard";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -15,8 +14,6 @@ async function syncPublicationHistorySafely(input: Parameters<typeof upsertDashb
 }
 
 export async function GET() {
-  const { error } = await requireAdmin();
-  if (error) return error;
   const items = await prisma.publication.findMany({
     orderBy: [{ createdAt: "desc" }],
     take: 50,
@@ -31,8 +28,6 @@ export async function GET() {
 
 export async function POST(req: Request) {
   try {
-    const { error } = await requireAdmin();
-    if (error) return error;
     const body = await req.json();
 
     const created = await prisma.publication.create({
@@ -104,8 +99,6 @@ export async function POST(req: Request) {
 
 export async function PUT(req: Request) {
   try {
-    const { error } = await requireAdmin();
-    if (error) return error;
     const url = new URL(req.url);
     const id = url.searchParams.get("id");
     if (!id) {
@@ -182,8 +175,6 @@ export async function PUT(req: Request) {
 }
 
 export async function DELETE(req: Request) {
-  const { error } = await requireAdmin();
-  if (error) return error;
   const url = new URL(req.url);
   const id = url.searchParams.get("id");
   if (!id) return NextResponse.json({ ok: false, error: "Missing id" }, { status: 400 });
