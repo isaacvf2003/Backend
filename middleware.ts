@@ -16,11 +16,24 @@ function getAllowedCorsOrigin(req: NextRequest) {
   );
 
   const isLocalhost = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(requestOrigin);
-  if (configuredOrigins.includes("*") || configuredOrigins.includes(requestOrigin) || isLocalhost) {
+  const allowWildcard = process.env.NODE_ENV !== "production" && configuredOrigins.includes("*");
+  if (allowWildcard || configuredOrigins.includes(requestOrigin) || (process.env.NODE_ENV !== "production" && isLocalhost)) {
     return requestOrigin;
   }
 
   return null;
+}
+
+function addSecurityHeaders(response: NextResponse) {
+  response.headers.set("X-Content-Type-Options", "nosniff");
+  response.headers.set("X-Frame-Options", "DENY");
+  response.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+  response.headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  response.headers.set(
+    "Content-Security-Policy",
+    "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'",
+  );
+  return response;
 }
 
 function withCors(req: NextRequest, response: NextResponse) {
@@ -35,7 +48,36 @@ function withCors(req: NextRequest, response: NextResponse) {
     req.headers.get("access-control-request-headers") || "Content-Type, Authorization",
   );
   response.headers.append("Vary", "Origin");
-  return response;
+  return addSecurityHeaders(response);
+}
+
+function hasInternalSecret(req: NextRequest) {
+  const secret = String(process.env.FRONTEND_BACKEND_SHARED_SECRET ?? "").trim();
+  if (!secret) return process.env.NODE_ENV !== "production";
+  return String(req.headers.get("x-travelgrin-internal-secret") ?? "") === secret;
+}
+
+function requiresInternalSecret(req: NextRequest) {
+  const { pathname } = req.nextUrl;
+  const method = req.method.toUpperCase();
+  if (pathname.startsWith("/api/admin/")) return true;
+  if (pathname === "/api/travel-services" && ["GET", "PUT", "DELETE"].includes(method)) return true;
+  if (pathname === "/api/reports" && method === "GET") return true;
+  if (pathname === "/api/categories" && method !== "GET") return true;
+  if (pathname.startsWith("/api/payments/featured/")) return true;
+  if (pathname.startsWith("/api/payments/checkout")) return true;
+  if (pathname.startsWith("/api/provider-portal/") && !pathname.startsWith("/api/provider-portal/verify")) return true;
+  return false;
+}
+
+function sensitiveCacheControl(pathname: string) {
+  return (
+    pathname.startsWith("/api/admin/") ||
+    pathname.startsWith("/api/provider-portal/") ||
+    pathname.startsWith("/api/payments/") ||
+    pathname === "/api/travel-services" ||
+    pathname === "/api/reports"
+  );
 }
 
 export function middleware(req: NextRequest) {
@@ -46,18 +88,37 @@ export function middleware(req: NextRequest) {
     return withCors(req, new NextResponse(null, { status: 204 }));
   }
 
-  if (isApiRequest) {
-    return withCors(req, NextResponse.next());
-  }
-
-  if (process.env.DEPLOY_TARGET === "backend") {
-    return NextResponse.json(
-      { ok: false, error: "Backend deployment: use /api/* endpoints." },
-      { status: 404 },
+  if (isApiRequest && requiresInternalSecret(req) && !hasInternalSecret(req)) {
+    return withCors(
+      req,
+      NextResponse.json(
+        {
+          ok: false,
+          error: process.env.FRONTEND_BACKEND_SHARED_SECRET
+            ? "Unauthorized"
+            : "FRONTEND_BACKEND_SHARED_SECRET is required in production.",
+        },
+        { status: process.env.FRONTEND_BACKEND_SHARED_SECRET ? 401 : 500 },
+      ),
     );
   }
 
-  return NextResponse.next();
+  if (isApiRequest) {
+    const response = withCors(req, NextResponse.next());
+    if (sensitiveCacheControl(pathname)) {
+      response.headers.set("Cache-Control", "no-store");
+    }
+    return response;
+  }
+
+  if (process.env.DEPLOY_TARGET === "backend") {
+    return addSecurityHeaders(NextResponse.json(
+      { ok: false, error: "Backend deployment: use /api/* endpoints." },
+      { status: 404 },
+    ));
+  }
+
+  return addSecurityHeaders(NextResponse.next());
 }
 
 export const config = {
