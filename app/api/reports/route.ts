@@ -13,14 +13,17 @@ export async function GET() {
 export async function POST(req: Request) {
   try {
     const body = await req.json();
+    const reason = String(body?.reason ?? "").trim();
+    const email = String(body?.email ?? "").trim() || null;
+    const contact = String(body?.contact ?? "").trim() || email || "";
     const payload = {
       publicationId: String(body?.publicationId ?? "").trim(),
       publicationTitle: String(body?.publicationTitle ?? "").trim() || null,
-      reason: String(body?.reason ?? "").trim(),
+      reason,
       details: String(body?.details ?? "").trim() || null,
       fullName: String(body?.fullName ?? "").trim(),
-      contact: String(body?.contact ?? "").trim(),
-      email: String(body?.email ?? "").trim() || null,
+      contact,
+      email,
     };
 
     if (!payload.publicationId || !payload.reason || !payload.fullName || !payload.contact) {
