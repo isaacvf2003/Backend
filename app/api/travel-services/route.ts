@@ -6,6 +6,8 @@ import { findPromoCodeByCode, normalizePromoCode, promoCodeStatus } from '@/app/
 import { createProviderPortalResumeMagicLink, getProviderPortalProfileName } from '@/app/api/_lib/providerPortal';
 import { getLatestTravelServicePaymentByServiceId } from '@/app/api/_lib/travelServiceBilling';
 import { normalizeProviderPaymentStatusForService } from '@/app/api/_lib/travelServicePaymentFlow';
+import { requireAdmin } from '@/app/api/_lib/guard';
+import { rateLimit, rejectLargeRequest } from '@/app/api/_lib/security';
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -159,6 +161,8 @@ function shouldSendStatusEmail(params: {
 
 export async function GET() {
   try {
+    const { error } = await requireAdmin();
+    if (error) return error;
     const schema = await detectServiceSchema();
     const rows = await prisma.$queryRawUnsafe<Array<Record<string, unknown>>>(`
       SELECT
@@ -249,7 +253,15 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
+    const tooLarge = rejectLargeRequest(request, 1024 * 1024);
+    if (tooLarge) return tooLarge;
+    const limited = rateLimit(request, "travel-services-create", 10, 10 * 60 * 1000);
+    if (limited) return limited;
     const body = await request.json()
+    const email = String(body.email ?? "").trim();
+    if (!isValidEmail(email)) {
+      return NextResponse.json({ ok: false, error: "Email invalido." }, { status: 400 });
+    }
     const id = crypto.randomUUID();
     const schema = await detectServiceSchema();
     const publicationPlan = String(body.publicationPlan ?? "basic_free").trim().toLowerCase();
@@ -429,6 +441,10 @@ export async function POST(request: Request) {
 
 export async function PUT(request: Request) {
   try {
+    const { error } = await requireAdmin();
+    if (error) return error;
+    const tooLarge = rejectLargeRequest(request, 256 * 1024);
+    if (tooLarge) return tooLarge;
     const body = await request.json();
     const id = String(body?.id ?? "").trim();
     const status = normalizePersistedTravelServiceStatus(String(body?.status ?? ""));
@@ -592,6 +608,8 @@ export async function PUT(request: Request) {
 
 export async function DELETE(request: Request) {
   try {
+    const { error } = await requireAdmin();
+    if (error) return error;
     const { searchParams } = new URL(request.url);
     const id = String(searchParams.get("id") ?? "").trim();
     if (!id) return NextResponse.json({ ok: false, error: "id is required" }, { status: 400 });
