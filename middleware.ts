@@ -1,4 +1,30 @@
 import { NextRequest, NextResponse } from "next/server";
+import { jwtVerify } from "jose";
+
+const ADMIN_COOKIE_NAME = "tg_admin";
+const PUBLIC_ADMIN_PATHS = new Set([
+  "/api/admin/auth/login",
+  "/api/admin/auth/logout",
+  "/api/admin/auth/request-reset",
+  "/api/admin/auth/reset-password",
+]);
+
+function getAdminJwtSecret() {
+  const secret = process.env.ADMIN_JWT_SECRET || "travelgrin-admin-dev-secret-2026";
+  return new TextEncoder().encode(secret);
+}
+
+async function hasValidAdminSession(req: NextRequest) {
+  const token = req.cookies.get(ADMIN_COOKIE_NAME)?.value;
+  if (!token) return false;
+
+  try {
+    await jwtVerify(token, getAdminJwtSecret());
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 function parseOrigins(value?: string) {
   return (value || "")
@@ -38,12 +64,21 @@ function withCors(req: NextRequest, response: NextResponse) {
   return response;
 }
 
-export function middleware(req: NextRequest) {
+export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
   const isApiRequest = pathname.startsWith("/api/");
+  const isAdminApiRequest = pathname.startsWith("/api/admin/");
 
   if (isApiRequest && req.method === "OPTIONS") {
     return withCors(req, new NextResponse(null, { status: 204 }));
+  }
+
+  if (isAdminApiRequest && !PUBLIC_ADMIN_PATHS.has(pathname)) {
+    const hasSession = await hasValidAdminSession(req);
+    if (!hasSession) {
+      return withCors(req, NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 }));
+    }
+    return withCors(req, NextResponse.next());
   }
 
   if (isApiRequest) {
