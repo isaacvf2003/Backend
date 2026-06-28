@@ -8,6 +8,7 @@ import {
 import { getActiveDlocalSubscriptionPlanByPriceRuleId } from "@/app/api/_lib/dlocalSubscriptionPlans";
 import { createPendingTravelServicePayment, updateTravelServicePaymentByReference } from "../../../_lib/travelServiceBilling";
 import { prisma } from "@/app/lib/prisma";
+import { ensureSameOriginOrInternal, rateLimit, rejectLargeRequest } from "@/app/api/_lib/security";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -32,6 +33,12 @@ export async function GET() {
 
 export async function POST(req: Request) {
   try {
+    await ensureSameOriginOrInternal(req);
+    const tooLarge = rejectLargeRequest(req, 16 * 1024);
+    if (tooLarge) return tooLarge;
+    const limited = rateLimit(req, "featured-checkout", 12, 60_000);
+    if (limited) return limited;
+
     const body = await req.json().catch(() => ({}));
     const country = String(body?.country ?? "").trim();
     const serviceId = String(body?.serviceId ?? "").trim();
@@ -60,10 +67,16 @@ export async function POST(req: Request) {
     if (!Number.isFinite(finalAmount) || finalAmount <= 0) {
       return NextResponse.json({ ok: false, error: "No hay precio activo configurado para este plan y pais." }, { status: 400 });
     }
+    if (!serviceId) {
+      return NextResponse.json({ ok: false, error: "Falta serviceId." }, { status: 400 });
+    }
     const serviceRows = await prisma.$queryRawUnsafe<Array<{ whatSearching: string | null }>>(
       `SELECT "whatSearching" FROM travel_services WHERE id = $1 LIMIT 1`,
       serviceId,
     );
+    if (!serviceRows.length) {
+      return NextResponse.json({ ok: false, error: "La solicitud a pagar no existe." }, { status: 404 });
+    }
     const serviceExtra = parseJsonObject(serviceRows[0]?.whatSearching);
 
     const pending = await createPendingTravelServicePayment({

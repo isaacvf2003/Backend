@@ -8,6 +8,7 @@ import {
   updateTravelServicePaymentByReference,
 } from "../../../_lib/travelServiceBilling";
 import { applyResolvedTravelServicePayment } from "../../../_lib/travelServicePaymentFlow";
+import { rejectLargeRequest, requireInternalRequest } from "@/app/api/_lib/security";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -206,7 +207,12 @@ async function processRecurringCharge(candidate: RecurringCandidate) {
 }
 
 export async function POST(req: Request) {
+  const unauthorized = requireInternalRequest(req);
+  if (unauthorized) return unauthorized;
+
   try {
+    const tooLarge = rejectLargeRequest(req, 8 * 1024);
+    if (tooLarge) return tooLarge;
     const body = await req.json().catch(() => ({}));
     const requestedServiceId = String(body?.serviceId ?? "").trim();
 
