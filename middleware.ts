@@ -2,15 +2,29 @@ import { NextRequest, NextResponse } from "next/server";
 import { jwtVerify } from "jose";
 
 const ADMIN_COOKIE_NAME = "tg_admin";
+const PROVIDER_PORTAL_COOKIE_NAME = "tg_provider_portal";
 const PUBLIC_ADMIN_PATHS = new Set([
   "/api/admin/auth/login",
   "/api/admin/auth/logout",
   "/api/admin/auth/request-reset",
   "/api/admin/auth/reset-password",
 ]);
+const PUBLIC_PROVIDER_PORTAL_PATHS = new Set([
+  "/api/provider-portal/request-access",
+  "/api/provider-portal/verify",
+  "/api/provider-portal/logout",
+]);
 
 function getAdminJwtSecret() {
   const secret = process.env.ADMIN_JWT_SECRET || "travelgrin-admin-dev-secret-2026";
+  return new TextEncoder().encode(secret);
+}
+
+function getProviderPortalJwtSecret() {
+  const secret =
+    process.env.PROVIDER_PORTAL_JWT_SECRET?.trim() ||
+    process.env.ADMIN_JWT_SECRET ||
+    "travelgrin-provider-portal-2026";
   return new TextEncoder().encode(secret);
 }
 
@@ -21,6 +35,18 @@ async function hasValidAdminSession(req: NextRequest) {
   try {
     await jwtVerify(token, getAdminJwtSecret());
     return true;
+  } catch {
+    return false;
+  }
+}
+
+async function hasValidProviderPortalSession(req: NextRequest) {
+  const token = req.cookies.get(PROVIDER_PORTAL_COOKIE_NAME)?.value;
+  if (!token) return false;
+
+  try {
+    const { payload } = await jwtVerify(token, getProviderPortalJwtSecret());
+    return payload?.kind === "provider-portal" && typeof payload?.email === "string" && payload.email.length > 0;
   } catch {
     return false;
   }
@@ -68,6 +94,7 @@ export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
   const isApiRequest = pathname.startsWith("/api/");
   const isAdminApiRequest = pathname.startsWith("/api/admin/");
+  const isProviderPortalApiRequest = pathname.startsWith("/api/provider-portal/");
 
   if (isApiRequest && req.method === "OPTIONS") {
     return withCors(req, new NextResponse(null, { status: 204 }));
@@ -75,6 +102,14 @@ export async function middleware(req: NextRequest) {
 
   if (isAdminApiRequest && !PUBLIC_ADMIN_PATHS.has(pathname)) {
     const hasSession = await hasValidAdminSession(req);
+    if (!hasSession) {
+      return withCors(req, NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 }));
+    }
+    return withCors(req, NextResponse.next());
+  }
+
+  if (isProviderPortalApiRequest && !PUBLIC_PROVIDER_PORTAL_PATHS.has(pathname)) {
+    const hasSession = await hasValidProviderPortalSession(req);
     if (!hasSession) {
       return withCors(req, NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 }));
     }
