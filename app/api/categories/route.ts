@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/app/lib/prisma";
+import { requireAdmin } from "@/app/api/_lib/guard";
+import { rejectLargeRequest } from "@/app/api/_lib/security";
 const CATEGORY_ICON_META_KEY = "__iconImageUrl";
 const CATEGORY_CARD_IMAGE_META_KEY = "__cardImageUrl";
 const CATEGORY_ORDER_META_KEY = "__order";
@@ -103,10 +105,17 @@ export async function GET() {
     else roots.push(node);
   }
 
-  return NextResponse.json({ items: sorted, tree: roots });
+  return NextResponse.json(
+    { items: sorted, tree: roots },
+    { headers: { "Cache-Control": "public, s-maxage=300, stale-while-revalidate=600" } },
+  );
 }
 
 export async function POST(req: Request) {
+  const { error } = await requireAdmin();
+  if (error) return error;
+  const tooLarge = rejectLargeRequest(req, 64 * 1024);
+  if (tooLarge) return tooLarge;
   const body = await req.json().catch(() => ({}));
   const descriptionI18n = (body?.descriptionI18n ?? null) as Record<string, string> | null;
   const description = String(descriptionI18n?.es ?? body?.description ?? "").trim();

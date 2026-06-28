@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/app/lib/prisma";
-import { hashPassword, setAdminCookie, verifyPassword } from "@/app/api/_lib/auth";
+import { ensureSameOriginRequest, hashPassword, setAdminCookie, verifyPassword } from "@/app/api/_lib/auth";
+import { rateLimit, rejectLargeRequest } from "@/app/api/_lib/security";
 import { z } from "zod";
 
 const BodySchema = z.object({
@@ -12,8 +13,19 @@ async function ensureBootstrapAdmin() {
   const count = await prisma.admin.count();
   if (count > 0) return;
 
-  const email = (process.env.ADMIN_BOOTSTRAP_EMAIL || "travelgrin@travelgrin.com").trim().toLowerCase();
-  const password = process.env.ADMIN_BOOTSTRAP_PASSWORD || "travelgrin2026";
+  const email = process.env.ADMIN_BOOTSTRAP_EMAIL?.trim().toLowerCase();
+  const password = process.env.ADMIN_BOOTSTRAP_PASSWORD;
+  if (!email || !password) {
+    if (process.env.NODE_ENV === "production") return;
+    await prisma.admin.create({
+      data: {
+        email: "travelgrin@travelgrin.com",
+        passwordHash: await hashPassword("travelgrin2026"),
+        role: "admin",
+      },
+    });
+    return;
+  }
 
   await prisma.admin.create({
     data: {
@@ -26,6 +38,11 @@ async function ensureBootstrapAdmin() {
 
 export async function POST(req: Request) {
   try {
+    const tooLarge = rejectLargeRequest(req, 16 * 1024);
+    if (tooLarge) return tooLarge;
+    const limited = rateLimit(req, "admin-login", 8, 10 * 60 * 1000);
+    if (limited) return limited;
+    await ensureSameOriginRequest();
     await ensureBootstrapAdmin();
 
     const json = await req.json();

@@ -35,7 +35,12 @@ function normalizeEmail(value: string) {
 }
 
 function getPortalSecret() {
-  return process.env.PROVIDER_PORTAL_JWT_SECRET?.trim() || process.env.ADMIN_JWT_SECRET || "travelgrin-provider-portal-2026";
+  const secret = process.env.PROVIDER_PORTAL_JWT_SECRET?.trim() || process.env.ADMIN_JWT_SECRET?.trim();
+  if (secret) return secret;
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("PROVIDER_PORTAL_JWT_SECRET is required in production.");
+  }
+  return "travelgrin-provider-portal-2026";
 }
 
 function getPortalCookieOptions() {

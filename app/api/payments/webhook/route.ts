@@ -10,7 +10,23 @@ import { sendTravelServicePaymentAdminEmail } from "@/app/api/_lib/adminMail";
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
+function hasValidWebhookSecret(req: Request) {
+  const secret = String(process.env.DLOCAL_WEBHOOK_SECRET ?? "").trim();
+  if (!secret) return process.env.NODE_ENV !== "production";
+  const url = new URL(req.url);
+  const candidates = [
+    req.headers.get("x-dlocalgo-webhook-secret"),
+    req.headers.get("x-webhook-secret"),
+    req.headers.get("authorization")?.replace(/^Bearer\s+/i, ""),
+    url.searchParams.get("secret"),
+  ].map((value) => String(value ?? "").trim());
+  return candidates.includes(secret);
+}
+
 export async function POST(req: Request) {
+  if (!hasValidWebhookSecret(req)) {
+    return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+  }
   const raw = await req.json().catch(() => ({} as Record<string, unknown>));
   try {
     const externalReference = String(

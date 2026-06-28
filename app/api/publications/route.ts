@@ -510,7 +510,10 @@ export async function GET(req: Request) {
   });
 
   if (url.searchParams.get("destinationsOnly")) {
-    return NextResponse.json({ items: collectPublicationDestinations(all.filter((p) => norm((p as any).category) !== norm(HOME_HOW_TAG))) });
+    return NextResponse.json(
+      { items: collectPublicationDestinations(all.filter((p) => norm((p as any).category) !== norm(HOME_HOW_TAG))) },
+      { headers: { "Cache-Control": "public, s-maxage=300, stale-while-revalidate=600" } },
+    );
   }
 
   const filtered = all.filter((p) => {
@@ -830,12 +833,15 @@ export async function GET(req: Request) {
   const start = (safePage - 1) * perPage;
   const items = filtered.slice(start, start + perPage);
 
-  return NextResponse.json({
-    ok: true,
-    page: safePage,
-    perPage,
-    total,
-    totalPages,
-    items,
-  });
+  return NextResponse.json(
+    {
+      ok: true,
+      page: safePage,
+      perPage,
+      total,
+      totalPages,
+      items,
+    },
+    { headers: { "Cache-Control": "public, s-maxage=120, stale-while-revalidate=300" } },
+  );
 }

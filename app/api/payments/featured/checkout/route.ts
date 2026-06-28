@@ -8,6 +8,8 @@ import {
 import { getActiveDlocalSubscriptionPlanByPriceRuleId } from "@/app/api/_lib/dlocalSubscriptionPlans";
 import { createPendingTravelServicePayment, updateTravelServicePaymentByReference } from "../../../_lib/travelServiceBilling";
 import { prisma } from "@/app/lib/prisma";
+import { findPromoCodeByCode, normalizePromoCode, promoCodeStatus } from "@/app/api/_lib/promoCodes";
+import { isValidEmail, rateLimit, rejectLargeRequest } from "@/app/api/_lib/security";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -32,20 +34,17 @@ export async function GET() {
 
 export async function POST(req: Request) {
   try {
+    const tooLarge = rejectLargeRequest(req, 32 * 1024);
+    if (tooLarge) return tooLarge;
+    const limited = rateLimit(req, "featured-checkout", 12, 10 * 60 * 1000);
+    if (limited) return limited;
     const body = await req.json().catch(() => ({}));
     const country = String(body?.country ?? "").trim();
     const serviceId = String(body?.serviceId ?? "").trim();
-    const promoCode = String(body?.promoCode ?? "").trim();
-    const amount = Number(body?.amount ?? 0);
-    const requestedCurrency = String(body?.currency ?? "").trim().toUpperCase();
-    const email = String(body?.email ?? "").trim();
     const locale = String(body?.locale ?? "es").trim().toLowerCase();
-    const requestedPaymentType = String(body?.paymentType ?? "one_time").trim().toLowerCase();
-    const paymentType = requestedPaymentType === "monthly" ? "monthly" : "one_time";
-    const requestedPlanType = String(body?.planType ?? "").trim().toLowerCase();
-    const planType = requestedPlanType === "featured_monthly" || paymentType === "monthly"
-      ? "featured_monthly"
-      : "featured_120d";
+    if (!serviceId) {
+      return NextResponse.json({ ok: false, error: "serviceId required" }, { status: 400 });
+    }
     const frontendBase = String(
       process.env.FRONTEND_URL ??
       process.env.NEXT_PUBLIC_SITE_URL ??
@@ -54,17 +53,59 @@ export async function POST(req: Request) {
       "",
     ).trim().replace(/\/$/, "");
 
+    const serviceRows = await prisma.$queryRawUnsafe<Array<{
+      email: string | null;
+      whatSearching: string | null;
+      whatStop: string | null;
+      isIntermediario: boolean | null;
+    }>>(
+      `SELECT email, "whatSearching", "whatStop", "isIntermediario" FROM travel_services WHERE id = $1 LIMIT 1`,
+      serviceId,
+    );
+    const service = serviceRows[0];
+    if (!service) {
+      return NextResponse.json({ ok: false, error: "Solicitud no encontrada." }, { status: 404 });
+    }
+    const serviceExtra = parseJsonObject(service.whatSearching);
+    const currentStatus = String(service.whatStop ?? "").trim().toLowerCase();
+    if (!["pendiente_pago", "pending_payment", "payment_pending"].includes(currentStatus)) {
+      return NextResponse.json({ ok: false, error: "La solicitud no esta pendiente de pago." }, { status: 409 });
+    }
+
+    const requestedPlan = String(serviceExtra.publicationPlan ?? serviceExtra.requestedPlan ?? "").trim().toLowerCase();
+    if (!["featured", "monthly", "featured_monthly", "featured_120d"].includes(requestedPlan)) {
+      return NextResponse.json({ ok: false, error: "La solicitud no requiere checkout de pago." }, { status: 409 });
+    }
+    const planType = requestedPlan === "monthly" || requestedPlan === "featured_monthly"
+      ? "featured_monthly"
+      : "featured_120d";
+    const paymentType = planType === "featured_monthly" ? "monthly" : "one_time";
+    const payerEmailCandidates = [
+      serviceExtra.portalOwnerEmail,
+      serviceExtra.submittedEmail,
+      service.email,
+      body?.email,
+    ].map((value) => String(value ?? "").trim());
+    const email = payerEmailCandidates.find(isValidEmail) ?? "";
+    if (!email) {
+      return NextResponse.json({ ok: false, error: "Email de pago invalido." }, { status: 400 });
+    }
+
     const priceRule = await resolveFeaturedPlanPriceByCountry(country, planType);
-    const finalCurrency = requestedCurrency || String(priceRule.currency ?? "USD");
-    const finalAmount = Number.isFinite(amount) && amount > 0 ? amount : Number(priceRule.amount ?? 0);
+    const finalCurrency = String(priceRule.currency ?? "USD").trim().toUpperCase() || "USD";
+    let finalAmount = Number(priceRule.amount ?? 0);
+    const promoCode = normalizePromoCode(String(serviceExtra.promoCode ?? body?.promoCode ?? ""));
+    if (promoCode) {
+      const promo = await findPromoCodeByCode(promoCode);
+      const promoStatus = promo ? promoCodeStatus(promo, { isPartner: Boolean(service.isIntermediario) }) : { valid: false };
+      if (!promo || !promoStatus.valid) {
+        return NextResponse.json({ ok: false, errorCode: "promo_invalid", error: "Codigo promocional invalido o vencido." }, { status: 400 });
+      }
+      finalAmount = Number((finalAmount * (1 - Number(promo.discountPercent ?? 0) / 100)).toFixed(2));
+    }
     if (!Number.isFinite(finalAmount) || finalAmount <= 0) {
       return NextResponse.json({ ok: false, error: "No hay precio activo configurado para este plan y pais." }, { status: 400 });
     }
-    const serviceRows = await prisma.$queryRawUnsafe<Array<{ whatSearching: string | null }>>(
-      `SELECT "whatSearching" FROM travel_services WHERE id = $1 LIMIT 1`,
-      serviceId,
-    );
-    const serviceExtra = parseJsonObject(serviceRows[0]?.whatSearching);
 
     const pending = await createPendingTravelServicePayment({
       serviceId,

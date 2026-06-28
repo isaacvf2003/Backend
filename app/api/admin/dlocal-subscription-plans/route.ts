@@ -16,6 +16,7 @@ import {
   updateDlocalSubscriptionPlanRecord,
 } from "@/app/api/_lib/dlocalSubscriptionPlans";
 import { createDlocalGoSubscriptionPlan, resolveDlocalGoCountry } from "@/app/api/_lib/dlocalgo";
+import { requireAdmin } from "@/app/api/_lib/guard";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -116,6 +117,8 @@ async function buildResponse() {
 
 export async function GET() {
   try {
+    const { error } = await requireAdmin();
+    if (error) return error;
     await ensureDlocalSubscriptionPlansTable();
     return NextResponse.json(await buildResponse());
   } catch (error) {
@@ -125,6 +128,8 @@ export async function GET() {
 
 export async function POST(req: Request) {
   try {
+    const { error } = await requireAdmin();
+    if (error) return error;
     await ensureDlocalSubscriptionPlansTable();
     const body = await req.json().catch(() => ({}));
     const providerMode = normalizeProviderMode(body?.providerMode ?? "api");
@@ -230,6 +235,8 @@ export async function POST(req: Request) {
 
 export async function PUT(req: Request) {
   try {
+    const { error } = await requireAdmin();
+    if (error) return error;
     await ensureDlocalSubscriptionPlansTable();
     const body = await req.json().catch(() => ({}));
     const id = String(body?.id ?? "").trim();
@@ -371,6 +378,8 @@ export async function PUT(req: Request) {
 
 export async function DELETE(req: Request) {
   try {
+    const { error } = await requireAdmin();
+    if (error) return error;
     await ensureDlocalSubscriptionPlansTable();
     const url = new URL(req.url);
     const id = String(url.searchParams.get("id") ?? "").trim();

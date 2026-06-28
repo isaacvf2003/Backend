@@ -10,6 +10,7 @@ import {
   isAllowedAdminEmail,
 } from "@/app/api/_lib/auth";
 import { sendAdminPasswordResetCode } from "@/app/api/_lib/adminMail";
+import { rateLimit, rejectLargeRequest } from "@/app/api/_lib/security";
 
 const BodySchema = z.object({
   email: z.string().email(),
@@ -17,6 +18,10 @@ const BodySchema = z.object({
 
 export async function POST(req: Request) {
   try {
+    const tooLarge = rejectLargeRequest(req, 16 * 1024);
+    if (tooLarge) return tooLarge;
+    const limited = rateLimit(req, "admin-reset-request", 5, 15 * 60 * 1000);
+    if (limited) return limited;
     await ensureSameOriginRequest();
     const { email } = BodySchema.parse(await req.json());
     const normalizedEmail = email.trim().toLowerCase();

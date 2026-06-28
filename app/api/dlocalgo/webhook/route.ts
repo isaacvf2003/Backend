@@ -11,6 +11,19 @@ import { applyResolvedTravelServicePayment } from "@/app/api/_lib/travelServiceP
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
+function hasValidWebhookSecret(req: Request) {
+  const secret = String(process.env.DLOCAL_WEBHOOK_SECRET ?? "").trim();
+  if (!secret) return process.env.NODE_ENV !== "production";
+  const url = new URL(req.url);
+  const candidates = [
+    req.headers.get("x-dlocalgo-webhook-secret"),
+    req.headers.get("x-webhook-secret"),
+    req.headers.get("authorization")?.replace(/^Bearer\s+/i, ""),
+    url.searchParams.get("secret"),
+  ].map((value) => String(value ?? "").trim());
+  return candidates.includes(secret);
+}
+
 async function ensureDlocalWebhookEventsTable() {
   await prisma.$executeRawUnsafe(`
     CREATE TABLE IF NOT EXISTS dlocalgo_webhook_events (
@@ -29,6 +42,9 @@ async function ensureDlocalWebhookEventsTable() {
 
 export async function POST(req: Request) {
   try {
+    if (!hasValidWebhookSecret(req)) {
+      return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+    }
     const payload = await req.json().catch(() => ({}));
     await ensureDlocalWebhookEventsTable();
 
