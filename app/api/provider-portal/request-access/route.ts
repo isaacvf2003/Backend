@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { ensureSameOriginRequest } from "@/app/api/_lib/auth";
 import { sendProviderPortalMagicLinkEmail } from "@/app/api/_lib/adminMail";
 import { createProviderPortalMagicLink, getProviderPortalProfileName, portalEmailExists } from "@/app/api/_lib/providerPortal";
+import { rateLimit, rejectLargeRequest } from "@/app/api/_lib/security";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -9,6 +10,10 @@ export const revalidate = 0;
 export async function POST(req: Request) {
   try {
     await ensureSameOriginRequest();
+    const tooLarge = rejectLargeRequest(req, 8 * 1024);
+    if (tooLarge) return tooLarge;
+    const limited = rateLimit(req, "provider-portal-request-access", 5, 60_000);
+    if (limited) return limited;
     const body = await req.json().catch(() => ({}));
     const email = String(body?.email ?? "").trim().toLowerCase();
     const locale = String(body?.locale ?? "es");
