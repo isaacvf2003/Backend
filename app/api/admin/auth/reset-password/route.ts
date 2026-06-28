@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/app/lib/prisma";
 import { ensureSameOriginRequest, hashPassword, hashResetCode, isAllowedAdminEmail } from "@/app/api/_lib/auth";
-import { rateLimit, rejectLargeRequest } from "@/app/api/_lib/security";
 
 const BodySchema = z.object({
   email: z.string().email(),
@@ -12,10 +11,6 @@ const BodySchema = z.object({
 
 export async function POST(req: Request) {
   try {
-    const tooLarge = rejectLargeRequest(req, 16 * 1024);
-    if (tooLarge) return tooLarge;
-    const limited = rateLimit(req, "admin-reset-password", 8, 15 * 60 * 1000);
-    if (limited) return limited;
     await ensureSameOriginRequest();
     const { email, code, password } = BodySchema.parse(await req.json());
     const normalizedEmail = email.trim().toLowerCase();

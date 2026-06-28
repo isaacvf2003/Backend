@@ -1,6 +1,5 @@
 import crypto from "crypto";
 import { NextResponse } from "next/server";
-import { rateLimit, rejectLargeRequest } from "@/app/api/_lib/security";
 
 export const runtime = "nodejs";
 
@@ -16,13 +15,10 @@ function corsHeaders(req: Request) {
     .map((value) => value?.trim().replace(/\/$/, ""))
     .filter(Boolean) as string[];
   const normalizedOrigin = origin.replace(/\/$/, "");
-  const isLocalhost = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(normalizedOrigin);
-  const allowOrigin = allowed.includes(normalizedOrigin) || (process.env.NODE_ENV !== "production" && isLocalhost)
-    ? origin
-    : "";
+  const allowOrigin = allowed.includes(normalizedOrigin) ? origin : allowed[0] || origin;
 
   return {
-    ...(allowOrigin ? { "Access-Control-Allow-Origin": allowOrigin } : {}),
+    "Access-Control-Allow-Origin": allowOrigin,
     "Access-Control-Allow-Credentials": "true",
     "Access-Control-Allow-Methods": "POST, OPTIONS",
     "Access-Control-Allow-Headers": "Content-Type",
@@ -58,10 +54,6 @@ function signCloudinaryParams(params: Record<string, string>, apiSecret: string)
 }
 
 export async function POST(req: Request) {
-  const tooLarge = rejectLargeRequest(req, 16 * 1024);
-  if (tooLarge) return tooLarge;
-  const limited = rateLimit(req, "cloudinary-signature", 30, 10 * 60 * 1000);
-  if (limited) return limited;
   const cloudName = process.env.CLOUDINARY_CLOUD_NAME?.trim();
   const apiKey = process.env.CLOUDINARY_API_KEY?.trim();
   const apiSecret = process.env.CLOUDINARY_API_SECRET?.trim();

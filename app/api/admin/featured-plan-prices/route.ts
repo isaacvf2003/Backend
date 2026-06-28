@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { randomUUID } from "crypto";
 import { prisma } from "@/app/lib/prisma";
 import { ensureFeaturedPlanPricesTable, listFeaturedPlanPrices, normalizePricePlanType } from "@/app/api/_lib/featuredPlanPricing";
-import { requireAdmin } from "@/app/api/_lib/guard";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -31,8 +30,6 @@ function normalizeCountryInput(value: string) {
 
 export async function GET() {
   try {
-    const { error } = await requireAdmin();
-    if (error) return error;
     const items = await listFeaturedPlanPrices();
     return NextResponse.json({ ok: true, items });
   } catch (error) {
@@ -42,8 +39,6 @@ export async function GET() {
 
 export async function POST(req: Request) {
   try {
-    const { error } = await requireAdmin();
-    if (error) return error;
     await ensureFeaturedPlanPricesTable();
     const body = await req.json();
     const country = normalizeCountryInput(body?.country ?? "");
@@ -93,8 +88,6 @@ export async function POST(req: Request) {
 
 export async function PUT(req: Request) {
   try {
-    const { error } = await requireAdmin();
-    if (error) return error;
     await ensureFeaturedPlanPricesTable();
     const body = await req.json();
     const id = String(body?.id ?? "").trim();
@@ -155,8 +148,6 @@ export async function PUT(req: Request) {
 
 export async function DELETE(req: Request) {
   try {
-    const { error } = await requireAdmin();
-    if (error) return error;
     await ensureFeaturedPlanPricesTable();
     const url = new URL(req.url);
     const id = String(url.searchParams.get("id") ?? "").trim();

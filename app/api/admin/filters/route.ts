@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/app/lib/prisma";
 import { ensurePriceBlock, isPriceGroupId } from "@/app/lib/ensurePriceBlock";
-import { requireAdmin } from "@/app/api/_lib/guard";
 
 function normalizeTaxonomyType(input: unknown) {
   const raw = String(input ?? "").trim().toLowerCase();
@@ -11,8 +10,6 @@ function normalizeTaxonomyType(input: unknown) {
 }
 
 export async function GET() {
-  const { error } = await requireAdmin();
-  if (error) return error;
   await ensurePriceBlock();
   const groups = await prisma.filterGroup.findMany({
     include: { options: true },
@@ -23,8 +20,6 @@ export async function GET() {
 
 export async function POST(req: Request) {
   try {
-    const { error } = await requireAdmin();
-    if (error) return error;
     const body = await req.json();
     const key = String(body.key ?? "").trim();
     const labelI18n = (body.labelI18n ?? null) as Record<string, string> | null;
@@ -79,8 +74,6 @@ export async function POST(req: Request) {
 }
 
 export async function DELETE(req: Request) {
-  const { error } = await requireAdmin();
-  if (error) return error;
   const url = new URL(req.url);
   const id = url.searchParams.get("id");
   if (!id) return NextResponse.json({ ok: false, error: "Missing id" }, { status: 400 });

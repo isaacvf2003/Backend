@@ -1,6 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/app/lib/prisma";
-import { rateLimit, rejectLargeRequest } from "@/app/api/_lib/security";
 
 const COOKIE_NAME = "tg_plan_session";
 
@@ -14,7 +13,6 @@ function ensureSessionId(request: NextRequest, response: NextResponse, sessionId
   response.cookies.set(COOKIE_NAME, sessionId, {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
     path: "/",
     maxAge: 60 * 60 * 24 * 365,
   });
@@ -34,10 +32,6 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const tooLarge = rejectLargeRequest(request, 32 * 1024);
-  if (tooLarge) return tooLarge;
-  const limited = rateLimit(request, "plan-write", 60, 10 * 60 * 1000);
-  if (limited) return limited;
   const response = NextResponse.json({ ok: true });
   const sessionId = ensureSessionId(request, response, crypto.randomUUID());
   const body = await request.json().catch(() => ({}));
@@ -69,10 +63,6 @@ export async function POST(request: NextRequest) {
 }
 
 export async function DELETE(request: NextRequest) {
-  const tooLarge = rejectLargeRequest(request, 16 * 1024);
-  if (tooLarge) return tooLarge;
-  const limited = rateLimit(request, "plan-delete", 60, 10 * 60 * 1000);
-  if (limited) return limited;
   const response = NextResponse.json({ ok: true });
   const sessionId = ensureSessionId(request, response, crypto.randomUUID());
   const body = await request.json().catch(() => ({}));
