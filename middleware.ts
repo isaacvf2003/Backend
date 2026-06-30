@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { jwtVerify } from "jose";
+import jwt from "jsonwebtoken";
 
 const ADMIN_COOKIE_NAME = "tg_admin";
 const PROVIDER_PORTAL_COOKIE_NAME = "tg_provider_portal";
@@ -16,16 +16,15 @@ const PUBLIC_PROVIDER_PORTAL_PATHS = new Set([
 ]);
 
 function getAdminJwtSecret() {
-  const secret = process.env.ADMIN_JWT_SECRET || "travelgrin-admin-dev-secret-2026";
-  return new TextEncoder().encode(secret);
+  return process.env.ADMIN_JWT_SECRET || "travelgrin-admin-dev-secret-2026";
 }
 
 function getProviderPortalJwtSecret() {
-  const secret =
+  return (
     process.env.PROVIDER_PORTAL_JWT_SECRET?.trim() ||
     process.env.ADMIN_JWT_SECRET ||
-    "travelgrin-provider-portal-2026";
-  return new TextEncoder().encode(secret);
+    "travelgrin-provider-portal-2026"
+  );
 }
 
 async function hasValidAdminSession(req: NextRequest) {
@@ -33,7 +32,7 @@ async function hasValidAdminSession(req: NextRequest) {
   if (!token) return false;
 
   try {
-    await jwtVerify(token, getAdminJwtSecret());
+    jwt.verify(token, getAdminJwtSecret());
     return true;
   } catch {
     return false;
@@ -45,7 +44,7 @@ async function hasValidProviderPortalSession(req: NextRequest) {
   if (!token) return false;
 
   try {
-    const { payload } = await jwtVerify(token, getProviderPortalJwtSecret());
+    const payload = jwt.verify(token, getProviderPortalJwtSecret()) as { kind?: unknown; email?: unknown };
     return payload?.kind === "provider-portal" && typeof payload?.email === "string" && payload.email.length > 0;
   } catch {
     return false;
