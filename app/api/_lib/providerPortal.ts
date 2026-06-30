@@ -409,14 +409,7 @@ export function signProviderPortalSession(email: string) {
 
 export function verifyProviderPortalSession(token: string) {
   try {
-    const payload = jwt.verify(token, getPortalSecret()) as PortalCookiePayload;
-    if (!payload || payload.kind !== "provider-portal" || !normalizeEmail(payload.email)) {
-      return null;
-    }
-    return {
-      email: normalizeEmail(payload.email),
-      kind: "provider-portal" as const,
-    };
+    return jwt.verify(token, getPortalSecret()) as PortalCookiePayload;
   } catch {
     return null;
   }

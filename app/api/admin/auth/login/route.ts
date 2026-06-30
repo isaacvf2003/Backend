@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/app/lib/prisma";
-import { ensureSameOriginRequest, hashPassword, setAdminCookie, verifyPassword } from "@/app/api/_lib/auth";
-import { rateLimit, rejectLargeRequest } from "@/app/api/_lib/security";
+import { hashPassword, setAdminCookie, verifyPassword } from "@/app/api/_lib/auth";
 import { z } from "zod";
 
 const BodySchema = z.object({
@@ -27,12 +26,6 @@ async function ensureBootstrapAdmin() {
 
 export async function POST(req: Request) {
   try {
-    await ensureSameOriginRequest();
-    const tooLarge = rejectLargeRequest(req, 8 * 1024);
-    if (tooLarge) return tooLarge;
-    const limited = rateLimit(req, "admin-login", 5, 60_000);
-    if (limited) return limited;
-
     await ensureBootstrapAdmin();
 
     const json = await req.json();
