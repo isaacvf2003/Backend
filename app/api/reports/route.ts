@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/app/lib/prisma";
 import { getAdminFromCookie } from "@/app/api/_lib/auth";
-import { rateLimit, rejectLargeRequest } from "@/app/api/_lib/security";
+import { ensureSameOriginOrInternal, rateLimitShared, rejectBotSubmission, rejectLargeRequest } from "@/app/api/_lib/security";
 
 async function requireAdminAccess() {
   const admin = await getAdminFromCookie();
@@ -25,13 +25,17 @@ export async function GET() {
 
 export async function POST(req: Request) {
   try {
+    await ensureSameOriginOrInternal(req);
+
     const tooLarge = rejectLargeRequest(req, 16 * 1024);
     if (tooLarge) return tooLarge;
 
-    const limited = rateLimit(req, "reports-public-post", 6, 60_000);
+    const limited = await rateLimitShared(req, "reports-public-post", 6, 60_000);
     if (limited) return limited;
 
     const body = await req.json();
+    const botRejected = rejectBotSubmission(req, body);
+    if (botRejected) return botRejected;
     const reason = String(body?.reason ?? "").trim();
     const email = String(body?.email ?? "").trim() || null;
     const contact = String(body?.contact ?? "").trim() || email || "";

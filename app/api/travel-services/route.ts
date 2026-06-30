@@ -7,7 +7,7 @@ import { createProviderPortalResumeMagicLink, getProviderPortalProfileName } fro
 import { getLatestTravelServicePaymentByServiceId } from '@/app/api/_lib/travelServiceBilling';
 import { normalizeProviderPaymentStatusForService } from '@/app/api/_lib/travelServicePaymentFlow';
 import { getAdminFromCookie } from '@/app/api/_lib/auth';
-import { rateLimit, rejectLargeRequest } from '@/app/api/_lib/security';
+import { ensureSameOriginOrInternal, rateLimit, rateLimitShared, rejectBotSubmission, rejectLargeRequest } from '@/app/api/_lib/security';
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -262,13 +262,17 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
+    await ensureSameOriginOrInternal(request);
+
     const tooLarge = rejectLargeRequest(request, 64 * 1024);
     if (tooLarge) return tooLarge;
 
-    const limited = rateLimit(request, "travel-services-public-post", 8, 60_000);
+    const limited = await rateLimitShared(request, "travel-services-public-post", 8, 60_000);
     if (limited) return limited;
 
     const body = await request.json()
+    const botRejected = rejectBotSubmission(request, body);
+    if (botRejected) return botRejected;
     const id = crypto.randomUUID();
     const schema = await detectServiceSchema();
     const publicationPlan = String(body.publicationPlan ?? "basic_free").trim().toLowerCase();
