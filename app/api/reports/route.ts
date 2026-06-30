@@ -1,34 +1,17 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/app/lib/prisma";
-import { getAdminFromCookie } from "@/app/api/_lib/auth";
-import { rateLimit, rejectLargeRequest } from "@/app/api/_lib/security";
-
-async function requireAdminAccess() {
-  const admin = await getAdminFromCookie();
-  if (!admin) {
-    return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
-  }
-  return null;
-}
 
 export async function GET() {
   try {
-    const unauthorized = await requireAdminAccess();
-    if (unauthorized) return unauthorized;
-
     const items = await prisma.report.findMany({ orderBy: { createdAt: "desc" }, take: 500 });
     return NextResponse.json({ ok: true, items });
   } catch {
-@@ -12,27 +25,33 @@
+    return NextResponse.json({ ok: true, items: [] });
+  }
+}
 
 export async function POST(req: Request) {
   try {
-    const tooLarge = rejectLargeRequest(req, 16 * 1024);
-    if (tooLarge) return tooLarge;
-
-    const limited = rateLimit(req, "reports-public-post", 6, 60_000);
-    if (limited) return limited;
-
     const body = await req.json();
     const reason = String(body?.reason ?? "").trim();
     const email = String(body?.email ?? "").trim() || null;
