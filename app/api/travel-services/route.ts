@@ -6,19 +6,9 @@ import { findPromoCodeByCode, normalizePromoCode, promoCodeStatus } from '@/app/
 import { createProviderPortalResumeMagicLink, getProviderPortalProfileName } from '@/app/api/_lib/providerPortal';
 import { getLatestTravelServicePaymentByServiceId } from '@/app/api/_lib/travelServiceBilling';
 import { normalizeProviderPaymentStatusForService } from '@/app/api/_lib/travelServicePaymentFlow';
-import { getAdminFromCookie } from '@/app/api/_lib/auth';
-import { rateLimit, rejectLargeRequest } from '@/app/api/_lib/security';
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
-
-async function requireAdminAccess() {
-  const admin = await getAdminFromCookie();
-  if (!admin) {
-    return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
-  }
-  return null;
-}
 
 async function syncTravelServiceHistorySafely(input: Parameters<typeof upsertDashboardServiceHistory>[0]) {
   try {
@@ -169,9 +159,6 @@ function shouldSendStatusEmail(params: {
 
 export async function GET() {
   try {
-    const unauthorized = await requireAdminAccess();
-    if (unauthorized) return unauthorized;
-
     const schema = await detectServiceSchema();
     const rows = await prisma.$queryRawUnsafe<Array<Record<string, unknown>>>(`
       SELECT
@@ -262,12 +249,6 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
-    const tooLarge = rejectLargeRequest(request, 64 * 1024);
-    if (tooLarge) return tooLarge;
-
-    const limited = rateLimit(request, "travel-services-public-post", 8, 60_000);
-    if (limited) return limited;
-
     const body = await request.json()
     const id = crypto.randomUUID();
     const schema = await detectServiceSchema();
@@ -448,15 +429,6 @@ export async function POST(request: Request) {
 
 export async function PUT(request: Request) {
   try {
-    const unauthorized = await requireAdminAccess();
-    if (unauthorized) return unauthorized;
-
-    const tooLarge = rejectLargeRequest(request, 64 * 1024);
-    if (tooLarge) return tooLarge;
-
-    const limited = rateLimit(request, "travel-services-admin-put", 30, 60_000);
-    if (limited) return limited;
-
     const body = await request.json();
     const id = String(body?.id ?? "").trim();
     const status = normalizePersistedTravelServiceStatus(String(body?.status ?? ""));
@@ -620,12 +592,6 @@ export async function PUT(request: Request) {
 
 export async function DELETE(request: Request) {
   try {
-    const unauthorized = await requireAdminAccess();
-    if (unauthorized) return unauthorized;
-
-    const limited = rateLimit(request, "travel-services-admin-delete", 20, 60_000);
-    if (limited) return limited;
-
     const { searchParams } = new URL(request.url);
     const id = String(searchParams.get("id") ?? "").trim();
     if (!id) return NextResponse.json({ ok: false, error: "id is required" }, { status: 400 });
