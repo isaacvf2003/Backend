@@ -373,11 +373,13 @@ export async function backfillDashboardHistory() {
   for (const service of services) {
     try {
       const extra = parseJsonObject(service.whatSearching);
+      const isArchived = extra.adminArchived === true || normalizeText(extra.adminArchivedAt) !== "";
+      const archivedAt = normalizeText(extra.deletedAt ?? extra.adminArchivedAt);
       await upsertDashboardServiceHistory({
         sourceId: String(service.id ?? ""),
         taxonomyType: normalizeText(service.taxonomyType),
         lifecycleStatus: normalizeText(service.status),
-        isDeleted: false,
+        isDeleted: isArchived,
         country: normalizeText(service.country),
         destinationCountry: normalizeText(service.destinationCountry),
         headquarterCountry: normalizeText(extra.headquarterCountry ?? service.destinationCountry),
@@ -385,6 +387,7 @@ export async function backfillDashboardHistory() {
         categoryData: extra.category ?? null,
         createdAt: service.createdAt ? String(service.createdAt) : null,
         updatedAt: service.updatedAt ? String(service.updatedAt) : null,
+        deletedAt: archivedAt || null,
       });
     } catch (error) {
       console.error("[dashboard-history] No se pudo backfillear travel service", service.id, error);

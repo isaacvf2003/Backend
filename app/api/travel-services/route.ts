@@ -61,6 +61,8 @@ function parseExtraData(value: unknown): Record<string, unknown> {
 }
 
 function shouldExposeInAdmin(extra: Record<string, unknown>) {
+  const adminArchived = extra.adminArchived === true || String(extra.adminArchivedAt ?? "").trim() !== "";
+  if (adminArchived) return false;
   const plan = String(extra.publicationPlan ?? "basic_free").trim().toLowerCase();
   if (plan !== "featured" && plan !== "monthly") return true;
   const paymentStatus = String(extra.paymentStatus ?? "").trim().toLowerCase();
@@ -595,6 +597,28 @@ export async function DELETE(request: Request) {
     const { searchParams } = new URL(request.url);
     const id = String(searchParams.get("id") ?? "").trim();
     if (!id) return NextResponse.json({ ok: false, error: "id is required" }, { status: 400 });
+    const schema = await detectServiceSchema();
+    const currentRows = await prisma.$queryRawUnsafe<Array<{ whatSearching: string | null }>>(
+      `
+        SELECT ${q(schema.searchingCol)} as "whatSearching"
+        FROM ${q("travel_services")}
+        WHERE id = $1
+        LIMIT 1
+      `,
+      id,
+    );
+    const currentRow = currentRows[0];
+    if (!currentRow) {
+      return NextResponse.json({ ok: false, error: "Travel service not found" }, { status: 404 });
+    }
+
+    const extra = parseExtraData(currentRow.whatSearching);
+    const nowIso = new Date().toISOString();
+    extra.adminArchived = true;
+    extra.adminArchivedAt = nowIso;
+    if (!String(extra.deletedAt ?? "").trim()) {
+      extra.deletedAt = nowIso;
+    }
 
     const currentHistory = await getTravelServiceHistorySourceById(id);
     if (currentHistory) {
@@ -606,7 +630,15 @@ export async function DELETE(request: Request) {
       });
     }
 
-    await prisma.$executeRawUnsafe(`DELETE FROM ${q('travel_services')} WHERE id = $1`, id);
+    await prisma.$executeRawUnsafe(
+      `
+        UPDATE ${q("travel_services")}
+        SET ${q(schema.searchingCol)} = $1, ${q("updatedAt")} = NOW()
+        WHERE id = $2
+      `,
+      JSON.stringify(extra),
+      id,
+    );
     return NextResponse.json({ ok: true });
   } catch (error) {
     return NextResponse.json({ ok: false, error: error instanceof Error ? error.message : "unknown" }, { status: 500 });
