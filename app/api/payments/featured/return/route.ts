@@ -19,8 +19,12 @@ export async function POST(req: Request) {
     if (!payment) {
       return NextResponse.json({ ok: false, error: "payment not found" }, { status: 404 });
     }
+    if (payment.status === "paid" || payment.paidAt) {
+      return NextResponse.json({ ok: true, status: "paid" });
+    }
     if (!payment.providerPaymentId) {
-      if (payment.planType !== "featured_monthly") {
+      const successfulReturn = ["success", "approved", "paid", "completed", "ok"].includes(returnStatus);
+      if (payment.planType !== "featured_monthly" && !successfulReturn) {
         return NextResponse.json({ ok: false, error: "provider payment id missing" }, { status: 409 });
       }
       const alreadyPaidMonthly = payment.status === "paid" || Boolean(payment.paidAt);
@@ -41,7 +45,7 @@ export async function POST(req: Request) {
               // completed the first charge successfully in dLocal Go.
               : "paid";
       const syntheticProviderPayment = {
-        id: payment.providerPaymentId,
+        id: payment.providerPaymentId || payment.externalReference,
         status: normalizedReturn,
         redirectUrl: payment.checkoutUrl,
         merchantCheckoutToken: payment.merchantCheckoutToken,
