@@ -67,7 +67,18 @@ export async function POST(req: Request) {
       });
     }
 
-    const providerPayment = await getDlocalGoPayment(payment.providerPaymentId);
+    let providerPayment;
+    try {
+      providerPayment = await getDlocalGoPayment(payment.providerPaymentId);
+    } catch (error) {
+      if (["cancel", "cancelled", "canceled", "back"].includes(returnStatus)) {
+        throw error;
+      }
+      return NextResponse.json({
+        ok: true,
+        status: payment.status === "paid" ? "paid" : "processing",
+      });
+    }
     const result = await applyResolvedTravelServicePayment(payment, providerPayment, {
       returnStatus,
       source: "checkout_return",
