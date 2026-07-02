@@ -339,6 +339,7 @@ export async function sendTravelServiceStatusEmail(params: {
   keepFreeUrl?: string;
   featuredOneTimeUrl?: string;
   featuredMonthlyUrl?: string;
+  portalPanelUrl?: string;
 }) {
   if (getMailProvider() === "none") return;
   const locale = normalizeLocale(params.locale);
@@ -415,7 +416,48 @@ export async function sendTravelServiceStatusEmail(params: {
   } as const;
 
   const txt = dictionary[locale];
-  const statusText = params.status === "aprobado" ? txt.approved : params.status === "rechazado" ? txt.rejected : params.status === "falta info" ? txt.missing : txt.pending;
+  const portalPanelCopy = {
+    es: {
+      intro: "Tambien podes acceder a tu panel de oferente para revisar tu solicitud, ver el estado y continuar gestionando tu publicacion.",
+      cta: "Acceder a mi panel",
+    },
+    en: {
+      intro: "You can also access your provider panel to review your request, check its status and continue managing your publication.",
+      cta: "Access my panel",
+    },
+    pt: {
+      intro: "Voce tambem pode acessar seu painel de ofertante para revisar sua solicitacao, ver o status e continuar gerenciando sua publicacao.",
+      cta: "Acessar meu painel",
+    },
+    it: {
+      intro: "Puoi anche accedere al tuo pannello offerente per rivedere la richiesta, controllare lo stato e continuare a gestire la pubblicazione.",
+      cta: "Accedi al mio pannello",
+    },
+  } as const;
+  const acceptedRequestCopy = {
+    es: {
+      subject: "Tu solicitud fue aceptada en TravelGrin",
+      text: "Tu solicitud fue aceptada. Ya podes acceder a tu panel para revisar el estado y continuar con los proximos pasos.",
+    },
+    en: {
+      subject: "Your request was accepted on TravelGrin",
+      text: "Your request was accepted. You can now access your panel to review the status and continue with the next steps.",
+    },
+    pt: {
+      subject: "Sua solicitacao foi aceita na TravelGrin",
+      text: "Sua solicitacao foi aceita. Voce ja pode acessar seu painel para revisar o status e continuar com os proximos passos.",
+    },
+    it: {
+      subject: "La tua richiesta e stata accettata su TravelGrin",
+      text: "La tua richiesta e stata accettata. Ora puoi accedere al tuo pannello per controllare lo stato e continuare con i prossimi passi.",
+    },
+  } as const;
+  const emailSubject = params.status === "aprobado" && params.portalPanelUrl
+    ? acceptedRequestCopy[locale].subject
+    : txt.subject[params.status];
+  const statusText = params.status === "aprobado"
+    ? (params.portalPanelUrl ? acceptedRequestCopy[locale].text : txt.approved)
+    : params.status === "rechazado" ? txt.rejected : params.status === "falta info" ? txt.missing : txt.pending;
   const reasonBlock = params.reason?.trim() && ["rechazado", "falta info"].includes(params.status)
     ? `<div style="margin-top:14px;padding:12px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0"><div style="font-weight:600;margin-bottom:6px">${txt.reason}</div><div>${params.reason.trim()}</div></div>`
     : "";
@@ -434,19 +476,28 @@ export async function sendTravelServiceStatusEmail(params: {
       </div>
     `
     : "";
+  const portalPanelBlock = params.status === "aprobado" && params.portalPanelUrl
+    ? `
+      <p style="font-size:15px;line-height:1.6;margin:14px 0 0;color:#334155">${portalPanelCopy[locale].intro}</p>
+      <div style="margin-top:14px">
+        <a href="${params.portalPanelUrl}" style="display:inline-block;background:#0f172a;color:#fff;text-decoration:none;padding:10px 14px;border-radius:10px;font-weight:600">${portalPanelCopy[locale].cta}</a>
+      </div>
+    `
+    : "";
 
   await sendEmail({
     to: params.email,
-    subject: txt.subject[params.status],
+    subject: emailSubject,
     html: renderEmailShell({
       locale,
-      title: txt.subject[params.status],
+      title: emailSubject,
       recipientName: params.recipientName,
       bodyHtml: `
         <p style="margin:0;font-size:15px;line-height:1.7;color:#334155">${statusText}</p>
         ${reasonBlock}
         ${reapplyBlock}
         ${optionsBlock}
+        ${portalPanelBlock}
         <p style="font-size:15px;line-height:1.7;margin:18px 0 0;color:#334155">${txt.thanks}</p>
         <p style="font-size:15px;line-height:1.7;margin:8px 0 0;color:#334155">${txt.sign}</p>
       `,
