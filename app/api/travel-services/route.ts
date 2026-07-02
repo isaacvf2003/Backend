@@ -1,9 +1,9 @@
 import { prisma } from '@/app/lib/prisma'
 import { NextResponse } from 'next/server'
-import { sendNeedsInfoEmail, sendRejectedEmail, sendTravelServiceReceivedEmail } from '@/app/api/_lib/adminMail';
+import { sendNeedsInfoEmail, sendRejectedEmail, sendTravelServiceReceivedEmail, sendTravelServiceStatusEmail } from '@/app/api/_lib/adminMail';
 import { getTravelServiceHistorySourceById, upsertDashboardServiceHistory } from '@/app/api/_lib/dashboardHistory';
 import { findPromoCodeByCode, normalizePromoCode, promoCodeStatus } from '@/app/api/_lib/promoCodes';
-import { createProviderPortalResumeMagicLink, getProviderPortalProfileName } from '@/app/api/_lib/providerPortal';
+import { createProviderPortalMagicLink, createProviderPortalResumeMagicLink, getFrontendBaseUrl, getProviderPortalProfileName } from '@/app/api/_lib/providerPortal';
 import { getLatestTravelServicePaymentByServiceId } from '@/app/api/_lib/travelServiceBilling';
 import { normalizeProviderPaymentStatusForService } from '@/app/api/_lib/travelServicePaymentFlow';
 
@@ -150,7 +150,7 @@ function shouldSendStatusEmail(params: {
   previousReason: string;
   nextReason: string;
 }) {
-  if (!["needs_info", "rejected"].includes(params.nextStatus)) return false;
+  if (!["aprobado", "approved", "accepted", "needs_info", "rejected"].includes(params.nextStatus)) return false;
   const previousStatus = String(params.previousStatus ?? "").trim().toLowerCase();
   const nextStatus = String(params.nextStatus ?? "").trim().toLowerCase();
   const previousReason = String(params.previousReason ?? "").trim();
@@ -551,6 +551,24 @@ export async function PUT(request: Request) {
 
       if (!recipientEmail) {
         console.warn("[travel-services] Estado guardado sin email de destinatario", { id, status });
+      } else if (["aprobado", "approved", "accepted"].includes(status)) {
+        try {
+          const basePanelUrl = `${getFrontendBaseUrl()}/panel-oferente`;
+          const magicLink = await createProviderPortalMagicLink(recipientEmail).catch((error) => {
+            console.warn("[travel-services] No se pudo generar magic link para accepted", { id, email: recipientEmail, error: error instanceof Error ? error.message : "unknown" });
+            return { throttled: false, link: "" };
+          });
+          const portalPanelUrl = magicLink.link || basePanelUrl;
+          await sendTravelServiceStatusEmail({
+            email: recipientEmail,
+            status: "aprobado",
+            locale,
+            recipientName,
+            portalPanelUrl,
+          });
+        } catch (mailError) {
+          console.warn("[travel-services] Fallo envio email accepted", { id, email: recipientEmail, error: mailError instanceof Error ? mailError.message : "unknown" });
+        }
       } else if (status === "needs_info") {
         try {
           const magicLink = await createProviderPortalResumeMagicLink({
