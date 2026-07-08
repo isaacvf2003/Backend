@@ -236,7 +236,7 @@ export async function GET(req: Request) {
   const dynamicKeys = dynamicGroups.map((g) => g.key).filter((k) => k && k !== "price");
 
   const categoryTaxonomyTypes = await prisma.category.findMany({
-    select: { id: true, description: true, taxonomyType: true, parentId: true },
+    select: { id: true, description: true, taxonomyType: true, parentId: true, blockId: true },
   });
   const knownCategoryLabels = categoryTaxonomyTypes.map((category) => String(category.description ?? "")).filter(Boolean);
   const categoryList = splitCsvWithKnownValues(rawCategory, knownCategoryLabels);
@@ -245,15 +245,20 @@ export async function GET(req: Request) {
   const taxonomyTypeByCategory = new Map<string, string>();
   const categoryIdByNormalizedLabel = new Map<string, string>();
   const categoryLabelById = new Map<string, string>();
+  const categoryBlockKeyByNormalizedLabel = new Map<string, string>();
   const childrenByParentId = new Map<string, string[]>();
   categoryTaxonomyTypes.forEach((c) => {
+    const normalizedLabel = norm(c.description);
     if (c.description && c.taxonomyType) {
-      taxonomyTypeByCategory.set(norm(c.description), String(c.taxonomyType));
+      taxonomyTypeByCategory.set(normalizedLabel, String(c.taxonomyType));
     }
     if (c.id && c.description) {
-      const normalizedLabel = norm(c.description);
       categoryIdByNormalizedLabel.set(normalizedLabel, c.id);
       categoryLabelById.set(c.id, normalizedLabel);
+      categoryBlockKeyByNormalizedLabel.set(
+        normalizedLabel,
+        c.blockId ? `block:${c.blockId}` : `taxonomy:${normalizeTaxonomyTypeKey(String(c.taxonomyType ?? "")) || "category"}`
+      );
     }
     if (c.parentId && c.id) {
       const siblings = childrenByParentId.get(c.parentId) ?? [];
@@ -291,6 +296,15 @@ export async function GET(req: Request) {
 
     descendantCategoryLabels.set(normalized, collected);
     return collected;
+  };
+
+  const groupSelectedCategoryLabels = (labels: string[]) => {
+    const grouped = new Map<string, string[]>();
+    labels.map(norm).filter(Boolean).forEach((label) => {
+      const groupKey = categoryBlockKeyByNormalizedLabel.get(label) ?? `unknown:${label}`;
+      grouped.set(groupKey, [...(grouped.get(groupKey) ?? []), label]);
+    });
+    return Array.from(grouped.values());
   };
 
   const optionIdByGroupValue = new Map<string, Map<string, Set<string>>>();
@@ -547,18 +561,20 @@ export async function GET(req: Request) {
       const subcategoryValues = Array.from(new Set([norm((p as any).subcategory), ...fieldSubcategorySelections].filter(Boolean)));
       const flexibleValues = publicationFlexibleValues(p);
       const wantedSubs = subcategoryList.map(norm);
-      const wantedCats = categoryList.map(norm);
+      const wantedCatGroups = groupSelectedCategoryLabels(categoryList);
       if (wantedSubs.length && !wantedSubs.some((wantedSub) => subcategoryValues.includes(wantedSub))) return false;
       if (
-        wantedCats.length &&
-        !wantedCats.some((wantedCat) => {
-          const allowedLabels = descendantsForLabel(wantedCat);
-          return (
-            categoryValues.some((value) => allowedLabels.has(value)) ||
-            subcategoryValues.some((value) => allowedLabels.has(value)) ||
-            flexibleValues.some((value) => allowedLabels.has(value))
-          );
-        })
+        wantedCatGroups.length &&
+        !wantedCatGroups.every((wantedCatsInGroup) =>
+          wantedCatsInGroup.some((wantedCat) => {
+            const allowedLabels = descendantsForLabel(wantedCat);
+            return (
+              categoryValues.some((value) => allowedLabels.has(value)) ||
+              subcategoryValues.some((value) => allowedLabels.has(value)) ||
+              flexibleValues.some((value) => allowedLabels.has(value))
+            );
+          })
+        )
       ) {
         return false;
       }
