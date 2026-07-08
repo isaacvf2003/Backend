@@ -307,6 +307,22 @@ export async function GET(req: Request) {
     return Array.from(grouped.values());
   };
 
+  const publicationMatchesSelectedCategory = (
+    wantedCategory: string,
+    categoryValues: string[],
+    subcategoryValues: string[],
+    flexibleValues: string[],
+  ) => {
+    const wanted = norm(wantedCategory);
+    if (!wanted) return true;
+    const allowedLabels = descendantsForLabel(wanted);
+    return (
+      categoryValues.some((value) => allowedLabels.has(value)) ||
+      subcategoryValues.some((value) => allowedLabels.has(value)) ||
+      flexibleValues.some((value) => allowedLabels.has(value))
+    );
+  };
+
   const optionIdByGroupValue = new Map<string, Map<string, Set<string>>>();
   for (const group of dynamicGroups) {
     const valueMap = new Map<string, Set<string>>();
@@ -564,16 +580,20 @@ export async function GET(req: Request) {
       const wantedCatGroups = groupSelectedCategoryLabels(categoryList);
       if (wantedSubs.length && !wantedSubs.some((wantedSub) => subcategoryValues.includes(wantedSub))) return false;
       if (
+        categoryList.length > 1 &&
+        !categoryList.every((wantedCat) =>
+          publicationMatchesSelectedCategory(wantedCat, categoryValues, subcategoryValues, flexibleValues)
+        )
+      ) {
+        return false;
+      }
+      if (
+        categoryList.length <= 1 &&
         wantedCatGroups.length &&
         !wantedCatGroups.every((wantedCatsInGroup) =>
-          wantedCatsInGroup.some((wantedCat) => {
-            const allowedLabels = descendantsForLabel(wantedCat);
-            return (
-              categoryValues.some((value) => allowedLabels.has(value)) ||
-              subcategoryValues.some((value) => allowedLabels.has(value)) ||
-              flexibleValues.some((value) => allowedLabels.has(value))
-            );
-          })
+          wantedCatsInGroup.some((wantedCat) =>
+            publicationMatchesSelectedCategory(wantedCat, categoryValues, subcategoryValues, flexibleValues)
+          )
         )
       ) {
         return false;
