@@ -12,6 +12,10 @@ export type AdminTokenPayload = {
   role: string;
 };
 
+export type AdminLoginOtpPayload = AdminTokenPayload & {
+  purpose: "admin-login-otp";
+};
+
 function getConfiguredOrigins() {
   return [
     process.env.FRONTEND_URL,
@@ -78,6 +82,14 @@ export function hashResetCode(code: string) {
 export function getJwtSecret() {
   const secret = process.env.ADMIN_JWT_SECRET || "travelgrin-admin-dev-secret-2026";
   return secret;
+}
+
+export function createAdminLoginOtpToken(payload: AdminTokenPayload) {
+  return jwt.sign({ ...payload, purpose: "admin-login-otp" }, getJwtSecret(), { expiresIn: "10m" });
+}
+
+export function verifyAdminLoginOtpToken(token: string): AdminLoginOtpPayload {
+  return jwt.verify(token, getJwtSecret()) as AdminLoginOtpPayload;
 }
 
 function getAdminCookieOptions() {

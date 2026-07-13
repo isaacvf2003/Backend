@@ -1,5 +1,7 @@
 import crypto from "crypto";
 import { NextResponse } from "next/server";
+import { ensureSameOriginRequest } from "@/app/api/_lib/auth";
+import { requireAdmin } from "@/app/api/_lib/guard";
 
 export const runtime = "nodejs";
 
@@ -59,6 +61,10 @@ function applyCloudinaryWebpTransform(url: string) {
 }
 
 export async function POST(req: Request) {
+  await ensureSameOriginRequest();
+  const { error } = await requireAdmin();
+  if (error) return error;
+
   const cloudName = process.env.CLOUDINARY_CLOUD_NAME?.trim();
   const apiKey = process.env.CLOUDINARY_API_KEY?.trim();
   const apiSecret = process.env.CLOUDINARY_API_SECRET?.trim();

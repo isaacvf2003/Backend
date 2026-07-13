@@ -1,6 +1,15 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/app/lib/prisma";
-import { hashPassword, setAdminCookie, verifyPassword } from "@/app/api/_lib/auth";
+import {
+  createPasswordResetCode,
+  createAdminLoginOtpToken,
+  ensureSameOriginRequest,
+  hashPassword,
+  hashResetCode,
+  isAllowedAdminEmail,
+  verifyPassword,
+} from "@/app/api/_lib/auth";
+import { sendAdminLoginOtpCode } from "@/app/api/_lib/adminMail";
 import { z } from "zod";
 
 const BodySchema = z.object({
@@ -26,6 +35,7 @@ async function ensureBootstrapAdmin() {
 
 export async function POST(req: Request) {
   try {
+    await ensureSameOriginRequest();
     await ensureBootstrapAdmin();
 
     const json = await req.json();
@@ -33,7 +43,7 @@ export async function POST(req: Request) {
     const normalizedEmail = email.trim().toLowerCase();
 
     const admin = await prisma.admin.findUnique({ where: { email: normalizedEmail } });
-    if (!admin) {
+    if (!admin || !isAllowedAdminEmail(admin.email)) {
       return NextResponse.json({ error: "Invalid credentials" }, { status: 401 });
     }
 
@@ -42,9 +52,36 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Invalid credentials" }, { status: 401 });
     }
 
-    await setAdminCookie({ adminId: admin.id, email: admin.email, role: admin.role });
+    const code = createPasswordResetCode();
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
 
-    return NextResponse.json({ ok: true, admin: { id: admin.id, email: admin.email, role: admin.role } });
+    await prisma.$transaction([
+      prisma.adminPasswordResetCode.updateMany({
+        where: {
+          adminId: admin.id,
+          consumedAt: null,
+        },
+        data: { consumedAt: new Date() },
+      }),
+      prisma.adminPasswordResetCode.create({
+        data: {
+          adminId: admin.id,
+          codeHash: hashResetCode(code),
+          expiresAt,
+        },
+      }),
+    ]);
+
+    await sendAdminLoginOtpCode({ email: admin.email, code });
+
+    const otpToken = createAdminLoginOtpToken({ adminId: admin.id, email: admin.email, role: admin.role });
+
+    return NextResponse.json({
+      ok: true,
+      otpRequired: true,
+      otpToken,
+      message: "Te enviamos un codigo al correo admin. Vence en 10 minutos.",
+    });
   } catch (err: unknown) {
     return NextResponse.json(
       { error: "Login failed", message: err instanceof Error ? err.message : "Unknown error" },

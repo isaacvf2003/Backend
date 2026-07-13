@@ -189,6 +189,23 @@ export async function sendAdminPasswordResetCode(params: { email: string; code: 
   });
 }
 
+export async function sendAdminLoginOtpCode(params: { email: string; code: string }) {
+  await sendEmail({
+    to: params.email,
+    subject: "Codigo de acceso al panel admin de TravelGrin",
+    html: renderEmailShell({
+      locale: "es",
+      title: "Verificacion de acceso",
+      intro: "Recibimos un intento de acceso al panel admin.",
+      bodyHtml: `
+        <p style="margin:0 0 14px;font-size:16px;line-height:1.7;color:#334155">Tu codigo para completar el ingreso es:</p>
+        <div style="font-size:32px;font-weight:700;letter-spacing:8px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:18px;padding:18px;text-align:center;margin-bottom:18px">${escapeHtml(params.code)}</div>
+        <p style="margin:0;font-size:14px;line-height:1.7;color:#64748b">El codigo vence en 10 minutos. Si no intentaste ingresar, cambia tu contrasena.</p>
+      `,
+    }),
+  });
+}
+
 export async function sendRefundSuccessEmail(params: {
   email: string;
   locale?: string | null;

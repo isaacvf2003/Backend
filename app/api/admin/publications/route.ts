@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/app/lib/prisma";
 import { upsertDashboardPublicationHistory } from "@/app/api/_lib/dashboardHistory";
+import { ensureSameOriginRequest } from "@/app/api/_lib/auth";
+import { requireAdmin } from "@/app/api/_lib/guard";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -14,6 +16,9 @@ async function syncPublicationHistorySafely(input: Parameters<typeof upsertDashb
 }
 
 export async function GET() {
+  const guard = await requireAdmin();
+  if (guard.error) return guard.error;
+
   const items = await prisma.publication.findMany({
     orderBy: [{ createdAt: "desc" }],
     take: 50,
@@ -28,6 +33,10 @@ export async function GET() {
 
 export async function POST(req: Request) {
   try {
+    await ensureSameOriginRequest();
+    const guard = await requireAdmin();
+    if (guard.error) return guard.error;
+
     const body = await req.json();
 
     const created = await prisma.publication.create({
@@ -99,6 +108,10 @@ export async function POST(req: Request) {
 
 export async function PUT(req: Request) {
   try {
+    await ensureSameOriginRequest();
+    const guard = await requireAdmin();
+    if (guard.error) return guard.error;
+
     const url = new URL(req.url);
     const id = url.searchParams.get("id");
     if (!id) {
@@ -174,7 +187,53 @@ export async function PUT(req: Request) {
   }
 }
 
+export async function PATCH(req: Request) {
+  try {
+    await ensureSameOriginRequest();
+    const guard = await requireAdmin();
+    if (guard.error) return guard.error;
+
+    const body = await req.json();
+    const id = String(body.id ?? "").trim();
+    const status = String(body.status ?? "").trim();
+    if (!id || !status) {
+      return NextResponse.json({ ok: false, error: "Missing id or status" }, { status: 400 });
+    }
+
+    const updated = await prisma.publication.update({
+      where: { id },
+      data: { status },
+      include: {
+        filterOptions: {
+          include: { filterOption: true },
+        },
+      },
+    });
+
+    await syncPublicationHistorySafely({
+      sourceId: updated.id,
+      status: updated.status,
+      isDeleted: false,
+      featured: updated.featured,
+      price: updated.price,
+      country: updated.country,
+      headquarterCountry: updated.headquarterCountry,
+      createdAt: updated.createdAt,
+      updatedAt: updated.updatedAt,
+    });
+
+    return NextResponse.json({ ok: true, item: updated });
+  } catch (e: unknown) {
+    const err = e as { message?: string };
+    return NextResponse.json({ ok: false, error: String(err?.message ?? "Error al actualizar estado") }, { status: 400 });
+  }
+}
+
 export async function DELETE(req: Request) {
+  await ensureSameOriginRequest();
+  const guard = await requireAdmin();
+  if (guard.error) return guard.error;
+
   const url = new URL(req.url);
   const id = url.searchParams.get("id");
   if (!id) return NextResponse.json({ ok: false, error: "Missing id" }, { status: 400 });

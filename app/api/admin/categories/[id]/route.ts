@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import prisma from "@/app/lib/prisma";
 import { isPriceGroupId } from "@/app/lib/ensurePriceBlock";
+import { ensureSameOriginRequest } from "@/app/api/_lib/auth";
+import { requireAdmin } from "@/app/api/_lib/guard";
 const CATEGORY_ICON_META_KEY = "__iconImageUrl";
 const CATEGORY_CARD_IMAGE_META_KEY = "__cardImageUrl";
 const CATEGORY_ORDER_META_KEY = "__order";
@@ -91,6 +93,10 @@ async function resolveInheritedTaxonomyType(parentId: string | null, blockId: st
 }
 
 export async function PATCH(req: Request, { params }: { params: { id: string } }) {
+  await ensureSameOriginRequest();
+  const { error } = await requireAdmin();
+  if (error) return error;
+
   const body = (await req.json().catch(() => ({}))) as Partial<{
     description: string;
     descriptionI18n: Record<string, string> | null;
@@ -178,6 +184,10 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
 }
 
 export async function DELETE(_: Request, { params }: { params: { id: string } }) {
+  await ensureSameOriginRequest();
+  const { error } = await requireAdmin();
+  if (error) return error;
+
   const target = await prisma.category.findUnique({
     where: { id: params.id },
     select: { id: true, blockId: true, description: true, taxonomyType: true },
