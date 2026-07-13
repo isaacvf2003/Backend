@@ -185,8 +185,8 @@ function normalizePublicationPlan(value: unknown, featured = false): "basic_free
 
 function isPublicationLinkedReviewRequest(extra: Record<string, unknown>) {
   const requestKind = String(extra.requestKind ?? "").trim().toLowerCase();
-  const hasSourcePublication = Boolean(text(extra.sourcePublicationId, 120));
-  return hasSourcePublication && (
+  const hasSource = Boolean(text(extra.sourcePublicationId, 120) || text(extra.sourceServiceId, 120));
+  return hasSource && (
     requestKind === "edit_publication" ||
     requestKind === "upgrade_featured_120d" ||
     requestKind === "upgrade_featured_monthly"
@@ -195,8 +195,8 @@ function isPublicationLinkedReviewRequest(extra: Record<string, unknown>) {
 
 function isPublicationLinkedRenewalRequest(extra: Record<string, unknown>) {
   const requestKind = String(extra.requestKind ?? "").trim().toLowerCase();
-  const hasSourcePublication = Boolean(text(extra.sourcePublicationId, 120));
-  return hasSourcePublication && (
+  const hasSource = Boolean(text(extra.sourcePublicationId, 120) || text(extra.sourceServiceId, 120));
+  return hasSource && (
     requestKind === "renew_free" ||
     requestKind === "renew_featured_120d" ||
     requestKind === "renew_featured_monthly"
@@ -236,21 +236,45 @@ function socialLinksRecordFromDetailed(links: Array<{ kind: string; url: string 
   }, {});
 }
 
-async function applyPublicationRenewalRequest(extra: Record<string, unknown>, serviceId: string, ownerEmail: string) {
+async function findSourcePublicationForProvider(extra: Record<string, unknown>, ownerEmail: string) {
   const sourcePublicationId = text(extra.sourcePublicationId, 120);
-  if (!sourcePublicationId) return { applied: false, publicationTitle: "", publicationUrl: "" };
+  const sourceServiceId = text(extra.sourceServiceId, 120);
+  const owner = normalizeEmail(ownerEmail);
 
+  if (sourcePublicationId) {
+    const rows = await prisma.$queryRawUnsafe<Array<Record<string, unknown>>>(
+      `
+        SELECT id, title, featured, fields, "descriptionI18n"
+        FROM publications
+        WHERE id = $1
+        LIMIT 1
+      `,
+      sourcePublicationId,
+    );
+    if (rows[0]) return rows[0];
+  }
+
+  if (!sourceServiceId) return null;
   const rows = await prisma.$queryRawUnsafe<Array<Record<string, unknown>>>(
     `
-      SELECT id, title, featured, fields
+      SELECT id, title, featured, fields, "descriptionI18n"
       FROM publications
-      WHERE id = $1
+      WHERE COALESCE(fields->>'sourceServiceId', '') = $1
+        AND LOWER(COALESCE(fields->>'providerEmail', fields->>'portalOwnerEmail', fields->>'ownerEmail', '')) = $2
+      ORDER BY "updatedAt" DESC NULLS LAST, "createdAt" DESC NULLS LAST
       LIMIT 1
     `,
-    sourcePublicationId,
+    sourceServiceId,
+    owner,
   );
-  const publication = rows[0];
+  return rows[0] ?? null;
+}
+
+async function applyPublicationRenewalRequest(extra: Record<string, unknown>, serviceId: string, ownerEmail: string) {
+  const publication = await findSourcePublicationForProvider(extra, ownerEmail);
   if (!publication) throw new Error("source publication not found");
+  const sourcePublicationId = text(publication.id, 120);
+  extra.sourcePublicationId = sourcePublicationId;
 
   const currentFields = publication.fields && typeof publication.fields === "object"
     ? publication.fields as Record<string, unknown>
@@ -306,20 +330,10 @@ async function applyPublicationRenewalRequest(extra: Record<string, unknown>, se
 }
 
 async function applyPublicationChangeRequest(extra: Record<string, unknown>, serviceId: string, ownerEmail: string) {
-  const sourcePublicationId = text(extra.sourcePublicationId, 120);
-  if (!sourcePublicationId) return { applied: false, publicationTitle: "", publicationUrl: "" };
-
-  const rows = await prisma.$queryRawUnsafe<Array<Record<string, unknown>>>(
-    `
-      SELECT id, title, featured, fields, "descriptionI18n"
-      FROM publications
-      WHERE id = $1
-      LIMIT 1
-    `,
-    sourcePublicationId,
-  );
-  const publication = rows[0];
+  const publication = await findSourcePublicationForProvider(extra, ownerEmail);
   if (!publication) throw new Error("source publication not found");
+  const sourcePublicationId = text(publication.id, 120);
+  extra.sourcePublicationId = sourcePublicationId;
 
   const currentFields = publication.fields && typeof publication.fields === "object"
     ? publication.fields as Record<string, unknown>
@@ -566,6 +580,7 @@ export async function GET() {
         previousPlan: String(extra.previousPlan ?? ''),
         requestedPlan: String(extra.requestedPlan ?? ''),
         sourceServiceId: String(extra.sourceServiceId ?? ''),
+        sourcePublicationId: String(extra.sourcePublicationId ?? ''),
         planAmount: Number(extra.planAmount ?? 0),
         planCurrency: String(extra.planCurrency ?? "USD"),
         discountedPlanAmount: Number(extra.discountedPlanAmount ?? 0),
@@ -684,6 +699,7 @@ export async function POST(request: Request) {
       previousPlan: String(body.previousPlan ?? "").trim(),
       requestedPlan: String(body.requestedPlan ?? "").trim(),
       sourceServiceId: String(body.sourceServiceId ?? "").trim(),
+      sourcePublicationId: String(body.sourcePublicationId ?? "").trim(),
       planAmount: body.planAmount ?? 0,
       planCurrency: body.planCurrency ?? "USD",
       discountedPlanAmount: body.discountedPlanAmount ?? 0,
