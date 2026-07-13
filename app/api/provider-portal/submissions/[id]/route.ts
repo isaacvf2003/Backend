@@ -251,7 +251,7 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
         });
       }
 
-      const nextExtra = {
+      const nextExtra: Record<string, unknown> = {
         ...currentExtra,
         publicationPlan: "monthly",
         requestedPlan: normalizeText(currentExtra.requestedPlan) || "featured_monthly",

@@ -322,7 +322,13 @@ async function applyPublicationChangeRequest(extra: Record<string, unknown>, ser
   const currentI18n = publication.descriptionI18n && typeof publication.descriptionI18n === "object"
     ? publication.descriptionI18n as Record<string, unknown>
     : parseExtraData(publication.descriptionI18n);
-  const descriptionI18nPatch = description ? { ...currentI18n, [locale]: description, es: currentI18n.es ?? description } : currentI18n;
+  const descriptionI18nPatch = description
+    ? {
+        ...currentI18n,
+        [locale]: description,
+        es: locale === "es" || !currentI18n.es ? description : currentI18n.es,
+      }
+    : currentI18n;
   const images = planType === "featured" || planType === "monthly" ? arrayOfText(extra.images, 5, 900) : [];
 
   await prisma.$executeRawUnsafe(
