@@ -131,7 +131,11 @@ async function updateTravelServicePaymentSnapshot(serviceId: string, patch: Reco
 async function syncLinkedPublicationExpiry(input: {
   serviceId: string;
   sourceServiceId?: string | null;
+  sourcePublicationId?: string | null;
   expirationIso: string;
+  activate?: boolean;
+  featured?: boolean;
+  planType?: "featured" | "monthly";
 }) {
   const publicationSourceIds = Array.from(
     new Set(
@@ -140,18 +144,54 @@ async function syncLinkedPublicationExpiry(input: {
         .filter(Boolean),
     ),
   );
-  if (!publicationSourceIds.length) return;
+  const sourcePublicationId = String(input.sourcePublicationId ?? "").trim();
+  if (!publicationSourceIds.length && !sourcePublicationId) return;
+
+  const renewalPatch = {
+    lastRenewedAt: new Date().toISOString(),
+    expirationAt: input.expirationIso,
+    publicationPlan: input.planType ?? "featured",
+    planType: input.planType ?? "featured",
+    requestedPlan: input.planType === "monthly" ? "featured_monthly" : "featured_120d",
+    needsAdminReview: false,
+    adminReviewReason: null,
+  };
+
+  if (sourcePublicationId) {
+    await prisma.$executeRawUnsafe(
+      `
+        UPDATE publications
+        SET expiration = $2,
+            status = CASE WHEN $3::boolean THEN 'active' ELSE status END,
+            featured = CASE WHEN $3::boolean THEN $4::boolean ELSE featured END,
+            fields = CASE WHEN $3::boolean THEN COALESCE(fields, '{}'::jsonb) || $5::jsonb ELSE fields END,
+            "updatedAt" = NOW()
+        WHERE id = $1
+      `,
+      sourcePublicationId,
+      input.expirationIso,
+      Boolean(input.activate),
+      input.featured !== false,
+      JSON.stringify(renewalPatch),
+    );
+  }
 
   for (const sourceId of publicationSourceIds) {
     await prisma.$executeRawUnsafe(
       `
         UPDATE publications
         SET expiration = $2,
+            status = CASE WHEN $3::boolean THEN 'active' ELSE status END,
+            featured = CASE WHEN $3::boolean THEN $4::boolean ELSE featured END,
+            fields = CASE WHEN $3::boolean THEN COALESCE(fields, '{}'::jsonb) || $5::jsonb ELSE fields END,
             "updatedAt" = NOW()
         WHERE COALESCE(fields->>'sourceServiceId', '') = $1
       `,
       sourceId,
       input.expirationIso,
+      Boolean(input.activate),
+      input.featured !== false,
+      JSON.stringify(renewalPatch),
     );
   }
 }
@@ -177,6 +217,7 @@ export async function applyResolvedTravelServicePayment(
     ? "cancelled"
     : normalizedStatus;
   const paidAt = storedStatus === "paid" ? new Date() : null;
+  let normalizedRequestKind = String(payment.requestKind ?? "").trim().toLowerCase();
 
   await updateTravelServicePaymentByReference(payment.externalReference ?? "", {
     status: storedStatus,
@@ -200,6 +241,12 @@ export async function applyResolvedTravelServicePayment(
     payment.serviceId,
   );
   const current = parseJsonObject(currentRows[0]?.whatSearching);
+  if (!normalizedRequestKind) {
+    normalizedRequestKind = String(current.requestKind ?? "").trim().toLowerCase();
+  }
+  const isDirectRenewalRequest =
+    normalizedRequestKind === "renew_featured_120d" ||
+    normalizedRequestKind === "renew_featured_monthly";
 
   if (storedStatus === "paid") {
     const expiry = resolveNextExpiry({
@@ -212,7 +259,7 @@ export async function applyResolvedTravelServicePayment(
       source: options?.source ?? "webhook",
     });
     if (options?.source !== "recurring") {
-      await updateTravelServiceLifecycleStatus(payment.serviceId, "pendiente");
+      await updateTravelServiceLifecycleStatus(payment.serviceId, isDirectRenewalRequest ? "aprobado" : "pendiente");
     }
     await updateTravelServicePaymentSnapshot(payment.serviceId, {
       paymentStatus: "paid",
@@ -227,7 +274,7 @@ export async function applyResolvedTravelServicePayment(
       providerPaymentId: providerPayment.id,
       merchantCheckoutToken: providerPayment.merchantCheckoutToken,
       paymentReviewedByProviderAt: (paidAt ?? new Date()).toISOString(),
-      paymentReadyForAdminReview: options?.source === "recurring" ? false : true,
+      paymentReadyForAdminReview: options?.source === "recurring" || isDirectRenewalRequest ? false : true,
       recurringLastStatus: isMonthlyPlan ? "paid" : String(current.recurringLastStatus ?? ""),
       recurringLastChargedAt: isMonthlyPlan ? (paidAt ?? new Date()).toISOString() : String(current.recurringLastChargedAt ?? ""),
       monthlyAutoRenew: isMonthlyPlan ? true : current.monthlyAutoRenew,
@@ -238,7 +285,11 @@ export async function applyResolvedTravelServicePayment(
     await syncLinkedPublicationExpiry({
       serviceId: payment.serviceId,
       sourceServiceId: payment.sourceServiceId,
+      sourcePublicationId: String(current.sourcePublicationId ?? ""),
       expirationIso: expiry.toISOString(),
+      activate: isDirectRenewalRequest,
+      featured: true,
+      planType: targetPlan,
     });
   } else if (storedStatus === "failed" || storedStatus === "cancelled") {
     if (options?.source !== "recurring") {

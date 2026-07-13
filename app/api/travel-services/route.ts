@@ -193,6 +193,16 @@ function isPublicationLinkedReviewRequest(extra: Record<string, unknown>) {
   );
 }
 
+function isPublicationLinkedRenewalRequest(extra: Record<string, unknown>) {
+  const requestKind = String(extra.requestKind ?? "").trim().toLowerCase();
+  const hasSourcePublication = Boolean(text(extra.sourcePublicationId, 120));
+  return hasSourcePublication && (
+    requestKind === "renew_free" ||
+    requestKind === "renew_featured_120d" ||
+    requestKind === "renew_featured_monthly"
+  );
+}
+
 function requestPlanFromExtra(extra: Record<string, unknown>, fallbackFeatured = false): "basic_free" | "featured" | "monthly" {
   return normalizePublicationPlan(
     extra.requestedPlan ?? extra.publicationPlan ?? extra.planType,
@@ -224,6 +234,75 @@ function socialLinksRecordFromDetailed(links: Array<{ kind: string; url: string 
     if (kind && url && !acc[kind]) acc[kind] = url;
     return acc;
   }, {});
+}
+
+async function applyPublicationRenewalRequest(extra: Record<string, unknown>, serviceId: string, ownerEmail: string) {
+  const sourcePublicationId = text(extra.sourcePublicationId, 120);
+  if (!sourcePublicationId) return { applied: false, publicationTitle: "", publicationUrl: "" };
+
+  const rows = await prisma.$queryRawUnsafe<Array<Record<string, unknown>>>(
+    `
+      SELECT id, title, featured, fields
+      FROM publications
+      WHERE id = $1
+      LIMIT 1
+    `,
+    sourcePublicationId,
+  );
+  const publication = rows[0];
+  if (!publication) throw new Error("source publication not found");
+
+  const currentFields = publication.fields && typeof publication.fields === "object"
+    ? publication.fields as Record<string, unknown>
+    : parseExtraData(publication.fields);
+  const currentOwner = normalizeEmail(currentFields.providerEmail);
+  if (!currentOwner || currentOwner !== normalizeEmail(ownerEmail)) {
+    throw new Error("source publication owner mismatch");
+  }
+
+  const requestKind = String(extra.requestKind ?? "").trim().toLowerCase();
+  const planType = requestKind === "renew_featured_monthly"
+    ? "monthly"
+    : requestKind === "renew_featured_120d"
+      ? "featured"
+      : "basic_free";
+  const nextExpiration = approvalExpiryForPlan(planType, new Date(), Number(extra.planDurationDays ?? 120)).toISOString();
+  const nowIso = new Date().toISOString();
+  const patch = {
+    lastRenewalRequestId: serviceId,
+    lastRenewedAt: nowIso,
+    renewalRequestKind: requestKind,
+    needsAdminReview: false,
+    adminReviewReason: null,
+    adminReviewResolvedAt: nowIso,
+    requestedPlan: planType === "monthly" ? "featured_monthly" : planType === "featured" ? "featured_120d" : "basic_free",
+    publicationPlan: planType,
+    planType,
+    expirationAt: nextExpiration,
+  };
+
+  await prisma.$executeRawUnsafe(
+    `
+      UPDATE publications
+      SET
+        status = 'active',
+        featured = $2::boolean,
+        expiration = $3::timestamp,
+        fields = COALESCE(fields, '{}'::jsonb) || $4::jsonb,
+        ${q("updatedAt")} = NOW()
+      WHERE id = $1
+    `,
+    sourcePublicationId,
+    planType === "featured" || planType === "monthly",
+    nextExpiration,
+    JSON.stringify(patch),
+  );
+
+  return {
+    applied: true,
+    publicationTitle: text(publication.title, 220),
+    publicationUrl: `${getFrontendBaseUrl()}/publicacion/${encodeURIComponent(sourcePublicationId)}`,
+  };
 }
 
 async function applyPublicationChangeRequest(extra: Record<string, unknown>, serviceId: string, ownerEmail: string) {
@@ -748,10 +827,14 @@ export async function PUT(request: Request) {
     }
 
     const isPublicationChangeRequest = isPublicationLinkedReviewRequest(extra);
+    const isPublicationRenewalRequest = isPublicationLinkedRenewalRequest(extra);
     let publicationChangeResult: { applied: boolean; publicationTitle: string; publicationUrl: string } | null = null;
     if (isPublicationChangeRequest && ["aprobado", "approved", "accepted"].includes(status)) {
       const ownerEmail = resolvePortalOwnerEmail(extra, target.email);
       publicationChangeResult = await applyPublicationChangeRequest(extra, id, ownerEmail);
+    } else if (isPublicationRenewalRequest && ["aprobado", "approved", "accepted"].includes(status)) {
+      const ownerEmail = resolvePortalOwnerEmail(extra, target.email);
+      publicationChangeResult = await applyPublicationRenewalRequest(extra, id, ownerEmail);
     }
 
     await prisma.$executeRawUnsafe(`

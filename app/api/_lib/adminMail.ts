@@ -522,6 +522,116 @@ export async function sendTravelServiceStatusEmail(params: {
   }).catch(() => null);
 }
 
+export async function sendPublicationChangeStatusEmail(params: {
+  email: string;
+  status: "aprobado" | "rechazado" | "falta info";
+  locale?: string | null;
+  recipientName?: string | null;
+  publicationTitle?: string | null;
+  publicationUrl?: string | null;
+  resumeUrl?: string | null;
+  statusReason?: string | null;
+}) {
+  if (getMailProvider() === "none") return;
+  if (!isValidEmailAddress(params.email)) return;
+  const locale = normalizeLocale(params.locale);
+  const copy = {
+    es: {
+      subject: {
+        aprobado: "Tus cambios fueron aprobados en TravelGrin",
+        rechazado: "Tus cambios no fueron aprobados en TravelGrin",
+        "falta info": "Necesitamos mas informacion para actualizar tu publicacion",
+      },
+      approved: "El admin aprobo tu solicitud de cambios y la publicacion ya fue actualizada.",
+      rejected: "El admin reviso tu solicitud de cambios y no fue aprobada.",
+      needsInfo: "El admin necesita que completes o corrijas informacion antes de aplicar los cambios.",
+      publication: "Publicacion",
+      reason: "Motivo",
+      view: "Ver publicacion",
+      complete: "Completar informacion",
+    },
+    en: {
+      subject: {
+        aprobado: "Your changes were approved on TravelGrin",
+        rechazado: "Your changes were not approved on TravelGrin",
+        "falta info": "We need more information to update your publication",
+      },
+      approved: "The admin approved your change request and the publication has been updated.",
+      rejected: "The admin reviewed your change request and it was not approved.",
+      needsInfo: "The admin needs you to complete or correct information before applying the changes.",
+      publication: "Publication",
+      reason: "Reason",
+      view: "View publication",
+      complete: "Complete information",
+    },
+    pt: {
+      subject: {
+        aprobado: "Suas alteracoes foram aprovadas na TravelGrin",
+        rechazado: "Suas alteracoes nao foram aprovadas na TravelGrin",
+        "falta info": "Precisamos de mais informacoes para atualizar sua publicacao",
+      },
+      approved: "O admin aprovou sua solicitacao de alteracoes e a publicacao ja foi atualizada.",
+      rejected: "O admin revisou sua solicitacao de alteracoes e ela nao foi aprovada.",
+      needsInfo: "O admin precisa que voce complete ou corrija informacoes antes de aplicar as alteracoes.",
+      publication: "Publicacao",
+      reason: "Motivo",
+      view: "Ver publicacao",
+      complete: "Completar informacoes",
+    },
+    it: {
+      subject: {
+        aprobado: "Le tue modifiche sono state approvate su TravelGrin",
+        rechazado: "Le tue modifiche non sono state approvate su TravelGrin",
+        "falta info": "Abbiamo bisogno di piu informazioni per aggiornare la tua pubblicazione",
+      },
+      approved: "L'admin ha approvato la tua richiesta di modifica e la pubblicazione e stata aggiornata.",
+      rejected: "L'admin ha revisionato la tua richiesta di modifica e non e stata approvata.",
+      needsInfo: "L'admin ha bisogno che completi o correggi alcune informazioni prima di applicare le modifiche.",
+      publication: "Pubblicazione",
+      reason: "Motivo",
+      view: "Vedi pubblicazione",
+      complete: "Completa informazioni",
+    },
+  } as const;
+  const txt = copy[locale];
+  const subject = txt.subject[params.status];
+  const message = params.status === "aprobado"
+    ? txt.approved
+    : params.status === "rechazado"
+      ? txt.rejected
+      : txt.needsInfo;
+  const publicationBlock = params.publicationTitle
+    ? `<div style="margin-top:14px;padding:12px;border-radius:12px;background:#f8fafc;border:1px solid #e2e8f0"><strong>${escapeHtml(txt.publication)}:</strong> ${escapeHtml(params.publicationTitle)}</div>`
+    : "";
+  const reason = String(params.statusReason ?? "").trim();
+  const reasonBlock = reason
+    ? `<div style="margin-top:14px;padding:12px;border-radius:12px;background:#fff7ed;border:1px solid #fed7aa"><strong>${escapeHtml(txt.reason)}:</strong><br/>${escapeHtml(reason)}</div>`
+    : "";
+  const approvedCta = params.status === "aprobado" && params.publicationUrl && isAbsoluteUrl(params.publicationUrl)
+    ? `<div style="margin-top:18px"><a href="${escapeHtml(params.publicationUrl)}" style="display:inline-block;background:#0ea5b7;color:#fff;text-decoration:none;padding:12px 16px;border-radius:12px;font-weight:700">${escapeHtml(txt.view)}</a></div>`
+    : "";
+  const needsInfoCta = params.status === "falta info" && params.resumeUrl && isAbsoluteUrl(params.resumeUrl)
+    ? `<div style="margin-top:18px"><a href="${escapeHtml(params.resumeUrl)}" style="display:inline-block;background:#0ea5b7;color:#fff;text-decoration:none;padding:12px 16px;border-radius:12px;font-weight:700">${escapeHtml(txt.complete)}</a></div>`
+    : "";
+
+  await sendEmail({
+    to: params.email,
+    subject,
+    html: renderEmailShell({
+      locale,
+      title: subject,
+      recipientName: params.recipientName,
+      bodyHtml: `
+        <p style="margin:0;font-size:15px;line-height:1.7;color:#334155">${escapeHtml(message)}</p>
+        ${publicationBlock}
+        ${reasonBlock}
+        ${approvedCta}
+        ${needsInfoCta}
+      `,
+    }),
+  }).catch(() => null);
+}
+
 export async function sendTravelServicePaymentAdminEmail(params: {
   serviceId: string;
   provider: string;
