@@ -55,6 +55,7 @@ export async function POST(req: Request) {
     ).trim().replace(/\/$/, "");
 
     const priceRule = await resolveFeaturedPlanPriceByCountry(country, planType);
+    const durationDays = planType === "featured_120d" ? Math.max(1, Math.round(Number(priceRule.durationDays ?? 120))) : 30;
     const finalCurrency = requestedCurrency || String(priceRule.currency ?? "USD");
     const finalAmount = Number.isFinite(amount) && amount > 0 ? amount : Number(priceRule.amount ?? 0);
     if (!Number.isFinite(finalAmount) || finalAmount <= 0) {
@@ -93,7 +94,7 @@ export async function POST(req: Request) {
       : locale === "en" ? "Travelgrin Featured Publication" : locale === "pt" ? "Travelgrin Publicacao destacada" : locale === "it" ? "Travelgrin Pubblicazione in evidenza" : "Travelgrin Publicacion destacada";
     const checkoutDescription = paymentType === "monthly"
       ? locale === "en" ? "Recurring monthly featured publication payment" : locale === "pt" ? "Pagamento mensal recorrente de publicacao destacada" : locale === "it" ? "Pagamento mensile ricorrente per pubblicazione in evidenza" : "Pago mensual recurrente de publicacion destacada"
-      : locale === "en" ? "One-time featured publication payment for 120 days" : locale === "pt" ? "Pagamento unico de publicacao destacada por 120 dias" : locale === "it" ? "Pagamento unico per pubblicazione in evidenza per 120 giorni" : "Pago unico de publicacion destacada por 120 dias";
+      : locale === "en" ? `One-time featured publication payment for ${durationDays} days` : locale === "pt" ? `Pagamento unico de publicacao destacada por ${durationDays} dias` : locale === "it" ? `Pagamento unico per pubblicazione in evidenza per ${durationDays} giorni` : `Pago unico de publicacion destacada por ${durationDays} dias`;
     if (planType === "featured_monthly") {
       const subscriptionPlan = priceRule.id && priceRule.id !== "fallback"
         ? await getActiveDlocalSubscriptionPlanByPriceRuleId(priceRule.id)
@@ -151,6 +152,7 @@ export async function POST(req: Request) {
           featuredMonthlyDlocalPlanId: subscriptionPlan.dlocalPlanId,
           planCurrency: finalCurrency,
           planAmount: finalAmount,
+          planDurationDays: durationDays,
         }),
       );
 
@@ -222,6 +224,7 @@ export async function POST(req: Request) {
         merchantCheckoutToken: checkout.merchant_checkout_token,
         planCurrency: finalCurrency,
         planAmount: finalAmount,
+        planDurationDays: durationDays,
       }),
     );
 

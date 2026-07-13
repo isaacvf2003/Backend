@@ -160,8 +160,8 @@ function addUtcCalendarMonth(base: Date) {
   return new Date(Date.UTC(year, month + 1, targetDay, hour, minute, second, millisecond));
 }
 
-function expiryFromPlanBase(planType: string, base: Date) {
-  if (planType === "featured") return addUtcDays(base, 120);
+function expiryFromPlanBase(planType: string, base: Date, durationDays = 120) {
+  if (planType === "featured") return addUtcDays(base, Math.max(1, Math.round(Number(durationDays || 120))));
   if (planType === "monthly") return addUtcCalendarMonth(base);
   return addUtcDays(base, 60);
 }
@@ -173,11 +173,12 @@ function computeExpiryIso(
 ) {
   const explicit = String(extra.expirationAt ?? extra.featuredExpiresAt ?? "").trim();
   const planType = normalizePlanType(extra.publicationPlan ?? extra.requestedPlan ?? extra.planType);
+  const durationDays = Number(extra.planDurationDays ?? 120);
   const paidAt = String(latestPaidAt ?? "").trim();
   if (paidAt) {
     const paymentBase = new Date(paidAt);
     if (!Number.isNaN(paymentBase.getTime())) {
-      return expiryFromPlanBase(planType, paymentBase).toISOString();
+      return expiryFromPlanBase(planType, paymentBase, durationDays).toISOString();
     }
   }
   if (explicit) {
@@ -187,7 +188,7 @@ function computeExpiryIso(
   const approvedAt = String(extra.approvedAt ?? "").trim();
   const base = approvedAt ? new Date(approvedAt) : createdAt ? new Date(createdAt) : null;
   if (!base || Number.isNaN(base.getTime())) return null;
-  return expiryFromPlanBase(planType, base).toISOString();
+  return expiryFromPlanBase(planType, base, durationDays).toISOString();
 }
 
 async function detectServiceSchema(): Promise<ServiceSchema> {

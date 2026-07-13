@@ -87,7 +87,7 @@ function getFrontendBaseUrl() {
 function getBrandLogoUrl() {
   const baseUrl = getFrontendBaseUrl();
   if (!baseUrl) return "";
-  return `${baseUrl}/logo-green.png`;
+  return `${baseUrl}/logo-phrase.png`;
 }
 
 function renderEmailShell(params: {

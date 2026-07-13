@@ -12,6 +12,7 @@ export type FeaturedPlanPriceRule = {
   providerResourceId: string | null;
   providerCheckoutUrl: string | null;
   providerRaw: unknown | null;
+  durationDays: number;
   isDefault: boolean;
   isActive: boolean;
   createdAt: string;
@@ -30,6 +31,7 @@ const TABLE_SQL = `
     provider_resource_id TEXT NULL,
     provider_checkout_url TEXT NULL,
     provider_raw JSONB NULL,
+    duration_days INTEGER NOT NULL DEFAULT 120,
     is_default BOOLEAN NOT NULL DEFAULT FALSE,
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -49,6 +51,7 @@ function mapRule(row: any): FeaturedPlanPriceRule {
     providerResourceId: row.provider_resource_id ? String(row.provider_resource_id) : null,
     providerCheckoutUrl: row.provider_checkout_url ? String(row.provider_checkout_url) : null,
     providerRaw: row.provider_raw ?? null,
+    durationDays: Number.isFinite(Number(row.duration_days)) && Number(row.duration_days) > 0 ? Number(row.duration_days) : 120,
     isDefault: Boolean(row.is_default),
     isActive: Boolean(row.is_active),
     createdAt: new Date(row.created_at).toISOString(),
@@ -67,6 +70,12 @@ export function normalizeCountry(value: string) {
 function isGenericCountry(value: string | null | undefined) {
   const normalized = normalizeCountry(String(value ?? ""));
   return ["", "-", "seleccionar pais", "seleccionar paises", "todos", "todos los paises", "all", "default"].includes(normalized);
+}
+
+function normalizeDurationDays(value: unknown) {
+  const parsed = Number(value ?? 120);
+  if (!Number.isFinite(parsed) || parsed < 1) return 120;
+  return Math.round(parsed);
 }
 
 export async function ensureFeaturedPlanPricesTable() {
@@ -95,12 +104,16 @@ export async function ensureFeaturedPlanPricesTable() {
     ALTER TABLE featured_plan_prices
     ADD COLUMN IF NOT EXISTS provider_raw JSONB NULL
   `);
+  await prisma.$executeRawUnsafe(`
+    ALTER TABLE featured_plan_prices
+    ADD COLUMN IF NOT EXISTS duration_days INTEGER NOT NULL DEFAULT 120
+  `);
 }
 
 export async function listFeaturedPlanPrices() {
   await ensureFeaturedPlanPricesTable();
   const rows = await prisma.$queryRawUnsafe<any[]>(`
-    SELECT id, country, plan_type, currency, amount, checkout_url, provider_mode, provider_resource_id, provider_checkout_url, provider_raw, is_default, is_active, created_at, updated_at
+    SELECT id, country, plan_type, currency, amount, checkout_url, provider_mode, provider_resource_id, provider_checkout_url, provider_raw, duration_days, is_default, is_active, created_at, updated_at
     FROM featured_plan_prices
     ORDER BY plan_type ASC, is_default DESC, country ASC NULLS LAST, created_at DESC
   `);
@@ -111,7 +124,7 @@ export async function getFeaturedPlanPriceById(id: string) {
   await ensureFeaturedPlanPricesTable();
   const rows = await prisma.$queryRawUnsafe<any[]>(
     `
-      SELECT id, country, plan_type, currency, amount, checkout_url, provider_mode, provider_resource_id, provider_checkout_url, provider_raw, is_default, is_active, created_at, updated_at
+      SELECT id, country, plan_type, currency, amount, checkout_url, provider_mode, provider_resource_id, provider_checkout_url, provider_raw, duration_days, is_default, is_active, created_at, updated_at
       FROM featured_plan_prices
       WHERE id = $1
       LIMIT 1
@@ -136,6 +149,7 @@ export async function createFeaturedPlanPriceRule(input: {
   providerResourceId?: string | null;
   providerCheckoutUrl?: string | null;
   providerRaw?: unknown;
+  durationDays?: number;
   isDefault?: boolean;
   isActive?: boolean;
 }) {
@@ -149,10 +163,10 @@ export async function createFeaturedPlanPriceRule(input: {
     `
       INSERT INTO featured_plan_prices (
         id, country, plan_type, currency, amount, checkout_url,
-        provider_mode, provider_resource_id, provider_checkout_url, provider_raw,
+        provider_mode, provider_resource_id, provider_checkout_url, provider_raw, duration_days,
         is_default, is_active, created_at, updated_at
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, NOW(), NOW())
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $13, NOW(), NOW())
     `,
     id,
     input.country ?? null,
@@ -164,6 +178,7 @@ export async function createFeaturedPlanPriceRule(input: {
     input.providerResourceId ?? null,
     input.providerCheckoutUrl ?? null,
     input.providerRaw ? JSON.stringify(input.providerRaw) : null,
+    normalizeDurationDays(input.durationDays),
     input.isDefault === true,
     input.isActive !== false,
   );
@@ -181,6 +196,7 @@ export async function updateFeaturedPlanPriceRule(input: {
   providerResourceId?: string | null;
   providerCheckoutUrl?: string | null;
   providerRaw?: unknown;
+  durationDays?: number;
   isDefault?: boolean;
   isActive?: boolean;
 }) {
@@ -202,10 +218,11 @@ export async function updateFeaturedPlanPriceRule(input: {
           provider_resource_id = $7,
           provider_checkout_url = $8,
           provider_raw = $9::jsonb,
-          is_default = $10,
-          is_active = $11,
+          duration_days = $10,
+          is_default = $11,
+          is_active = $12,
           updated_at = NOW()
-      WHERE id = $12
+      WHERE id = $13
     `,
     input.country ?? current?.country ?? null,
     normalizedPlanType,
@@ -216,6 +233,7 @@ export async function updateFeaturedPlanPriceRule(input: {
     input.providerResourceId ?? current?.providerResourceId ?? null,
     input.providerCheckoutUrl ?? current?.providerCheckoutUrl ?? null,
     input.providerRaw ? JSON.stringify(input.providerRaw) : JSON.stringify(current?.providerRaw ?? null),
+    normalizeDurationDays(input.durationDays ?? current?.durationDays),
     input.isDefault === undefined ? Boolean(current?.isDefault) : input.isDefault,
     input.isActive === undefined ? Boolean(current?.isActive ?? true) : input.isActive,
     input.id,
@@ -248,6 +266,7 @@ export async function resolveFeaturedPlanPriceByCountry(country: string, planTyp
     providerResourceId: null,
     providerCheckoutUrl: null,
     providerRaw: null,
+    durationDays: 120,
     isDefault: true,
     isActive: true,
     createdAt: new Date().toISOString(),

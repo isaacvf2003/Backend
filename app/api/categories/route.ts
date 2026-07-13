@@ -3,6 +3,7 @@ import { prisma } from "@/app/lib/prisma";
 const CATEGORY_ICON_META_KEY = "__iconImageUrl";
 const CATEGORY_CARD_IMAGE_META_KEY = "__cardImageUrl";
 const CATEGORY_ORDER_META_KEY = "__order";
+const CATEGORY_VISIBLE_IN_CARD_META_KEY = "__visibleInCard";
 
 async function readCategoryOrderMap() {
   try {
@@ -55,11 +56,19 @@ function readCategoryCardImageFromI18n(i18n: unknown) {
   return image || null;
 }
 
+function readCategoryVisibleInCardFromI18n(i18n: unknown, fallback = false) {
+  if (!i18n || typeof i18n !== "object") return fallback;
+  const raw = (i18n as Record<string, unknown>)[CATEGORY_VISIBLE_IN_CARD_META_KEY];
+  if (raw === undefined || raw === null || raw === "") return fallback;
+  return raw === true || String(raw).trim().toLowerCase() === "true";
+}
+
 function withCategoryIconInI18n(
   i18n: Record<string, string> | null | undefined,
   iconImageUrl: string | null,
   cardImageUrl: string | null,
-  order?: number | null
+  order?: number | null,
+  visibleInCard?: boolean | null
 ) {
   const next = { ...(i18n ?? {}) } as Record<string, string>;
   if (iconImageUrl) next[CATEGORY_ICON_META_KEY] = iconImageUrl;
@@ -67,6 +76,7 @@ function withCategoryIconInI18n(
   if (cardImageUrl) next[CATEGORY_CARD_IMAGE_META_KEY] = cardImageUrl;
   else delete next[CATEGORY_CARD_IMAGE_META_KEY];
   if (Number.isFinite(Number(order))) next[CATEGORY_ORDER_META_KEY] = String(Number(order));
+  if (visibleInCard !== undefined && visibleInCard !== null) next[CATEGORY_VISIBLE_IN_CARD_META_KEY] = visibleInCard ? "true" : "false";
   return next;
 }
 export async function GET() {
@@ -91,6 +101,7 @@ export async function GET() {
       order: orderMap?.get(item.id) ?? readCategoryOrderFromI18n(item.descriptionI18n),
       iconImageUrl: readCategoryIconFromI18n(item.descriptionI18n),
       cardImageUrl: readCategoryCardImageFromI18n(item.descriptionI18n),
+      visibleInCard: readCategoryVisibleInCardFromI18n(item.descriptionI18n, item.isPrimaryCategory === true),
     }));
 
   const byId = new Map<string, any>();
@@ -114,6 +125,7 @@ export async function POST(req: Request) {
   const parentId = body?.parentId ? String(body.parentId) : null;
   const isPublicVisible = body?.isPublicVisible !== false;
   const isPrimaryCategory = body?.isPrimaryCategory === true;
+  const visibleInCard = body?.visibleInCard === undefined ? isPrimaryCategory : body?.visibleInCard === true;
   const iconImageUrl = String(body?.iconImageUrl ?? "").trim() || null;
   const cardImageUrl = String(body?.cardImageUrl ?? "").trim() || null;
 
@@ -129,9 +141,10 @@ export async function POST(req: Request) {
       description,
       descriptionI18n: withCategoryIconInI18n(
         descriptionI18n ?? { es: description },
-        isPrimaryCategory ? iconImageUrl : null,
-        isPrimaryCategory ? cardImageUrl : null,
-        Number(body?.order ?? 0)
+        visibleInCard ? iconImageUrl : null,
+        visibleInCard ? cardImageUrl : null,
+        Number(body?.order ?? 0),
+        visibleInCard
       ),
       taxonomyType,
       parentId,

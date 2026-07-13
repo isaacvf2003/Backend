@@ -4,6 +4,7 @@ import { isPriceGroupId } from "@/app/lib/ensurePriceBlock";
 const CATEGORY_ICON_META_KEY = "__iconImageUrl";
 const CATEGORY_CARD_IMAGE_META_KEY = "__cardImageUrl";
 const CATEGORY_ORDER_META_KEY = "__order";
+const CATEGORY_VISIBLE_IN_CARD_META_KEY = "__visibleInCard";
 
 async function categoryOrderColumnExists() {
   try {
@@ -35,7 +36,8 @@ function withCategoryIconInI18n(
   i18n: Record<string, string> | null | undefined,
   iconImageUrl: string | null,
   cardImageUrl: string | null,
-  order?: number | null
+  order?: number | null,
+  visibleInCard?: boolean | null
 ) {
   const next = { ...(i18n ?? {}) } as Record<string, string>;
   if (iconImageUrl) next[CATEGORY_ICON_META_KEY] = iconImageUrl;
@@ -43,6 +45,7 @@ function withCategoryIconInI18n(
   if (cardImageUrl) next[CATEGORY_CARD_IMAGE_META_KEY] = cardImageUrl;
   else delete next[CATEGORY_CARD_IMAGE_META_KEY];
   if (Number.isFinite(Number(order))) next[CATEGORY_ORDER_META_KEY] = String(Number(order));
+  if (visibleInCard !== undefined && visibleInCard !== null) next[CATEGORY_VISIBLE_IN_CARD_META_KEY] = visibleInCard ? "true" : "false";
   return next;
 }
 
@@ -58,6 +61,13 @@ function readCategoryCardImageFromI18n(i18n: unknown) {
   const imageValue = (i18n as Record<string, unknown>)[CATEGORY_CARD_IMAGE_META_KEY];
   const image = String(imageValue ?? "").trim();
   return image || null;
+}
+
+function readCategoryVisibleInCardFromI18n(i18n: unknown, fallback = false) {
+  if (!i18n || typeof i18n !== "object") return fallback;
+  const raw = (i18n as Record<string, unknown>)[CATEGORY_VISIBLE_IN_CARD_META_KEY];
+  if (raw === undefined || raw === null || raw === "") return fallback;
+  return raw === true || String(raw).trim().toLowerCase() === "true";
 }
 
 async function resolveInheritedTaxonomyType(parentId: string | null, blockId: string | null, seen = new Set<string>()): Promise<string | null> {
@@ -89,6 +99,7 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
     blockId: string | null;
     isPublicVisible: boolean;
     isPrimaryCategory: boolean;
+    visibleInCard: boolean;
     iconImageUrl: string | null;
     cardImageUrl: string | null;
     order: number;
@@ -126,6 +137,10 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       : cardImageUrlInput;
   const isPrimaryCategory =
     body.isPrimaryCategory === undefined ? existingCategory.isPrimaryCategory === true : body.isPrimaryCategory === true;
+  const visibleInCard =
+    body.visibleInCard === undefined
+      ? readCategoryVisibleInCardFromI18n(existingCategory.descriptionI18n, isPrimaryCategory)
+      : body.visibleInCard === true;
   const orderValue = Number.isFinite(Number(body.order)) ? Number(body.order) : null;
 
   const updated = await prisma.category.update({
@@ -135,15 +150,17 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       descriptionI18n: body.descriptionI18n
         ? withCategoryIconInI18n(
             body.descriptionI18n,
-            isPrimaryCategory ? iconImageUrl : null,
-            isPrimaryCategory ? cardImageUrl : null,
-            orderValue
+            visibleInCard ? iconImageUrl : null,
+            visibleInCard ? cardImageUrl : null,
+            orderValue,
+            visibleInCard
           )
         : withCategoryIconInI18n(
             (existingCategory.descriptionI18n as Record<string, string> | null | undefined) ?? null,
-            isPrimaryCategory ? iconImageUrl : null,
-            isPrimaryCategory ? cardImageUrl : null,
-            orderValue
+            visibleInCard ? iconImageUrl : null,
+            visibleInCard ? cardImageUrl : null,
+            orderValue,
+            visibleInCard
           ),
       taxonomyType: resolvedTaxonomyType,
       parentId,

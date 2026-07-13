@@ -49,6 +49,7 @@ function resolveNextExpiry(input: {
   currentExpiryIso: string;
   paidAt: Date;
   targetPlan: "featured" | "monthly";
+  durationDays?: number;
   previousPlan: "basic_free" | "featured" | "monthly";
   requestKind: string;
   source: "checkout_return" | "webhook" | "recurring";
@@ -66,7 +67,8 @@ function resolveNextExpiry(input: {
     input.previousPlan === input.targetPlan &&
     hasFutureExpiry;
   const base = isSamePlanRenewal ? (currentExpiry as Date) : input.paidAt;
-  return input.targetPlan === "monthly" ? addUtcCalendarMonth(base) : addUtcDays(base, 120);
+  const durationDays = Math.max(1, Math.round(Number(input.durationDays ?? 120)));
+  return input.targetPlan === "monthly" ? addUtcCalendarMonth(base) : addUtcDays(base, durationDays);
 }
 
 type ServiceSchema = {
@@ -204,6 +206,7 @@ export async function applyResolvedTravelServicePayment(
       currentExpiryIso: String(current.expirationAt ?? current.featuredExpiresAt ?? ""),
       paidAt: paidAt ?? new Date(),
       targetPlan,
+      durationDays: Number(current.planDurationDays ?? 120),
       previousPlan: normalizePortalPlan(payment.previousPlan ?? current.publicationPlan),
       requestKind: String(payment.requestKind ?? current.requestKind ?? ""),
       source: options?.source ?? "webhook",
@@ -216,6 +219,7 @@ export async function applyResolvedTravelServicePayment(
       paymentReturnStatus: returnStatus,
       paymentType: isMonthlyPlan ? "monthly" : "one_time",
       planType: payment.planType,
+      planDurationDays: Number(current.planDurationDays ?? 120),
       publicationPlan: targetPlan,
       featuredPaidAt: (paidAt ?? new Date()).toISOString(),
       featuredExpiresAt: expiry.toISOString(),

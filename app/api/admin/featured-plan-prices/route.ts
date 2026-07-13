@@ -28,6 +28,12 @@ function normalizeCountryInput(value: string) {
   return raw;
 }
 
+function normalizeDurationDays(value: unknown) {
+  const parsed = Number(value ?? 120);
+  if (!Number.isFinite(parsed) || parsed < 1) return 120;
+  return Math.round(parsed);
+}
+
 export async function GET() {
   try {
     const items = await listFeaturedPlanPrices();
@@ -45,6 +51,7 @@ export async function POST(req: Request) {
     const planType = normalizePlanTypeInput(body?.planType ?? "featured_120d");
     const currency = normalizeCurrency(String(body?.currency ?? "USD"));
     const amount = Number(body?.amount ?? 0);
+    const durationDays = normalizeDurationDays(body?.durationDays);
     const isDefault = body?.isDefault === true || !country;
     const isActive = body?.isActive !== false;
 
@@ -60,10 +67,10 @@ export async function POST(req: Request) {
       `
         INSERT INTO featured_plan_prices (
           id, country, plan_type, currency, amount, checkout_url,
-          provider_mode, provider_resource_id, provider_checkout_url, provider_raw,
+          provider_mode, provider_resource_id, provider_checkout_url, provider_raw, duration_days,
           is_default, is_active, created_at, updated_at
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, NOW(), NOW())
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb, $11, $12, $13, NOW(), NOW())
       `,
       randomUUID(),
       country,
@@ -75,6 +82,7 @@ export async function POST(req: Request) {
       null,
       null,
       null,
+      durationDays,
       isDefault,
       isActive,
     );
@@ -97,6 +105,7 @@ export async function PUT(req: Request) {
     const planType = normalizePlanTypeInput(body?.planType ?? "featured_120d");
     const currency = normalizeCurrency(String(body?.currency ?? "USD"));
     const amount = Number(body?.amount ?? 0);
+    const durationDays = normalizeDurationDays(body?.durationDays);
     const isDefault = body?.isDefault === true || !country;
     const isActive = body?.isActive !== false;
 
@@ -120,10 +129,11 @@ export async function PUT(req: Request) {
             provider_resource_id = $7,
             provider_checkout_url = $8,
             provider_raw = $9::jsonb,
-            is_default = $10,
-            is_active = $11,
+            duration_days = $10,
+            is_default = $11,
+            is_active = $12,
             updated_at = NOW()
-        WHERE id = $12
+        WHERE id = $13
       `,
       country,
       planType,
@@ -134,6 +144,7 @@ export async function PUT(req: Request) {
       null,
       null,
       null,
+      durationDays,
       isDefault,
       isActive,
       id,

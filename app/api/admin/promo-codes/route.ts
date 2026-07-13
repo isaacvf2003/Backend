@@ -6,6 +6,12 @@ import { ensurePromoCodesTable, listPromoCodes, normalizePromoCode } from "@/app
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
+function parsePromoExpiresAt(value: unknown) {
+  const raw = String(value ?? "").trim();
+  if (!raw) return null;
+  return new Date(/^\d{4}-\d{2}-\d{2}$/.test(raw) ? `${raw}T00:00` : raw);
+}
+
 export async function GET() {
   try {
     const items = await listPromoCodes();
@@ -21,8 +27,7 @@ export async function POST(req: Request) {
     const body = await req.json();
     const code = normalizePromoCode(String(body?.code ?? ""));
     const discountPercent = Number(body?.discountPercent ?? 0);
-    const expiresAtRaw = String(body?.expiresAt ?? "").trim();
-    const expiresAt = expiresAtRaw ? new Date(expiresAtRaw) : null;
+    const expiresAt = parsePromoExpiresAt(body?.expiresAt);
     const maxUsesRaw = String(body?.maxUses ?? "").trim();
     const maxUses = maxUsesRaw ? Number(maxUsesRaw) : null;
     const scope = String(body?.scope ?? "all").trim().toLowerCase() === "partners" ? "partners" : "all";
@@ -73,8 +78,7 @@ export async function PUT(req: Request) {
 
     const code = normalizePromoCode(String(body?.code ?? ""));
     const discountPercent = Number(body?.discountPercent ?? 0);
-    const expiresAtRaw = String(body?.expiresAt ?? "").trim();
-    const expiresAt = expiresAtRaw ? new Date(expiresAtRaw) : null;
+    const expiresAt = parsePromoExpiresAt(body?.expiresAt);
     const maxUsesRaw = String(body?.maxUses ?? "").trim();
     const maxUses = maxUsesRaw ? Number(maxUsesRaw) : null;
     const scope = String(body?.scope ?? "all").trim().toLowerCase() === "partners" ? "partners" : "all";

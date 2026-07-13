@@ -88,9 +88,9 @@ function addUtcCalendarMonth(base: Date) {
   return new Date(Date.UTC(year, month + 1, targetDay, hour, minute, second, millisecond));
 }
 
-function approvalExpiryForPlan(plan: string, base: Date) {
+function approvalExpiryForPlan(plan: string, base: Date, durationDays = 120) {
   if (plan === "monthly") return addUtcCalendarMonth(base);
-  if (plan === "featured") return addUtcDays(base, 120);
+  if (plan === "featured") return addUtcDays(base, Math.max(1, Math.round(Number(durationDays || 120))));
   return addUtcDays(base, 60);
 }
 
@@ -470,7 +470,7 @@ export async function PUT(request: Request) {
       const currentExpiry = currentExpiryRaw ? new Date(currentExpiryRaw) : null;
       if (!currentExpiry || Number.isNaN(currentExpiry.getTime())) {
         const plan = String(extra.publicationPlan ?? "basic_free").toLowerCase();
-        const until = approvalExpiryForPlan(plan, new Date());
+        const until = approvalExpiryForPlan(plan, new Date(), Number(extra.planDurationDays ?? 120));
         extra.expirationAt = until.toISOString();
       }
     } else if (status === "rejected" && isMonthlyRequest) {
