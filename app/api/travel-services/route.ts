@@ -1,11 +1,13 @@
 import { prisma } from '@/app/lib/prisma'
 import { NextResponse } from 'next/server'
-import { sendNeedsInfoEmail, sendRejectedEmail, sendTravelServiceReceivedEmail, sendTravelServiceStatusEmail } from '@/app/api/_lib/adminMail';
+import { sendNeedsInfoEmail, sendPublicationChangeStatusEmail, sendRejectedEmail, sendTravelServiceReceivedEmail, sendTravelServiceStatusEmail } from '@/app/api/_lib/adminMail';
 import { getTravelServiceHistorySourceById, upsertDashboardServiceHistory } from '@/app/api/_lib/dashboardHistory';
 import { findPromoCodeByCode, normalizePromoCode, promoCodeStatus } from '@/app/api/_lib/promoCodes';
 import { createProviderPortalMagicLink, createProviderPortalResumeMagicLink, getFrontendBaseUrl, getProviderPortalProfileName } from '@/app/api/_lib/providerPortal';
 import { getLatestTravelServicePaymentByServiceId } from '@/app/api/_lib/travelServiceBilling';
 import { normalizeProviderPaymentStatusForService } from '@/app/api/_lib/travelServicePaymentFlow';
+import { ensureSameOriginRequest } from '@/app/api/_lib/auth';
+import { requireAdmin } from '@/app/api/_lib/guard';
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -63,6 +65,7 @@ function parseExtraData(value: unknown): Record<string, unknown> {
 function shouldExposeInAdmin(extra: Record<string, unknown>) {
   const adminArchived = extra.adminArchived === true || String(extra.adminArchivedAt ?? "").trim() !== "";
   if (adminArchived) return false;
+  if (String(extra.requestKind ?? "").trim().toLowerCase() === "edit_publication") return true;
   const plan = String(extra.publicationPlan ?? "basic_free").trim().toLowerCase();
   if (plan !== "featured" && plan !== "monthly") return true;
   const paymentStatus = String(extra.paymentStatus ?? "").trim().toLowerCase();
@@ -159,8 +162,226 @@ function shouldSendStatusEmail(params: {
   return true;
 }
 
+function text(value: unknown, max = 1000) {
+  return String(value ?? "").trim().slice(0, max);
+}
+
+function arrayOfText(value: unknown, maxItems = 40, maxLen = 140) {
+  if (!Array.isArray(value)) return [];
+  return value.map((entry) => text(entry, maxLen)).filter(Boolean).slice(0, maxItems);
+}
+
+function arrayOfObjects(value: unknown, maxItems = 20) {
+  if (!Array.isArray(value)) return [];
+  return value.filter((entry) => entry && typeof entry === "object" && !Array.isArray(entry)).slice(0, maxItems);
+}
+
+function normalizePublicationPlan(value: unknown, featured = false): "basic_free" | "featured" | "monthly" {
+  const raw = String(value ?? "").trim().toLowerCase();
+  if (raw === "monthly" || raw === "featured_monthly") return "monthly";
+  if (raw === "featured" || raw === "featured_120d") return "featured";
+  return featured ? "featured" : "basic_free";
+}
+
+function isPublicationLinkedReviewRequest(extra: Record<string, unknown>) {
+  const requestKind = String(extra.requestKind ?? "").trim().toLowerCase();
+  const hasSourcePublication = Boolean(text(extra.sourcePublicationId, 120));
+  return hasSourcePublication && (
+    requestKind === "edit_publication" ||
+    requestKind === "upgrade_featured_120d" ||
+    requestKind === "upgrade_featured_monthly"
+  );
+}
+
+function requestPlanFromExtra(extra: Record<string, unknown>, fallbackFeatured = false): "basic_free" | "featured" | "monthly" {
+  return normalizePublicationPlan(
+    extra.requestedPlan ?? extra.publicationPlan ?? extra.planType,
+    fallbackFeatured,
+  );
+}
+
+function textSection(title: string, value: unknown) {
+  const content = Array.isArray(value)
+    ? value.map((entry) => text(entry, 500)).filter(Boolean).join("\n")
+    : text(value, 700);
+  return content ? `${title}\n${content}` : "";
+}
+
+function buildPublicationDescriptionFromExtra(extra: Record<string, unknown>) {
+  return [
+    textSection("Descripcion general", extra.contanos ?? extra.description),
+    textSection("Incluye", extra.included),
+    textSection("No incluye", extra.notIncluded),
+    textSection("Condiciones o aclaraciones", extra.conditions ?? extra.requirements ?? extra.notes),
+  ].filter(Boolean).join("\n\n").slice(0, 4000);
+}
+
+async function applyPublicationChangeRequest(extra: Record<string, unknown>, serviceId: string, ownerEmail: string) {
+  const sourcePublicationId = text(extra.sourcePublicationId, 120);
+  if (!sourcePublicationId) return { applied: false, publicationTitle: "", publicationUrl: "" };
+
+  const rows = await prisma.$queryRawUnsafe<Array<Record<string, unknown>>>(
+    `
+      SELECT id, title, featured, fields, "descriptionI18n"
+      FROM publications
+      WHERE id = $1
+      LIMIT 1
+    `,
+    sourcePublicationId,
+  );
+  const publication = rows[0];
+  if (!publication) throw new Error("source publication not found");
+
+  const currentFields = publication.fields && typeof publication.fields === "object"
+    ? publication.fields as Record<string, unknown>
+    : parseExtraData(publication.fields);
+  const currentOwner = normalizeEmail(currentFields.providerEmail);
+  if (!currentOwner || currentOwner !== normalizeEmail(ownerEmail)) {
+    throw new Error("source publication owner mismatch");
+  }
+
+  const requestKind = String(extra.requestKind ?? "").trim().toLowerCase();
+  const isUpgradeRequest = requestKind === "upgrade_featured_120d" || requestKind === "upgrade_featured_monthly";
+  const planType = isUpgradeRequest
+    ? requestPlanFromExtra(extra, true)
+    : normalizePublicationPlan(
+        currentFields.publicationPlan ?? currentFields.requestedPlan ?? currentFields.planType,
+        Boolean(publication.featured),
+      );
+  const category = arrayOfText(extra.category, 12);
+  const typeProfile = arrayOfText(extra.typeProfile, 12);
+  const languages = arrayOfText(extra.languages, 20);
+  const socialLinksDetailed = arrayOfObjects(extra.socialLinksDetailed, 12).map((entry) => {
+    const item = entry as Record<string, unknown>;
+    return {
+      kind: text(item.kind, 40) || "web",
+      label: text(item.label, 80),
+      url: text(item.url, 700),
+    };
+  }).filter((entry) => entry.url);
+  const priceByCurrency = arrayOfObjects(extra.priceByCurrency, 8).map((entry) => {
+    const item = entry as Record<string, unknown>;
+    return {
+      currency: text(item.currency, 12).toUpperCase(),
+      amount: text(item.amount, 60),
+    };
+  }).filter((entry) => entry.currency || entry.amount);
+  const venues = arrayOfObjects(extra.venues, 8);
+  const description = buildPublicationDescriptionFromExtra(extra) || text(extra.contanos ?? extra.description, 500);
+  const locale = normalizeLocaleForMail(extra.locale);
+  const nowIso = new Date().toISOString();
+  const nextExpiration = isUpgradeRequest
+    ? approvalExpiryForPlan(planType, new Date(), Number(extra.planDurationDays ?? 120)).toISOString()
+    : "";
+  const basePatch: Record<string, unknown> = {
+    lastChangeRequestId: serviceId,
+    lastChangeApprovedAt: nowIso,
+    lastChangeLocale: locale,
+    needsAdminReview: true,
+    adminReviewReason: isUpgradeRequest
+      ? "upgrade_approved_review_before_publish"
+      : "change_approved_review_before_publish",
+    lastAdminReviewRequestId: serviceId,
+    lastAdminReviewApprovedAt: nowIso,
+    lastUpgradeRequestId: isUpgradeRequest ? serviceId : currentFields.lastUpgradeRequestId ?? null,
+    lastUpgradeApprovedAt: isUpgradeRequest ? nowIso : currentFields.lastUpgradeApprovedAt ?? null,
+    requestedPlan: planType === "monthly" ? "featured_monthly" : planType === "featured" ? "featured_120d" : "basic_free",
+    publicationPlan: planType,
+    planType,
+    publisherName: text(extra.name, 160) || currentFields.publisherName || null,
+    categorySelections: category,
+    subcategorySelections: category.slice(1),
+    typeProfile,
+    providerTypes: typeProfile,
+    isOfrezco: extra.isOfrezco === true,
+    isIntermediario: extra.isIntermediario === true,
+    travelDestinations: text(extra.destinationCountry ?? extra.country, 120)
+      ? [{ country: text(extra.destinationCountry ?? extra.country, 120), city: text(extra.city, 120) }]
+      : [],
+    headquarterLocations: venues.length ? venues : [{
+      country: text(extra.headquarterCountry ?? extra.destinationCountry, 120),
+      city: text(extra.headquarterCity ?? extra.city, 120),
+      mapUrl: text(extra.headquarterMapUrl ?? extra.destinationMapUrl, 700),
+    }].filter((entry) => entry.country || entry.city || entry.mapUrl),
+    receivingCountriesMode: text(extra.receivingCountriesMode, 20) === "only" ? "only" : "all",
+    receivingCountries: arrayOfText(extra.receivingCountries, 80),
+    priceByCurrency,
+    priceNegotiable: extra.priceNegotiable === true,
+    pricePeriod: text(extra.pricePeriod, 40) || "month",
+    socialLinksDetailed,
+  };
+
+  if (planType === "featured" || planType === "monthly") {
+    basePatch.providerLogo = text(extra.providerLogo, 900);
+    basePatch.providerLogoAsset = extra.providerLogoAsset && typeof extra.providerLogoAsset === "object" ? extra.providerLogoAsset : null;
+    basePatch.imageAssets = arrayOfObjects(extra.imageAssets, 5);
+    basePatch.included = text(extra.included, 500);
+    basePatch.notIncluded = text(extra.notIncluded, 500);
+  }
+
+  const currentI18n = publication.descriptionI18n && typeof publication.descriptionI18n === "object"
+    ? publication.descriptionI18n as Record<string, unknown>
+    : parseExtraData(publication.descriptionI18n);
+  const descriptionI18nPatch = description ? { ...currentI18n, [locale]: description, es: currentI18n.es ?? description } : currentI18n;
+  const images = planType === "featured" || planType === "monthly" ? arrayOfText(extra.images, 5, 900) : [];
+
+  await prisma.$executeRawUnsafe(
+    `
+      UPDATE publications
+      SET
+        status = 'draft',
+        featured = CASE WHEN $17::boolean THEN true ELSE featured END,
+        expiration = COALESCE($18::timestamp, expiration),
+        description = COALESCE(NULLIF($2, ''), description),
+        "descriptionI18n" = $3::jsonb,
+        category = COALESCE(NULLIF($4, ''), category),
+        subcategory = COALESCE(NULLIF($5, ''), subcategory),
+        "publisherName" = COALESCE(NULLIF($6, ''), "publisherName"),
+        country = COALESCE(NULLIF($7, ''), country),
+        "headquarterCountry" = COALESCE(NULLIF($8, ''), "headquarterCountry"),
+        city = COALESCE(NULLIF($9, ''), city),
+        price = COALESCE(NULLIF($10, ''), price),
+        currency = COALESCE(NULLIF($11, ''), currency),
+        languages = CASE WHEN $12::jsonb = '[]'::jsonb THEN languages ELSE $12::jsonb END,
+        images = CASE WHEN $13::jsonb = '[]'::jsonb THEN images ELSE $13::jsonb END,
+        website = COALESCE(NULLIF($14, ''), website),
+        "socialLinks" = CASE WHEN $15::jsonb = '[]'::jsonb THEN "socialLinks" ELSE $15::jsonb END,
+        fields = COALESCE(fields, '{}'::jsonb) || $16::jsonb,
+        ${q("updatedAt")} = NOW()
+      WHERE id = $1
+    `,
+    sourcePublicationId,
+    description,
+    JSON.stringify(descriptionI18nPatch),
+    String(category[0] ?? ""),
+    String(category[1] ?? ""),
+    text(extra.name, 160),
+    text(extra.destinationCountry ?? extra.country, 120),
+    text(extra.headquarterCountry ?? extra.destinationCountry, 120),
+    text(extra.headquarterCity ?? extra.city, 120),
+    text(extra.price, 60),
+    text(extra.currency, 12).toUpperCase(),
+    JSON.stringify(languages),
+    JSON.stringify(images),
+    text(extra.website, 700),
+    JSON.stringify(socialLinksDetailed.map((entry) => entry.url)),
+    JSON.stringify(basePatch),
+    planType === "featured" || planType === "monthly",
+    nextExpiration || null,
+  );
+
+  return {
+    applied: true,
+    publicationTitle: text(publication.title, 220),
+    publicationUrl: `${getFrontendBaseUrl()}/publicacion/${encodeURIComponent(sourcePublicationId)}`,
+  };
+}
+
 export async function GET() {
   try {
+    const guard = await requireAdmin();
+    if (guard.error) return guard.error;
+
     const schema = await detectServiceSchema();
     const rows = await prisma.$queryRawUnsafe<Array<Record<string, unknown>>>(`
       SELECT
@@ -431,6 +652,14 @@ export async function POST(request: Request) {
 
 export async function PUT(request: Request) {
   try {
+    try {
+      await ensureSameOriginRequest();
+    } catch {
+      return NextResponse.json({ ok: false, error: "Origen no autorizado." }, { status: 403 });
+    }
+    const guard = await requireAdmin();
+    if (guard.error) return guard.error;
+
     const body = await request.json();
     const id = String(body?.id ?? "").trim();
     const status = normalizePersistedTravelServiceStatus(String(body?.status ?? ""));
@@ -480,6 +709,13 @@ export async function PUT(request: Request) {
       extra.monthlySubscriptionCancelledAt = nowIso;
       extra.monthlySubscriptionCancelReason = "admin_rejected";
       extra.monthlySubscriptionCancelSource = "admin_review";
+    }
+
+    const isPublicationChangeRequest = isPublicationLinkedReviewRequest(extra);
+    let publicationChangeResult: { applied: boolean; publicationTitle: string; publicationUrl: string } | null = null;
+    if (isPublicationChangeRequest && ["aprobado", "approved", "accepted"].includes(status)) {
+      const ownerEmail = resolvePortalOwnerEmail(extra, target.email);
+      publicationChangeResult = await applyPublicationChangeRequest(extra, id, ownerEmail);
     }
 
     await prisma.$executeRawUnsafe(`
@@ -551,6 +787,52 @@ export async function PUT(request: Request) {
 
       if (!recipientEmail) {
         console.warn("[travel-services] Estado guardado sin email de destinatario", { id, status });
+      } else if (isPublicationChangeRequest) {
+        try {
+          if (["aprobado", "approved", "accepted"].includes(status)) {
+            await sendPublicationChangeStatusEmail({
+              email: recipientEmail,
+              status: "aprobado",
+              locale,
+              recipientName,
+              publicationTitle: publicationChangeResult?.publicationTitle || String(extra.publicationTitle ?? ""),
+              publicationUrl: publicationChangeResult?.publicationUrl || (
+                String(extra.sourcePublicationId ?? "").trim()
+                  ? `${getFrontendBaseUrl()}/publicacion/${encodeURIComponent(String(extra.sourcePublicationId ?? "").trim())}`
+                  : undefined
+              ),
+            });
+          } else if (status === "needs_info") {
+            const magicLink = await createProviderPortalResumeMagicLink({
+              email: recipientEmail,
+              submissionId: id,
+            });
+            if (!magicLink.link) {
+              console.warn("[travel-services] No se pudo generar magic link para edit needs_info", { id, email: recipientEmail, throttled: magicLink.throttled });
+            } else {
+              await sendPublicationChangeStatusEmail({
+                email: recipientEmail,
+                status: "falta info",
+                locale,
+                recipientName,
+                publicationTitle: String(extra.publicationTitle ?? ""),
+                resumeUrl: magicLink.link,
+                statusReason: reason,
+              });
+            }
+          } else if (status === "rejected") {
+            await sendPublicationChangeStatusEmail({
+              email: recipientEmail,
+              status: "rechazado",
+              locale,
+              recipientName,
+              publicationTitle: String(extra.publicationTitle ?? ""),
+              statusReason: reason,
+            });
+          }
+        } catch (mailError) {
+          console.warn("[travel-services] Fallo envio email edit_publication", { id, email: recipientEmail, error: mailError instanceof Error ? mailError.message : "unknown" });
+        }
       } else if (["aprobado", "approved", "accepted"].includes(status)) {
         try {
           const basePanelUrl = `${getFrontendBaseUrl()}/panel-oferente`;
@@ -612,6 +894,14 @@ export async function PUT(request: Request) {
 
 export async function DELETE(request: Request) {
   try {
+    try {
+      await ensureSameOriginRequest();
+    } catch {
+      return NextResponse.json({ ok: false, error: "Origen no autorizado." }, { status: 403 });
+    }
+    const guard = await requireAdmin();
+    if (guard.error) return guard.error;
+
     const { searchParams } = new URL(request.url);
     const id = String(searchParams.get("id") ?? "").trim();
     if (!id) return NextResponse.json({ ok: false, error: "id is required" }, { status: 400 });
