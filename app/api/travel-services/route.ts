@@ -208,12 +208,22 @@ function textSection(title: string, value: unknown) {
 }
 
 function buildPublicationDescriptionFromExtra(extra: Record<string, unknown>) {
+  const planType = requestPlanFromExtra(extra);
+  const isPaidPlan = planType === "featured" || planType === "monthly";
   return [
     textSection("Descripcion general", extra.contanos ?? extra.description),
-    textSection("Incluye", extra.included),
-    textSection("No incluye", extra.notIncluded),
-    textSection("Condiciones o aclaraciones", extra.conditions ?? extra.requirements ?? extra.notes),
+    isPaidPlan ? textSection("Incluye", extra.included) : "",
+    isPaidPlan ? textSection("No incluye", extra.notIncluded) : "",
   ].filter(Boolean).join("\n\n").slice(0, 4000);
+}
+
+function socialLinksRecordFromDetailed(links: Array<{ kind: string; url: string }>) {
+  return links.reduce<Record<string, string>>((acc, entry) => {
+    const kind = text(entry.kind, 40) || "web";
+    const url = text(entry.url, 700);
+    if (kind && url && !acc[kind]) acc[kind] = url;
+    return acc;
+  }, {});
 }
 
 async function applyPublicationChangeRequest(extra: Record<string, unknown>, serviceId: string, ownerEmail: string) {
@@ -268,6 +278,7 @@ async function applyPublicationChangeRequest(extra: Record<string, unknown>, ser
   }).filter((entry) => entry.currency || entry.amount);
   const venues = arrayOfObjects(extra.venues, 8);
   const description = buildPublicationDescriptionFromExtra(extra) || text(extra.contanos ?? extra.description, 500);
+  const socialLinksRecord = socialLinksRecordFromDetailed(socialLinksDetailed);
   const locale = normalizeLocaleForMail(extra.locale);
   const nowIso = new Date().toISOString();
   const nextExpiration = isUpgradeRequest
@@ -309,6 +320,23 @@ async function applyPublicationChangeRequest(extra: Record<string, unknown>, ser
     priceNegotiable: extra.priceNegotiable === true,
     pricePeriod: text(extra.pricePeriod, 40) || "month",
     socialLinksDetailed,
+    socialLinks: socialLinksRecord,
+    lastAppliedProviderRequest: {
+      id: serviceId,
+      requestKind,
+      appliedAt: nowIso,
+      planType,
+      description,
+      included: text(extra.included, 500),
+      notIncluded: text(extra.notIncluded, 500),
+      socialLinksDetailed,
+      priceByCurrency,
+      images: arrayOfText(extra.images, 5, 900),
+      imageAssets: arrayOfObjects(extra.imageAssets, 5),
+      providerLogo: text(extra.providerLogo, 900),
+      providerLogoAsset: extra.providerLogoAsset && typeof extra.providerLogoAsset === "object" ? extra.providerLogoAsset : null,
+      languages,
+    },
   };
 
   if (planType === "featured" || planType === "monthly") {
@@ -370,7 +398,7 @@ async function applyPublicationChangeRequest(extra: Record<string, unknown>, ser
     JSON.stringify(languages),
     JSON.stringify(images),
     text(extra.website, 700),
-    JSON.stringify(socialLinksDetailed.map((entry) => entry.url)),
+    JSON.stringify(Object.keys(socialLinksRecord).length ? socialLinksRecord : []),
     JSON.stringify(basePatch),
     planType === "featured" || planType === "monthly",
     nextExpiration || null,
@@ -448,6 +476,7 @@ export async function GET() {
         whatsappLink: String(extra.whatsappLink ?? ''),
         travelerContactLink: String(extra.travelerContactLink ?? ''),
         socialLinks: extra.socialLinks ?? [],
+        socialLinksDetailed: extra.socialLinksDetailed ?? [],
         price: String(extra.price ?? ''),
         currency: String(extra.currency ?? ''),
         priceByCurrency: extra.priceByCurrency ?? [],
@@ -562,6 +591,7 @@ export async function POST(request: Request) {
       whatsappLink: body.whatsappLink ?? "",
       travelerContactLink: body.travelerContactLink ?? "",
       socialLinks: body.socialLinks ?? [],
+      socialLinksDetailed: body.socialLinksDetailed ?? [],
       price: body.price ?? "",
       currency: body.currency ?? "",
       priceByCurrency: body.priceByCurrency ?? [],
