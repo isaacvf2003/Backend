@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/app/lib/prisma";
 import { ensureSameOriginRequest, hashPassword, hashResetCode, isAllowedAdminEmail } from "@/app/api/_lib/auth";
+import { consumeAdminCode, findValidAdminCode } from "@/app/api/_lib/adminCodes";
 
 const BodySchema = z.object({
   email: z.string().email(),
@@ -24,35 +25,26 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: "Codigo o correo invalido." }, { status: 400 });
     }
 
-    const resetCode = await prisma.adminPasswordResetCode.findFirst({
-      where: {
-        adminId: admin.id,
-        codeHash: hashResetCode(code),
-        consumedAt: null,
-        expiresAt: { gt: new Date() },
-      },
-      orderBy: { createdAt: "desc" },
+    const resetCode = await findValidAdminCode({
+      adminId: admin.id,
+      codeHash: hashResetCode(code),
     });
 
     if (!resetCode) {
       return NextResponse.json({ ok: false, error: "Codigo o correo invalido." }, { status: 400 });
     }
 
-    await prisma.$transaction([
-      prisma.admin.update({
-        where: { id: admin.id },
-        data: { passwordHash: await hashPassword(password) },
-      }),
-      prisma.adminPasswordResetCode.update({
-        where: { id: resetCode.id },
-        data: { consumedAt: new Date() },
-      }),
-    ]);
+    await prisma.admin.update({
+      where: { id: admin.id },
+      data: { passwordHash: await hashPassword(password) },
+    });
+    await consumeAdminCode(resetCode.id);
 
     return NextResponse.json({ ok: true, message: "Contrasena actualizada correctamente." });
   } catch (error: any) {
+    console.error("[admin-reset-password] Reset failed", error);
     return NextResponse.json(
-      { ok: false, error: error?.message ?? "No se pudo cambiar la contrasena." },
+      { ok: false, error: "No se pudo cambiar la contrasena." },
       { status: 400 }
     );
   }

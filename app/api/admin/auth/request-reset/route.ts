@@ -9,6 +9,7 @@ import {
   hashResetCode,
   isAllowedAdminEmail,
 } from "@/app/api/_lib/auth";
+import { consumeActiveAdminCodes, createAdminCode } from "@/app/api/_lib/adminCodes";
 import { sendAdminPasswordResetCode } from "@/app/api/_lib/adminMail";
 
 const BodySchema = z.object({
@@ -37,22 +38,8 @@ export async function POST(req: Request) {
     const codeHash = hashResetCode(code);
     const expiresAt = getPasswordResetExpiry();
 
-    await prisma.$transaction([
-      prisma.adminPasswordResetCode.updateMany({
-        where: {
-          adminId: admin.id,
-          consumedAt: null,
-        },
-        data: { consumedAt: new Date() },
-      }),
-      prisma.adminPasswordResetCode.create({
-        data: {
-          adminId: admin.id,
-          codeHash,
-          expiresAt,
-        },
-      }),
-    ]);
+    await consumeActiveAdminCodes(admin.id);
+    await createAdminCode({ adminId: admin.id, codeHash, expiresAt });
 
     await sendAdminPasswordResetCode({ email: admin.email, code });
 
@@ -61,8 +48,9 @@ export async function POST(req: Request) {
       message: `Te enviamos un codigo al correo. Vence en ${getPasswordResetWindowMinutes()} minutos.`,
     });
   } catch (error: any) {
+    console.error("[admin-request-reset] Request failed", error);
     return NextResponse.json(
-      { ok: false, error: error?.message ?? "No se pudo enviar el codigo." },
+      { ok: false, error: "No se pudo enviar el codigo." },
       { status: 400 }
     );
   }

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/app/lib/prisma";
 import { ensureSameOriginRequest, hashResetCode, isAllowedAdminEmail, setAdminCookie, verifyAdminLoginOtpToken } from "@/app/api/_lib/auth";
+import { consumeActiveAdminCodes, consumeAdminCode, findValidAdminCode } from "@/app/api/_lib/adminCodes";
 
 const BodySchema = z.object({
   otpToken: z.string().min(20),
@@ -27,40 +28,25 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: "Codigo invalido." }, { status: 400 });
     }
 
-    const otp = await prisma.adminPasswordResetCode.findFirst({
-      where: {
-        adminId: admin.id,
-        codeHash: hashResetCode(code),
-        consumedAt: null,
-        expiresAt: { gt: new Date() },
-      },
-      orderBy: { createdAt: "desc" },
+    const otp = await findValidAdminCode({
+      adminId: admin.id,
+      codeHash: hashResetCode(code),
     });
 
     if (!otp) {
       return NextResponse.json({ ok: false, error: "Codigo invalido o vencido." }, { status: 400 });
     }
 
-    await prisma.$transaction([
-      prisma.adminPasswordResetCode.update({
-        where: { id: otp.id },
-        data: { consumedAt: new Date() },
-      }),
-      prisma.adminPasswordResetCode.updateMany({
-        where: {
-          adminId: admin.id,
-          consumedAt: null,
-        },
-        data: { consumedAt: new Date() },
-      }),
-    ]);
+    await consumeAdminCode(otp.id);
+    await consumeActiveAdminCodes(admin.id);
 
     await setAdminCookie({ adminId: admin.id, email: admin.email, role: admin.role });
 
     return NextResponse.json({ ok: true, admin: { id: admin.id, email: admin.email, role: admin.role } });
   } catch (error) {
+    console.error("[admin-verify-otp] Verification failed", error);
     return NextResponse.json(
-      { ok: false, error: error instanceof Error ? error.message : "No se pudo verificar el codigo." },
+      { ok: false, error: "No se pudo verificar el codigo." },
       { status: 400 },
     );
   }

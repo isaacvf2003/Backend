@@ -9,6 +9,7 @@ import {
   isAllowedAdminEmail,
   verifyPassword,
 } from "@/app/api/_lib/auth";
+import { consumeActiveAdminCodes, createAdminCode } from "@/app/api/_lib/adminCodes";
 import { sendAdminLoginOtpCode } from "@/app/api/_lib/adminMail";
 import { z } from "zod";
 
@@ -55,22 +56,12 @@ export async function POST(req: Request) {
     const code = createPasswordResetCode();
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
 
-    await prisma.$transaction([
-      prisma.adminPasswordResetCode.updateMany({
-        where: {
-          adminId: admin.id,
-          consumedAt: null,
-        },
-        data: { consumedAt: new Date() },
-      }),
-      prisma.adminPasswordResetCode.create({
-        data: {
-          adminId: admin.id,
-          codeHash: hashResetCode(code),
-          expiresAt,
-        },
-      }),
-    ]);
+    await consumeActiveAdminCodes(admin.id);
+    await createAdminCode({
+      adminId: admin.id,
+      codeHash: hashResetCode(code),
+      expiresAt,
+    });
 
     await sendAdminLoginOtpCode({ email: admin.email, code });
 
@@ -83,8 +74,9 @@ export async function POST(req: Request) {
       message: "Te enviamos un codigo al correo admin. Vence en 10 minutos.",
     });
   } catch (err: unknown) {
+    console.error("[admin-login] Login failed", err);
     return NextResponse.json(
-      { error: "Login failed", message: err instanceof Error ? err.message : "Unknown error" },
+      { error: "No se pudo iniciar sesion. Intenta nuevamente." },
       { status: 400 }
     );
   }
