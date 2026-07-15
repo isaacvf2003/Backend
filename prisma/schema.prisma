@@ -16,8 +16,22 @@ model Admin {
   role         String   @default("admin")
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
+  passwordResetCodes AdminPasswordResetCode[]
 
   @@map("admins")
+}
+
+model AdminPasswordResetCode {
+  id         String    @id
+  adminId    String
+  codeHash   String
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+  admin      Admin     @relation(fields: [adminId], references: [id], onDelete: Cascade)
+
+  @@index([adminId, expiresAt])
+  @@map("admin_password_reset_codes")
 }
 
 model Emails {
