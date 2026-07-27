@@ -452,6 +452,18 @@ async function applyPublicationChangeRequest(extra: Record<string, unknown>, ser
     : currentI18n;
   const images = planType === "featured" || planType === "monthly" ? arrayOfText(extra.images, 5, 900) : [];
 
+  const publicationTitleVal = text(extra.publicationTitle, 220);
+  const currentTitleI18n = publication.titleI18n && typeof publication.titleI18n === "object"
+    ? publication.titleI18n as Record<string, unknown>
+    : parseExtraData(publication.titleI18n);
+  const titleI18nPatch = publicationTitleVal
+    ? {
+        ...currentTitleI18n,
+        [locale]: publicationTitleVal,
+        es: locale === "es" || !currentTitleI18n.es ? publicationTitleVal : currentTitleI18n.es,
+      }
+    : currentTitleI18n;
+
   await prisma.$executeRawUnsafe(
     `
       UPDATE publications
@@ -473,6 +485,8 @@ async function applyPublicationChangeRequest(extra: Record<string, unknown>, ser
         images = CASE WHEN $13::jsonb = '[]'::jsonb THEN images ELSE $13::jsonb END,
         website = COALESCE(NULLIF($14, ''), website),
         "socialLinks" = CASE WHEN $15::jsonb = '[]'::jsonb THEN "socialLinks" ELSE $15::jsonb END,
+        title = COALESCE(NULLIF($19, ''), title),
+        "titleI18n" = $20::jsonb,
         fields = COALESCE(fields, '{}'::jsonb) || $16::jsonb,
         ${q("updatedAt")} = NOW()
       WHERE id = $1
@@ -495,6 +509,8 @@ async function applyPublicationChangeRequest(extra: Record<string, unknown>, ser
     JSON.stringify(basePatch),
     planType === "featured" || planType === "monthly",
     nextExpiration || null,
+    publicationTitleVal,
+    JSON.stringify(titleI18nPatch),
   );
 
   return {
@@ -660,6 +676,7 @@ export async function POST(request: Request) {
     const typeProfileSqlValue = schema.typeProfileIsJson ? "CAST($4 AS jsonb)" : "$4";
 
     const extraData = {
+      publicationTitle: body.publicationTitle ?? "",
       name: body.name ?? "",
       phone: body.phone ?? "",
       city: body.city ?? "",

@@ -114,6 +114,7 @@ function sanitizePublicationChange(body: Record<string, unknown>, planType: "bas
   const safe: Record<string, unknown> = {
     requestKind: "edit_publication",
     status: "pendiente",
+    publicationTitle: text(body.publicationTitle, 220),
     name: text(body.name, 160),
     typeProfile,
     category,
