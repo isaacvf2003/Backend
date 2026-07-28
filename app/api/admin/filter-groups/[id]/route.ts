@@ -12,15 +12,25 @@ export async function PATCH(req: Request, { params }: Params) {
     imageUrl: string | null;
     isProfileBlock: boolean;
     isPublicVisible: boolean;
+    visibleInCard: boolean;
     type: "multi" | "single" | "range";
     order: number;
   }>;
+
+  // Persist block-level visibleInCard inside labelI18n as a meta key.
+  let mergedLabelI18n = body.labelI18n ?? undefined;
+  if (body.visibleInCard !== undefined) {
+    const existing = await prisma.filterGroup.findUnique({ where: { id: params.id }, select: { labelI18n: true } });
+    const base = (typeof existing?.labelI18n === "object" && existing.labelI18n !== null ? existing.labelI18n : {}) as Record<string, string>;
+    const next = { ...base, ...(mergedLabelI18n ?? {}), __visibleInCard: body.visibleInCard ? "true" : "false" };
+    mergedLabelI18n = next;
+  }
 
   const updated = await prisma.filterGroup.update({
     where: { id: params.id },
     data: {
       label: body.label,
-      labelI18n: body.labelI18n ?? undefined,
+      labelI18n: mergedLabelI18n,
       taxonomyType: body.taxonomyType,
       imageUrl: body.imageUrl ?? undefined,
       isProfileBlock: body.isProfileBlock,

@@ -11,9 +11,14 @@ function normalizeTaxonomyType(input: unknown) {
 
 export async function GET() {
   await ensurePriceBlock();
-  const groups = await prisma.filterGroup.findMany({
+  const rawGroups = await prisma.filterGroup.findMany({
     include: { options: true },
     orderBy: [{ order: "asc" }, { label: "asc" }],
+  });
+  const groups = rawGroups.map((group) => {
+    const meta = (typeof group.labelI18n === "object" && group.labelI18n !== null ? group.labelI18n : {}) as Record<string, unknown>;
+    const visibleInCard = meta.__visibleInCard === "true" || meta.__visibleInCard === true;
+    return { ...group, visibleInCard };
   });
   return NextResponse.json({ ok: true, groups });
 }
