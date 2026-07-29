@@ -143,10 +143,7 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       : cardImageUrlInput;
   const isPrimaryCategory =
     body.isPrimaryCategory === undefined ? existingCategory.isPrimaryCategory === true : body.isPrimaryCategory === true;
-  const visibleInCard =
-    body.visibleInCard === undefined
-      ? readCategoryVisibleInCardFromI18n(existingCategory.descriptionI18n, isPrimaryCategory)
-      : body.visibleInCard === true;
+  const visibleInCard = isPrimaryCategory;
   const orderValue = Number.isFinite(Number(body.order)) ? Number(body.order) : null;
 
   const updated = await prisma.category.update({

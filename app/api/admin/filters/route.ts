@@ -58,11 +58,17 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: false, error: "Key already exists" }, { status: 400 });
     }
 
+    const visibleInCard = body.visibleInCard === true;
+    const finalLabelI18n = {
+      ...(labelI18n ?? { es: label }),
+      __visibleInCard: visibleInCard ? "true" : "false",
+    };
+
     const created = await prisma.filterGroup.create({
       data: {
         key,
         label,
-        labelI18n: labelI18n ?? { es: label },
+        labelI18n: finalLabelI18n,
         type,
         taxonomyType,
         isProfileBlock,

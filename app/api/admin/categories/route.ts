@@ -135,17 +135,44 @@ export async function GET() {
     const { error } = await requireAdmin();
     if (error) return error;
 
-    const [items, orderMap] = await Promise.all([
+    const [items, orderMap, filterGroups] = await Promise.all([
       prisma.category.findMany({ orderBy: [{ blockId: "asc" }, { parentId: "asc" }, { description: "asc" }] }),
       readCategoryOrderMap(),
+      prisma.filterGroup.findMany({ select: { id: true, labelI18n: true } }),
     ]);
-    const sorted = sortCategoriesWithOrder(items, orderMap).map((item) => ({
-      ...item,
-      order: orderMap?.get(item.id) ?? readCategoryOrderFromI18n(item.descriptionI18n),
-      iconImageUrl: readCategoryIconFromI18n(item.descriptionI18n),
-      cardImageUrl: readCategoryCardImageFromI18n(item.descriptionI18n),
-      visibleInCard: readCategoryVisibleInCardFromI18n(item.descriptionI18n, item.isPrimaryCategory === true),
-    }));
+
+    const blockVisibleInCardMap = new Map<string, boolean>();
+    filterGroups.forEach((group) => {
+      const meta = (typeof group.labelI18n === "object" && group.labelI18n !== null ? group.labelI18n : {}) as Record<string, unknown>;
+      const visibleInCard = meta.__visibleInCard === "true" || meta.__visibleInCard === true;
+      blockVisibleInCardMap.set(group.id, visibleInCard);
+    });
+
+    const categoryById = new Map<string, typeof items[0]>();
+    items.forEach((cat) => categoryById.set(cat.id, cat));
+
+    const getEffectiveBlockId = (catId: string, seen = new Set<string>()): string | null => {
+      if (seen.has(catId)) return null;
+      seen.add(catId);
+      const cat = categoryById.get(catId);
+      if (!cat) return null;
+      if (cat.blockId) return cat.blockId;
+      if (cat.parentId) return getEffectiveBlockId(cat.parentId, seen);
+      return null;
+    };
+
+    const sorted = sortCategoriesWithOrder(items, orderMap).map((item) => {
+      const effectiveBlockId = getEffectiveBlockId(item.id);
+      const isBlockVisible = effectiveBlockId ? blockVisibleInCardMap.get(effectiveBlockId) === true : false;
+      const visibleInCard = isBlockVisible || item.isPrimaryCategory === true;
+      return {
+        ...item,
+        order: orderMap?.get(item.id) ?? readCategoryOrderFromI18n(item.descriptionI18n),
+        iconImageUrl: readCategoryIconFromI18n(item.descriptionI18n),
+        cardImageUrl: readCategoryCardImageFromI18n(item.descriptionI18n),
+        visibleInCard,
+      };
+    });
     return NextResponse.json({ ok: true, items: sorted });
   } catch (e: any) {
     return NextResponse.json(
@@ -180,7 +207,7 @@ export async function POST(req: Request) {
         : blockIdRaw.toString();
     const isPublicVisible = body?.isPublicVisible !== false;
     const isPrimaryCategory = body?.isPrimaryCategory === true;
-    const visibleInCard = body?.visibleInCard === undefined ? isPrimaryCategory : body?.visibleInCard === true;
+    const visibleInCard = isPrimaryCategory;
     const iconImageUrl = String(body?.iconImageUrl ?? "").trim() || null;
     const cardImageUrl = String(body?.cardImageUrl ?? "").trim() || null;
 
