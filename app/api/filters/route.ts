@@ -25,7 +25,10 @@ export async function GET() {
   });
 
   const normalized = groups.map((g) => {
-    if (g.key !== "price") return g;
+    const meta = (typeof g.labelI18n === "object" && g.labelI18n !== null ? g.labelI18n : {}) as Record<string, unknown>;
+    const visibleInCard = meta.__visibleInCard === "true" || meta.__visibleInCard === true;
+    const baseGroup = { ...g, visibleInCard };
+    if (g.key !== "price") return baseGroup;
 
     const mandatoryPresets = [
       { value: "150000-250000", label: "ARS 150.000 - 250.000", order: 10 },
@@ -58,7 +61,7 @@ export async function GET() {
     const min = ranges.length ? Math.min(...ranges.map((r) => r.min)) : 0;
     const max = ranges.length ? Math.max(...ranges.map((r) => r.max)) : 1000000;
 
-    return { ...g, options: mergedOptions, min, max };
+    return { ...baseGroup, options: mergedOptions, min, max };
   });
 
   return NextResponse.json({ ok: true, groups: normalized });
