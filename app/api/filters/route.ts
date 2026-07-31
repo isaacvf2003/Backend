@@ -64,5 +64,9 @@ export async function GET() {
     return { ...baseGroup, options: mergedOptions, min, max };
   });
 
-  return NextResponse.json({ ok: true, groups: normalized });
+  return NextResponse.json({ ok: true, groups: normalized }, {
+    headers: {
+      "Cache-Control": "public, max-age=60, s-maxage=60, stale-while-revalidate=30",
+    },
+  });
 }

@@ -80,12 +80,34 @@ function withCategoryIconInI18n(
   return next;
 }
 export async function GET() {
-  const [items, orderMap] = await Promise.all([
+  const [items, orderMap, filterGroups] = await Promise.all([
     prisma.category.findMany({
       orderBy: [{ blockId: "asc" }, { parentId: "asc" }, { description: "asc" }],
     }),
     readCategoryOrderMap(),
+    prisma.filterGroup.findMany({ select: { id: true, labelI18n: true } }),
   ]);
+
+  const blockVisibleInCardMap = new Map<string, boolean>();
+  filterGroups.forEach((group) => {
+    const meta = (typeof group.labelI18n === "object" && group.labelI18n !== null ? group.labelI18n : {}) as Record<string, unknown>;
+    const visibleInCard = meta.__visibleInCard === "true" || meta.__visibleInCard === true;
+    blockVisibleInCardMap.set(group.id, visibleInCard);
+  });
+
+  const categoryById = new Map<string, typeof items[0]>();
+  items.forEach((cat) => categoryById.set(cat.id, cat));
+
+  const getEffectiveBlockId = (catId: string, seen = new Set<string>()): string | null => {
+    if (seen.has(catId)) return null;
+    seen.add(catId);
+    const cat = categoryById.get(catId);
+    if (!cat) return null;
+    if (cat.blockId) return cat.blockId;
+    if (cat.parentId) return getEffectiveBlockId(cat.parentId, seen);
+    return null;
+  };
+
   const sorted = [...items]
     .sort((a, b) => {
       const blockCompare = String(a.blockId ?? "").localeCompare(String(b.blockId ?? ""));
@@ -96,13 +118,18 @@ export async function GET() {
       if (orderCompare !== 0) return orderCompare;
       return (a.description || "").localeCompare(b.description || "");
     })
-    .map((item) => ({
-      ...item,
-      order: orderMap?.get(item.id) ?? readCategoryOrderFromI18n(item.descriptionI18n),
-      iconImageUrl: readCategoryIconFromI18n(item.descriptionI18n),
-      cardImageUrl: readCategoryCardImageFromI18n(item.descriptionI18n),
-      visibleInCard: readCategoryVisibleInCardFromI18n(item.descriptionI18n, item.isPrimaryCategory === true),
-    }));
+    .map((item) => {
+      const effectiveBlockId = getEffectiveBlockId(item.id);
+      const isBlockVisible = effectiveBlockId ? blockVisibleInCardMap.get(effectiveBlockId) === true : false;
+      const visibleInCard = isBlockVisible || item.isPrimaryCategory === true;
+      return {
+        ...item,
+        order: orderMap?.get(item.id) ?? readCategoryOrderFromI18n(item.descriptionI18n),
+        iconImageUrl: readCategoryIconFromI18n(item.descriptionI18n),
+        cardImageUrl: readCategoryCardImageFromI18n(item.descriptionI18n),
+        visibleInCard,
+      };
+    });
 
   const byId = new Map<string, any>();
   const roots: any[] = [];
@@ -114,7 +141,11 @@ export async function GET() {
     else roots.push(node);
   }
 
-  return NextResponse.json({ items: sorted, tree: roots });
+  return NextResponse.json({ items: sorted, tree: roots }, {
+    headers: {
+      "Cache-Control": "public, max-age=60, s-maxage=60, stale-while-revalidate=30",
+    },
+  });
 }
 
 export async function POST(req: Request) {
@@ -125,7 +156,7 @@ export async function POST(req: Request) {
   const parentId = body?.parentId ? String(body.parentId) : null;
   const isPublicVisible = body?.isPublicVisible !== false;
   const isPrimaryCategory = body?.isPrimaryCategory === true;
-  const visibleInCard = body?.visibleInCard === undefined ? isPrimaryCategory : body?.visibleInCard === true;
+  const visibleInCard = isPrimaryCategory;
   const iconImageUrl = String(body?.iconImageUrl ?? "").trim() || null;
   const cardImageUrl = String(body?.cardImageUrl ?? "").trim() || null;
 

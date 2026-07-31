@@ -68,9 +68,17 @@ export async function GET() {
       throw new Error("apicountries returned no usable countries");
     }
 
-    return NextResponse.json({ ok: true, items, source: "apicountries" });
+    return NextResponse.json({ ok: true, items, source: "apicountries" }, {
+      headers: {
+        "Cache-Control": "public, max-age=3600, s-maxage=3600, stale-while-revalidate=1800",
+      },
+    });
   } catch (error) {
     console.error("[api/countries] Falling back to bundled country list", error);
-    return NextResponse.json({ ok: true, items: buildFallbackCountries(), fallback: true });
+    return NextResponse.json({ ok: true, items: buildFallbackCountries(), fallback: true }, {
+      headers: {
+        "Cache-Control": "public, max-age=3600, s-maxage=3600, stale-while-revalidate=1800",
+      },
+    });
   }
 }
