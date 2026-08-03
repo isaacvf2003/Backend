@@ -1,36 +1,39 @@
 import { prisma } from "@/app/lib/prisma";
 import { NextResponse } from "next/server";
 import { sendMiPlanEmail } from "@/app/api/_lib/adminMail";
+import { z } from "zod";
 
-type PlanMailItem = {
-  title?: string;
-  priceLabel?: string | null;
-  note?: string | null;
-  detailUrl?: string | null;
-  imageUrl?: string | null;
-  contacts?: Array<{ label?: string | null; href?: string | null }>;
-};
-
-function normalizeEmail(value: unknown) {
-  return String(value ?? "").trim().toLowerCase();
-}
-
-function isValidEmail(value: string) {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
-}
+const SaveEmailSchema = z.object({
+  email: z.string().trim().toLowerCase().email(),
+  locale: z.string().optional().default("es"),
+  name: z.string().trim().optional(),
+  source: z.string().trim().toLowerCase().optional().default("newsletter"),
+  items: z.array(
+    z.object({
+      title: z.string().trim().optional(),
+      priceLabel: z.string().nullable().optional(),
+      note: z.string().nullable().optional(),
+      detailUrl: z.string().nullable().optional(),
+      imageUrl: z.string().nullable().optional(),
+      contacts: z.array(
+        z.object({
+          label: z.string().nullable().optional(),
+          href: z.string().nullable().optional(),
+        })
+      ).optional(),
+    })
+  ).optional(),
+});
 
 export async function POST(request: Request) {
   try {
-    const body = await request.json();
-    const email = normalizeEmail(body?.email);
-    const locale = String(body?.locale ?? "es");
-    const recipientName = String(body?.name ?? "").trim();
-    const source = String(body?.source ?? "newsletter").trim().toLowerCase();
-    const planItems = Array.isArray(body?.items) ? (body.items as PlanMailItem[]) : [];
-
-    if (!email || !isValidEmail(email)) {
-      return NextResponse.json({ ok: false, error: "Email is required" }, { status: 400 });
+    const jsonBody = await request.json();
+    const parsed = SaveEmailSchema.safeParse(jsonBody);
+    if (!parsed.success) {
+      return NextResponse.json({ ok: false, error: "Datos de solicitud inválidos" }, { status: 400 });
     }
+
+    const { email, locale, name: recipientName = "", source, items: planItems = [] } = parsed.data;
 
     const record = await prisma.emails.upsert({
       where: { email },

@@ -1,5 +1,13 @@
 import { NextResponse } from "next/server";
 import { getDashboardHistoryPayload, recordDestinationSearch } from "@/app/api/_lib/dashboardHistory";
+import { z } from "zod";
+
+const DestinationSearchSchema = z.object({
+  destinationCountry: z.string().trim().min(1),
+  passportCountry: z.string().trim().optional().default(""),
+  category: z.string().trim().optional().default(""),
+  source: z.string().trim().optional().default("search"),
+});
 
 export async function GET() {
   try {
@@ -13,15 +21,17 @@ export async function GET() {
 export async function POST(req: Request) {
   try {
     const body = await req.json();
-    const destinationCountry = String(body?.destinationCountry ?? "").trim();
-    if (!destinationCountry) {
-      return NextResponse.json({ ok: false, error: "destinationCountry requerido" }, { status: 400 });
+    const parsed = DestinationSearchSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json({ ok: false, error: "Datos de solicitud inválidos" }, { status: 400 });
     }
+
+    const { destinationCountry, passportCountry, category, source } = parsed.data;
     await recordDestinationSearch({
       destinationCountry,
-      passportCountry: body?.passportCountry ?? "",
-      category: body?.category ?? "",
-      source: body?.source ?? "search",
+      passportCountry,
+      category,
+      source,
     });
     return NextResponse.json({ ok: true });
   } catch {

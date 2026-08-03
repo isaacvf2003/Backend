@@ -1,5 +1,11 @@
 import { NextResponse } from "next/server";
 import { getDashboardHistoryPayload, recordPassportSelection } from "@/app/api/_lib/dashboardHistory";
+import { z } from "zod";
+
+const PassportSelectionSchema = z.object({
+  country: z.string().trim().min(1),
+  source: z.string().trim().optional().default("ui"),
+});
 
 export async function GET() {
   try {
@@ -13,9 +19,13 @@ export async function GET() {
 export async function POST(req: Request) {
   try {
     const body = await req.json();
-    const country = String(body?.country ?? "").trim();
-    if (!country) return NextResponse.json({ ok: false, error: "country requerido" }, { status: 400 });
-    await recordPassportSelection(country, String(body?.source ?? "ui"));
+    const parsed = PassportSelectionSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json({ ok: false, error: "Datos de solicitud inválidos" }, { status: 400 });
+    }
+
+    const { country, source } = parsed.data;
+    await recordPassportSelection(country, source);
     return NextResponse.json({ ok: true });
   } catch {
     return NextResponse.json({ ok: true, item: null });
