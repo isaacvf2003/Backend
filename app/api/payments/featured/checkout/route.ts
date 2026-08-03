@@ -57,7 +57,21 @@ export async function POST(req: Request) {
     const priceRule = await resolveFeaturedPlanPriceByCountry(country, planType);
     const durationDays = planType === "featured_120d" ? Math.max(1, Math.round(Number(priceRule.durationDays ?? 120))) : 30;
     const finalCurrency = requestedCurrency || String(priceRule.currency ?? "USD");
-    const finalAmount = Number.isFinite(amount) && amount > 0 ? amount : Number(priceRule.amount ?? 0);
+    
+    const baseAmount = Number(priceRule.amount ?? 0);
+    let discountPercent = 0;
+    if (promoCode) {
+      const { findPromoCodeByCode, promoCodeStatus } = await import("@/app/api/_lib/promoCodes");
+      const promo = await findPromoCodeByCode(promoCode);
+      if (promo) {
+        const status = promoCodeStatus(promo);
+        if (status.valid) {
+          discountPercent = promo.discountPercent;
+        }
+      }
+    }
+    const finalAmount = Math.max(0, Number((baseAmount * (1 - discountPercent / 100)).toFixed(2)));
+
     if (!Number.isFinite(finalAmount) || finalAmount <= 0) {
       return NextResponse.json({ ok: false, error: "No hay precio activo configurado para este plan y pais." }, { status: 400 });
     }
