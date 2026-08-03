@@ -16,7 +16,8 @@ function getAllowedCorsOrigin(req: NextRequest) {
   );
 
   const isLocalhost = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(requestOrigin);
-  if (configuredOrigins.includes("*") || configuredOrigins.includes(requestOrigin) || isLocalhost) {
+  const isProduction = process.env.NODE_ENV === "production";
+  if (configuredOrigins.includes(requestOrigin) || (!isProduction && configuredOrigins.includes("*")) || isLocalhost) {
     return requestOrigin;
   }
 
