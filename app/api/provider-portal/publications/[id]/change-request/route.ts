@@ -149,9 +149,9 @@ function sanitizePublicationChange(body: Record<string, unknown>, planType: "bas
   };
 
   if (planType === "featured" || planType === "monthly") {
-    safe.images = textArray(body.images, 5, 900);
+    safe.images = textArray(body.images, 5, 1000000);
     safe.imageAssets = objectArray(body.imageAssets, 5);
-    safe.providerLogo = text(body.providerLogo, 900);
+    safe.providerLogo = text(body.providerLogo, 1000000);
     safe.providerLogoAsset = parseObject(body.providerLogoAsset);
     safe.included = text(body.included, 500);
     safe.notIncluded = text(body.notIncluded, 500);
