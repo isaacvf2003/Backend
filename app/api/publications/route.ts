@@ -201,6 +201,10 @@ function collectPublicationDestinations(publications: any[]) {
 
   return Array.from(values.values()).sort((a, b) => a.localeCompare(b, "es"));
 }
+const CACHE_TTL = 30000; // 30 seconds
+const publicationsCache = new Map<string, { data: any[]; timestamp: number }>();
+let cachedGroups: { data: any[]; timestamp: number } | null = null;
+let cachedCategories: { data: any[]; timestamp: number } | null = null;
 
 export async function GET(req: Request) {
   const url = new URL(req.url);
@@ -229,15 +233,29 @@ export async function GET(req: Request) {
   const priceCurrency = String(url.searchParams.get("priceCurrency") ?? "").trim().toUpperCase();
   const taxonomyTypeList = splitCsv(url.searchParams.get("taxonomyType")).map(norm);
 
+  const nowTime = Date.now();
+
   // Dynamic filter groups (created by admin) - stored via PublicationFilterOption
-  const dynamicGroups = await prisma.filterGroup.findMany({
-    include: { options: true },
-  });
+  let dynamicGroups: any[];
+  if (cachedGroups && nowTime - cachedGroups.timestamp < CACHE_TTL) {
+    dynamicGroups = cachedGroups.data;
+  } else {
+    dynamicGroups = await prisma.filterGroup.findMany({
+      include: { options: true },
+    });
+    cachedGroups = { data: dynamicGroups, timestamp: nowTime };
+  }
   const dynamicKeys = dynamicGroups.map((g) => g.key).filter((k) => k && k !== "price");
 
-  const categoryTaxonomyTypes = await prisma.category.findMany({
-    select: { id: true, description: true, taxonomyType: true, parentId: true, blockId: true },
-  });
+  let categoryTaxonomyTypes: any[];
+  if (cachedCategories && nowTime - cachedCategories.timestamp < CACHE_TTL) {
+    categoryTaxonomyTypes = cachedCategories.data;
+  } else {
+    categoryTaxonomyTypes = await prisma.category.findMany({
+      select: { id: true, description: true, taxonomyType: true, parentId: true, blockId: true },
+    });
+    cachedCategories = { data: categoryTaxonomyTypes, timestamp: nowTime };
+  }
   const knownCategoryLabels = categoryTaxonomyTypes.map((category) => String(category.description ?? "")).filter(Boolean);
   const categoryList = splitCsvWithKnownValues(rawCategory, knownCategoryLabels);
   const subcategoryList = splitCsvWithKnownValues(rawSubcategory, knownCategoryLabels);
@@ -521,23 +539,32 @@ export async function GET(req: Request) {
     return Array.from(new Set(values));
   };
 
-  const all = await prisma.publication.findMany({
-    where: status ? { status } : undefined,
-    orderBy: [{ featured: "desc" }, { createdAt: "desc" }],
-    include: {
-      filterOptions: {
-        include: {
-          filterOption: {
-            include: {
-              group: {
-                select: { taxonomyType: true },
+  let all: any[];
+  const cacheKey = status || "all";
+  const cachedPubs = publicationsCache.get(cacheKey);
+
+  if (cachedPubs && nowTime - cachedPubs.timestamp < CACHE_TTL) {
+    all = cachedPubs.data;
+  } else {
+    all = await prisma.publication.findMany({
+      where: status ? { status } : undefined,
+      orderBy: [{ featured: "desc" }, { createdAt: "desc" }],
+      include: {
+        filterOptions: {
+          include: {
+            filterOption: {
+              include: {
+                group: {
+                  select: { taxonomyType: true },
+                },
               },
             },
           },
         },
       },
-    },
-  });
+    });
+    publicationsCache.set(cacheKey, { data: all, timestamp: nowTime });
+  }
 
   if (url.searchParams.get("destinationsOnly")) {
     return NextResponse.json({ items: collectPublicationDestinations(all.filter((p) => norm((p as any).category) !== norm(HOME_HOW_TAG))) });
@@ -685,8 +712,8 @@ export async function GET(req: Request) {
       similarPassportPrestaciones.size &&
       (p as any).primaryGroupKey === "prestacion"
     ) {
-      const prestacionValues = resolveValuesForKey("prestacion", p).map(norm).filter(Boolean);
-      if (prestacionValues.length && !prestacionValues.some((value) => similarPassportPrestaciones.has(value))) {
+      const prestacionValues = publicationValuesByTaxonomyType(p, "prestacion").map(norm).filter(Boolean);
+      if (prestacionValues.length && !prestacionValues.some((value: any) => similarPassportPrestaciones.has(value))) {
         return false;
       }
     }

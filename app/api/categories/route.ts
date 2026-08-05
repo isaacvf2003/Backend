@@ -79,7 +79,20 @@ function withCategoryIconInI18n(
   if (visibleInCard !== undefined && visibleInCard !== null) next[CATEGORY_VISIBLE_IN_CARD_META_KEY] = visibleInCard ? "true" : "false";
   return next;
 }
+let cachedCategoriesResponse: { items: any[]; tree: any[] } | null = null;
+let cachedCategoriesTimestamp = 0;
+const CACHE_TTL = 30000; // 30 seconds
+
 export async function GET() {
+  const nowTime = Date.now();
+  if (cachedCategoriesResponse && nowTime - cachedCategoriesTimestamp < CACHE_TTL) {
+    return NextResponse.json(cachedCategoriesResponse, {
+      headers: {
+        "Cache-Control": "public, max-age=60, s-maxage=60, stale-while-revalidate=30",
+      },
+    });
+  }
+
   const [items, orderMap, filterGroups] = await Promise.all([
     prisma.category.findMany({
       orderBy: [{ blockId: "asc" }, { parentId: "asc" }, { description: "asc" }],
@@ -141,7 +154,11 @@ export async function GET() {
     else roots.push(node);
   }
 
-  return NextResponse.json({ items: sorted, tree: roots }, {
+  const responseData = { items: sorted, tree: roots };
+  cachedCategoriesResponse = responseData;
+  cachedCategoriesTimestamp = nowTime;
+
+  return NextResponse.json(responseData, {
     headers: {
       "Cache-Control": "public, max-age=60, s-maxage=60, stale-while-revalidate=30",
     },
@@ -183,6 +200,8 @@ export async function POST(req: Request) {
       isPrimaryCategory,
     },
   });
+
+  cachedCategoriesResponse = null;
 
   return NextResponse.json({ item: created }, { status: 201 });
 }
