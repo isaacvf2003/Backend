@@ -340,9 +340,10 @@ async function applyPublicationChangeRequest(extra: Record<string, unknown>, ser
 
   const requestKind = String(extra.requestKind ?? "").trim().toLowerCase();
   const isUpgradeRequest = requestKind === "upgrade_featured_120d" || requestKind === "upgrade_featured_monthly";
-  const planType = requestKind === "downgrade_free"
+  const isRenewalRequest = requestKind === "renew_featured_120d" || requestKind === "renew_featured_monthly" || requestKind === "renew_free";
+  const planType = (requestKind === "downgrade_free" || requestKind === "renew_free")
     ? "basic_free"
-    : isUpgradeRequest
+    : (isUpgradeRequest || isRenewalRequest)
       ? requestPlanFromExtra(extra, true)
       : normalizePublicationPlan(
           currentFields.publicationPlan ?? currentFields.requestedPlan ?? currentFields.planType,
@@ -371,7 +372,7 @@ async function applyPublicationChangeRequest(extra: Record<string, unknown>, ser
   const socialLinksRecord = socialLinksRecordFromDetailed(socialLinksDetailed);
   const locale = normalizeLocaleForMail(extra.locale);
   const nowIso = new Date().toISOString();
-  const nextExpiration = (isUpgradeRequest || requestKind === "downgrade_free")
+  const nextExpiration = (isUpgradeRequest || isRenewalRequest || requestKind === "downgrade_free")
     ? approvalExpiryForPlan(planType, new Date(), Number(extra.planDurationDays ?? (requestKind === "downgrade_free" ? 60 : 120))).toISOString()
     : "";
   // Resolve actual provider logo and images, defaulting to current publication fields if change request payload is empty
@@ -430,11 +431,15 @@ async function applyPublicationChangeRequest(extra: Record<string, unknown>, ser
     needsAdminReview: true,
     adminReviewReason: isUpgradeRequest
       ? "upgrade_approved_review_before_publish"
-      : "change_approved_review_before_publish",
+      : isRenewalRequest
+        ? "renewal_approved_review_before_publish"
+        : "change_approved_review_before_publish",
     lastAdminReviewRequestId: serviceId,
     lastAdminReviewApprovedAt: nowIso,
     lastUpgradeRequestId: isUpgradeRequest ? serviceId : currentFields.lastUpgradeRequestId ?? null,
     lastUpgradeApprovedAt: isUpgradeRequest ? nowIso : currentFields.lastUpgradeApprovedAt ?? null,
+    lastRenewalRequestId: isRenewalRequest ? serviceId : currentFields.lastRenewalRequestId ?? null,
+    lastRenewalApprovedAt: isRenewalRequest ? nowIso : currentFields.lastRenewalApprovedAt ?? null,
     requestedPlan: planType === "monthly" ? "featured_monthly" : planType === "featured" ? "featured_120d" : "basic_free",
     publicationPlan: planType,
     planType,
@@ -942,12 +947,9 @@ export async function PUT(request: Request) {
     const isPublicationChangeRequest = isPublicationLinkedReviewRequest(extra);
     const isPublicationRenewalRequest = isPublicationLinkedRenewalRequest(extra);
     let publicationChangeResult: { applied: boolean; publicationTitle: string; publicationUrl: string } | null = null;
-    if (isPublicationChangeRequest && ["aprobado", "approved", "accepted"].includes(status)) {
+    if ((isPublicationChangeRequest || isPublicationRenewalRequest) && ["aprobado", "approved", "accepted"].includes(status)) {
       const ownerEmail = resolvePortalOwnerEmail(extra, target.email);
       publicationChangeResult = await applyPublicationChangeRequest(extra, id, ownerEmail);
-    } else if (isPublicationRenewalRequest && ["aprobado", "approved", "accepted"].includes(status)) {
-      const ownerEmail = resolvePortalOwnerEmail(extra, target.email);
-      publicationChangeResult = await applyPublicationRenewalRequest(extra, id, ownerEmail);
     }
 
     await prisma.$executeRawUnsafe(`
