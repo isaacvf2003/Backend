@@ -218,13 +218,7 @@ function textSection(title: string, value: unknown) {
 }
 
 function buildPublicationDescriptionFromExtra(extra: Record<string, unknown>) {
-  const planType = requestPlanFromExtra(extra);
-  const isPaidPlan = planType === "featured" || planType === "monthly";
-  return [
-    textSection("Descripcion general", extra.contanos ?? extra.description),
-    isPaidPlan ? textSection("Incluye", extra.included) : "",
-    isPaidPlan ? textSection("No incluye", extra.notIncluded) : "",
-  ].filter(Boolean).join("\n\n").slice(0, 4000);
+  return text(extra.contanos ?? extra.description, 4000);
 }
 
 function socialLinksRecordFromDetailed(links: Array<{ kind: string; url: string }>) {
@@ -377,6 +371,46 @@ async function applyPublicationChangeRequest(extra: Record<string, unknown>, ser
   const nextExpiration = isUpgradeRequest
     ? approvalExpiryForPlan(planType, new Date(), Number(extra.planDurationDays ?? 120)).toISOString()
     : "";
+  // Resolve actual provider logo and images, defaulting to current publication fields if change request payload is empty
+  const resolvedProviderLogo = text(extra.providerLogo, 1000000) || text(currentFields.providerLogo, 1000000) || null;
+  const resolvedProviderLogoAsset = (extra.providerLogoAsset && typeof extra.providerLogoAsset === "object" ? extra.providerLogoAsset : null)
+    || currentFields.providerLogoAsset
+    || null;
+
+  const extraImageAssets = arrayOfObjects(extra.imageAssets, 5);
+  const resolvedImageAssets = extraImageAssets.length
+    ? extraImageAssets
+    : (arrayOfObjects(currentFields.imageAssets, 5) || []);
+
+  const resolvedIncluded = text(extra.included, 500) || text(currentFields.included, 500) || null;
+  const resolvedNotIncluded = text(extra.notIncluded, 500) || text(currentFields.notIncluded, 500) || null;
+
+  const extraDescriptionsList: Array<Record<string, unknown>> = [];
+  if (resolvedIncluded) {
+    extraDescriptionsList.push({
+      title: "Incluye",
+      body: resolvedIncluded,
+      titleI18n: { [locale]: "Incluye", es: "Incluye" },
+      bodyI18n: { [locale]: resolvedIncluded, es: resolvedIncluded },
+      visibleInCard: false,
+    });
+  }
+  if (resolvedNotIncluded) {
+    extraDescriptionsList.push({
+      title: "No incluye",
+      body: resolvedNotIncluded,
+      titleI18n: { [locale]: "No incluye", es: "No incluye" },
+      bodyI18n: { [locale]: resolvedNotIncluded, es: resolvedNotIncluded },
+      visibleInCard: false,
+    });
+  }
+  const existingExtras = (arrayOfObjects(currentFields.extraDescriptions, 40) || [])
+    .filter((entry) => {
+      const title = String(entry.title ?? "").trim().toLowerCase();
+      return title !== "incluye" && title !== "no incluye";
+    });
+  const resolvedExtraDescriptions = [...existingExtras, ...extraDescriptionsList];
+
   const basePatch: Record<string, unknown> = {
     lastChangeRequestId: serviceId,
     lastChangeApprovedAt: nowIso,
@@ -414,31 +448,30 @@ async function applyPublicationChangeRequest(extra: Record<string, unknown>, ser
     pricePeriod: text(extra.pricePeriod, 40) || "month",
     socialLinksDetailed,
     socialLinks: socialLinksRecord,
+    extraDescriptions: resolvedExtraDescriptions,
     lastAppliedProviderRequest: {
       id: serviceId,
       requestKind,
       appliedAt: nowIso,
       planType,
       description,
-      included: text(extra.included, 500),
-      notIncluded: text(extra.notIncluded, 500),
+      included: resolvedIncluded,
+      notIncluded: resolvedNotIncluded,
       socialLinksDetailed,
       priceByCurrency,
-      images: arrayOfText(extra.images, 5, 900),
-      imageAssets: arrayOfObjects(extra.imageAssets, 5),
-      providerLogo: text(extra.providerLogo, 900),
-      providerLogoAsset: extra.providerLogoAsset && typeof extra.providerLogoAsset === "object" ? extra.providerLogoAsset : null,
+      images: arrayOfText(extra.images, 5, 1000000),
+      imageAssets: resolvedImageAssets,
+      providerLogo: resolvedProviderLogo,
+      providerLogoAsset: resolvedProviderLogoAsset,
       languages,
     },
   };
 
-  if (planType === "featured" || planType === "monthly") {
-    basePatch.providerLogo = text(extra.providerLogo, 900);
-    basePatch.providerLogoAsset = extra.providerLogoAsset && typeof extra.providerLogoAsset === "object" ? extra.providerLogoAsset : null;
-    basePatch.imageAssets = arrayOfObjects(extra.imageAssets, 5);
-    basePatch.included = text(extra.included, 500);
-    basePatch.notIncluded = text(extra.notIncluded, 500);
-  }
+  basePatch.providerLogo = resolvedProviderLogo;
+  basePatch.providerLogoAsset = resolvedProviderLogoAsset;
+  basePatch.imageAssets = resolvedImageAssets;
+  basePatch.included = resolvedIncluded;
+  basePatch.notIncluded = resolvedNotIncluded;
 
   const currentI18n = publication.descriptionI18n && typeof publication.descriptionI18n === "object"
     ? publication.descriptionI18n as Record<string, unknown>
@@ -450,7 +483,11 @@ async function applyPublicationChangeRequest(extra: Record<string, unknown>, ser
         es: locale === "es" || !currentI18n.es ? description : currentI18n.es,
       }
     : currentI18n;
-  const images = planType === "featured" || planType === "monthly" ? arrayOfText(extra.images, 5, 900) : [];
+  
+  let images = arrayOfText(extra.images, 5, 1000000);
+  if (images.length === 0) {
+    images = Array.isArray(publication.images) ? publication.images : [];
+  }
 
   const publicationTitleVal = text(extra.publicationTitle, 220);
   const currentTitleI18n = publication.titleI18n && typeof publication.titleI18n === "object"
