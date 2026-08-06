@@ -1021,7 +1021,7 @@ export async function PUT(request: Request) {
 
       if (!recipientEmail) {
         console.warn("[travel-services] Estado guardado sin email de destinatario", { id, status });
-      } else if (isPublicationChangeRequest) {
+      } else if (isPublicationChangeRequest || isPublicationRenewalRequest) {
         try {
           if (["aprobado", "approved", "accepted"].includes(status)) {
             await sendPublicationChangeStatusEmail({
@@ -1035,6 +1035,7 @@ export async function PUT(request: Request) {
                   ? `${getFrontendBaseUrl()}/publicacion/${encodeURIComponent(String(extra.sourcePublicationId ?? "").trim())}`
                   : undefined
               ),
+              isRenewal: isPublicationRenewalRequest,
             });
           } else if (status === "needs_info") {
             const magicLink = await createProviderPortalResumeMagicLink({
@@ -1052,6 +1053,7 @@ export async function PUT(request: Request) {
                 publicationTitle: String(extra.publicationTitle ?? ""),
                 resumeUrl: magicLink.link,
                 statusReason: reason,
+                isRenewal: isPublicationRenewalRequest,
               });
             }
           } else if (status === "rejected") {
@@ -1062,6 +1064,7 @@ export async function PUT(request: Request) {
               recipientName,
               publicationTitle: String(extra.publicationTitle ?? ""),
               statusReason: reason,
+              isRenewal: isPublicationRenewalRequest,
             });
           }
         } catch (mailError) {

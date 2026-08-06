@@ -531,6 +531,7 @@ export async function sendPublicationChangeStatusEmail(params: {
   publicationUrl?: string | null;
   resumeUrl?: string | null;
   statusReason?: string | null;
+  isRenewal?: boolean | null;
 }) {
   if (getMailProvider() === "none") return;
   if (!isValidEmailAddress(params.email)) return;
@@ -538,27 +539,27 @@ export async function sendPublicationChangeStatusEmail(params: {
   const copy = {
     es: {
       subject: {
-        aprobado: "Tus cambios fueron aprobados en TravelGrin",
-        rechazado: "Tus cambios no fueron aprobados en TravelGrin",
-        "falta info": "Necesitamos mas informacion para actualizar tu publicacion",
+        aprobado: params.isRenewal ? "Tu renovación de destacado fue aprobada en TravelGrin" : "Tus cambios fueron aprobados en TravelGrin",
+        rechazado: params.isRenewal ? "Tu renovación de destacado no fue aprobada en TravelGrin" : "Tus cambios no fueron aprobados en TravelGrin",
+        "falta info": params.isRenewal ? "Necesitamos más información para procesar tu renovación en TravelGrin" : "Necesitamos mas informacion para actualizar tu publicacion",
       },
-      approved: "El admin aprobo tu solicitud de cambios y la publicacion ya fue actualizada.",
-      rejected: "El admin reviso tu solicitud de cambios y no fue aprobada.",
-      needsInfo: "El admin necesita que completes o corrijas informacion antes de aplicar los cambios.",
-      publication: "Publicacion",
+      approved: params.isRenewal ? "El administrador aprobó tu solicitud de renovación de destacado y la publicación ya fue actualizada." : "El admin aprobo tu solicitud de cambios y la publicacion ya fue actualizada.",
+      rejected: params.isRenewal ? "El administrador revisó tu solicitud de renovación de destacado y no fue aprobada." : "El admin reviso tu solicitud de cambios y no fue aprobada.",
+      needsInfo: params.isRenewal ? "El administrador necesita que completes o corrijas información antes de aplicar la renovación de destacado." : "El admin necesita que completes o corrijas informacion antes de aplicar los cambios.",
+      publication: "Publicación",
       reason: "Motivo",
-      view: "Ver publicacion",
-      complete: "Completar informacion",
+      view: "Ver publicación",
+      complete: "Completar información",
     },
     en: {
       subject: {
-        aprobado: "Your changes were approved on TravelGrin",
-        rechazado: "Your changes were not approved on TravelGrin",
-        "falta info": "We need more information to update your publication",
+        aprobado: params.isRenewal ? "Your featured renewal was approved on TravelGrin" : "Your changes were approved on TravelGrin",
+        rechazado: params.isRenewal ? "Your featured renewal was not approved on TravelGrin" : "Your changes were not approved on TravelGrin",
+        "falta info": params.isRenewal ? "We need more information to process your renewal on TravelGrin" : "We need more information to update your publication",
       },
-      approved: "The admin approved your change request and the publication has been updated.",
-      rejected: "The admin reviewed your change request and it was not approved.",
-      needsInfo: "The admin needs you to complete or correct information before applying the changes.",
+      approved: params.isRenewal ? "The admin approved your featured renewal request and the publication has been updated." : "The admin approved your change request and the publication has been updated.",
+      rejected: params.isRenewal ? "The admin reviewed your featured renewal request and it was not approved." : "The admin reviewed your change request and it was not approved.",
+      needsInfo: params.isRenewal ? "The admin needs you to complete or correct information before applying the featured renewal." : "The admin needs you to complete or correct information before applying the changes.",
       publication: "Publication",
       reason: "Reason",
       view: "View publication",
@@ -566,27 +567,27 @@ export async function sendPublicationChangeStatusEmail(params: {
     },
     pt: {
       subject: {
-        aprobado: "Suas alteracoes foram aprovadas na TravelGrin",
-        rechazado: "Suas alteracoes nao foram aprovadas na TravelGrin",
-        "falta info": "Precisamos de mais informacoes para atualizar sua publicacao",
+        aprobado: params.isRenewal ? "Sua renovação de destaque foi aprovada na TravelGrin" : "Suas alteracoes foram aprovadas na TravelGrin",
+        rechazado: params.isRenewal ? "Sua renovação de destaque não foi aprovada na TravelGrin" : "Suas alteracoes nao foram aprovadas na TravelGrin",
+        "falta info": params.isRenewal ? "Precisamos de mais informações para processar sua renovação na TravelGrin" : "Precisamos de mais informacoes para atualizar sua publicacao",
       },
-      approved: "O admin aprovou sua solicitacao de alteracoes e a publicacao ja foi atualizada.",
-      rejected: "O admin revisou sua solicitacao de alteracoes e ela nao foi aprovada.",
-      needsInfo: "O admin precisa que voce complete ou corrija informacoes antes de aplicar as alteracoes.",
-      publication: "Publicacao",
+      approved: params.isRenewal ? "O administrador aprovou sua solicitação de renovação de destaque e a publicação já foi atualizada." : "O admin aprovou sua solicitacao de alteracoes e a publicacao ja foi atualizada.",
+      rejected: params.isRenewal ? "O administrador revisou sua solicitação de renovação de destaque e ela não foi aprovada." : "O admin revisou sua solicitacao de alteracoes e ela nao foi aprovada.",
+      needsInfo: params.isRenewal ? "O administrador precisa que você complete ou corrija informações antes de aplicar la renovação de destaque." : "O admin precisa que voce complete ou corrija informacoes antes de aplicar as alteracoes.",
+      publication: "Publicação",
       reason: "Motivo",
-      view: "Ver publicacao",
-      complete: "Completar informacoes",
+      view: "Ver publicação",
+      complete: "Completar informações",
     },
     it: {
       subject: {
-        aprobado: "Le tue modifiche sono state approvate su TravelGrin",
-        rechazado: "Le tue modifiche non sono state approvate su TravelGrin",
-        "falta info": "Abbiamo bisogno di piu informazioni per aggiornare la tua pubblicazione",
+        aprobado: params.isRenewal ? "Il tuo rinnovo in evidenza è stato approvato su TravelGrin" : "Le tue modifiche sono state approvate su TravelGrin",
+        rechazado: params.isRenewal ? "Il tuo rinnovo in evidenza non è stato approvato su TravelGrin" : "Le tue modifiche non sono state approvate su TravelGrin",
+        "falta info": params.isRenewal ? "Abbiamo bisogno di più informazioni per elaborare il tuo rinnovo su TravelGrin" : "Abbiamo bisogno di piu informazioni per aggiornare la tua pubblicazione",
       },
-      approved: "L'admin ha approvato la tua richiesta di modifica e la pubblicazione e stata aggiornata.",
-      rejected: "L'admin ha revisionato la tua richiesta di modifica e non e stata approvata.",
-      needsInfo: "L'admin ha bisogno che completi o correggi alcune informazioni prima di applicare le modifiche.",
+      approved: params.isRenewal ? "L'amministratore ha approvato la tua richiesta di rinnovo in evidenza e la pubblicazione è stata aggiornata." : "L'admin ha approvato la tua richiesta di modifica e la pubblicazione e stata aggiornata.",
+      rejected: params.isRenewal ? "L'amministratore ha esaminato la tua richiesta di rinnovo in evidenza e non è stata approvata." : "L'admin ha revisionato la tua richiesta di modifica e non e stata approvata.",
+      needsInfo: params.isRenewal ? "L'amministratore ha bisogno che tu completi o corregga le informazioni prima di applicare il rinnovo in evidenza." : "L'admin ha bisogno che completi o correggi alcune informazioni prima di applicare le modifiche.",
       publication: "Pubblicazione",
       reason: "Motivo",
       view: "Vedi pubblicazione",
