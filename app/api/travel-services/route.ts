@@ -189,7 +189,8 @@ function isPublicationLinkedReviewRequest(extra: Record<string, unknown>) {
   return hasSource && (
     requestKind === "edit_publication" ||
     requestKind === "upgrade_featured_120d" ||
-    requestKind === "upgrade_featured_monthly"
+    requestKind === "upgrade_featured_monthly" ||
+    requestKind === "downgrade_free"
   );
 }
 
@@ -339,12 +340,14 @@ async function applyPublicationChangeRequest(extra: Record<string, unknown>, ser
 
   const requestKind = String(extra.requestKind ?? "").trim().toLowerCase();
   const isUpgradeRequest = requestKind === "upgrade_featured_120d" || requestKind === "upgrade_featured_monthly";
-  const planType = isUpgradeRequest
-    ? requestPlanFromExtra(extra, true)
-    : normalizePublicationPlan(
-        currentFields.publicationPlan ?? currentFields.requestedPlan ?? currentFields.planType,
-        Boolean(publication.featured),
-      );
+  const planType = requestKind === "downgrade_free"
+    ? "basic_free"
+    : isUpgradeRequest
+      ? requestPlanFromExtra(extra, true)
+      : normalizePublicationPlan(
+          currentFields.publicationPlan ?? currentFields.requestedPlan ?? currentFields.planType,
+          Boolean(publication.featured),
+        );
   const category = arrayOfText(extra.category, 12);
   const typeProfile = arrayOfText(extra.typeProfile, 12);
   const languages = arrayOfText(extra.languages, 20);
@@ -368,22 +371,22 @@ async function applyPublicationChangeRequest(extra: Record<string, unknown>, ser
   const socialLinksRecord = socialLinksRecordFromDetailed(socialLinksDetailed);
   const locale = normalizeLocaleForMail(extra.locale);
   const nowIso = new Date().toISOString();
-  const nextExpiration = isUpgradeRequest
-    ? approvalExpiryForPlan(planType, new Date(), Number(extra.planDurationDays ?? 120)).toISOString()
+  const nextExpiration = (isUpgradeRequest || requestKind === "downgrade_free")
+    ? approvalExpiryForPlan(planType, new Date(), Number(extra.planDurationDays ?? (requestKind === "downgrade_free" ? 60 : 120))).toISOString()
     : "";
   // Resolve actual provider logo and images, defaulting to current publication fields if change request payload is empty
-  const resolvedProviderLogo = text(extra.providerLogo, 1000000) || text(currentFields.providerLogo, 1000000) || null;
-  const resolvedProviderLogoAsset = (extra.providerLogoAsset && typeof extra.providerLogoAsset === "object" ? extra.providerLogoAsset : null)
+  let resolvedProviderLogo = text(extra.providerLogo, 1000000) || text(currentFields.providerLogo, 1000000) || null;
+  let resolvedProviderLogoAsset = (extra.providerLogoAsset && typeof extra.providerLogoAsset === "object" ? extra.providerLogoAsset : null)
     || currentFields.providerLogoAsset
     || null;
 
   const extraImageAssets = arrayOfObjects(extra.imageAssets, 5);
-  const resolvedImageAssets = extraImageAssets.length
+  let resolvedImageAssets = extraImageAssets.length
     ? extraImageAssets
     : (arrayOfObjects(currentFields.imageAssets, 5) || []);
 
-  const resolvedIncluded = text(extra.included, 500) || text(currentFields.included, 500) || null;
-  const resolvedNotIncluded = text(extra.notIncluded, 500) || text(currentFields.notIncluded, 500) || null;
+  let resolvedIncluded = text(extra.included, 500) || text(currentFields.included, 500) || null;
+  let resolvedNotIncluded = text(extra.notIncluded, 500) || text(currentFields.notIncluded, 500) || null;
 
   const extraDescriptionsList: Array<Record<string, unknown>> = [];
   if (resolvedIncluded) {
@@ -409,7 +412,16 @@ async function applyPublicationChangeRequest(extra: Record<string, unknown>, ser
       const title = String(entry.title ?? "").trim().toLowerCase();
       return title !== "incluye" && title !== "no incluye";
     });
-  const resolvedExtraDescriptions = [...existingExtras, ...extraDescriptionsList];
+  let resolvedExtraDescriptions = [...existingExtras, ...extraDescriptionsList];
+
+  if (requestKind === "downgrade_free") {
+    resolvedImageAssets = [];
+    resolvedProviderLogo = null;
+    resolvedProviderLogoAsset = null;
+    resolvedIncluded = null;
+    resolvedNotIncluded = null;
+    resolvedExtraDescriptions = [];
+  }
 
   const basePatch: Record<string, unknown> = {
     lastChangeRequestId: serviceId,
@@ -484,8 +496,8 @@ async function applyPublicationChangeRequest(extra: Record<string, unknown>, ser
       }
     : currentI18n;
   
-  let images = arrayOfText(extra.images, 5, 1000000);
-  if (images.length === 0) {
+  let images = requestKind === "downgrade_free" ? [] : arrayOfText(extra.images, 5, 1000000);
+  if (requestKind !== "downgrade_free" && images.length === 0) {
     images = Array.isArray(publication.images) ? publication.images : [];
   }
 
@@ -506,7 +518,7 @@ async function applyPublicationChangeRequest(extra: Record<string, unknown>, ser
       UPDATE publications
       SET
         status = 'draft',
-        featured = CASE WHEN $17::boolean THEN true ELSE featured END,
+        featured = $17::boolean,
         expiration = COALESCE($18::timestamp, expiration),
         description = COALESCE(NULLIF($2, ''), description),
         "descriptionI18n" = $3::jsonb,
@@ -641,12 +653,43 @@ export async function GET() {
         createdAt: String(row.createdAt ?? ''),
         updatedAt: String(row.updatedAt ?? ''),
       };
-    }).filter((item) => {
+    });
+
+    // Find source publication IDs for downgrade_free requests
+    const downgradePubIds = items
+      .filter((item) => String(item.requestKind).trim().toLowerCase() === "downgrade_free")
+      .map((item) => String(item.sourcePublicationId).trim())
+      .filter(Boolean);
+
+    const pubExpirationMap = new Map<string, string>();
+    if (downgradePubIds.length > 0) {
+      const pubs = await prisma.publication.findMany({
+        where: { id: { in: downgradePubIds } },
+        select: { id: true, expiration: true },
+      });
+      pubs.forEach((p) => {
+        if (p.expiration) {
+          pubExpirationMap.set(p.id, p.expiration.toISOString());
+        }
+      });
+    }
+
+    const filteredItems = items.filter((item) => {
       const extra = parseExtraData(item.whatSearching);
+      if (String(extra.requestKind).trim().toLowerCase() === "downgrade_free") {
+        const sourcePubId = String(extra.sourcePublicationId ?? "").trim();
+        const expirationStr = pubExpirationMap.get(sourcePubId);
+        if (expirationStr) {
+          const expirationDate = new Date(expirationStr);
+          if (new Date() < expirationDate) {
+            return false; // Hide from admin until expired
+          }
+        }
+      }
       return shouldExposeInAdmin(extra);
     });
 
-    return NextResponse.json({ ok: true, items });
+    return NextResponse.json({ ok: true, items: filteredItems });
   } catch (error) {
     return NextResponse.json({ ok: false, error: error instanceof Error ? error.message : "unknown" }, { status: 500 });
   }
