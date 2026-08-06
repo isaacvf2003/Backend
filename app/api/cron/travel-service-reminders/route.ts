@@ -81,15 +81,16 @@ export async function GET(req: Request) {
       if (!["aprobado", "approved", "active", "activo"].includes(status)) continue;
 
       const planType = String(extra.publicationPlan ?? "basic_free").toLowerCase();
-      const durationBusinessDays = planType === "featured" ? 120 : 60;
+      const durationCalendarDays = planType === "featured" ? 120 : 60;
       const explicitExpiry = String(extra.expirationAt ?? extra.featuredExpiresAt ?? "").trim();
       const baseDate = new Date(String(extra.approvedAt ?? row.createdAt));
-      const fallbackExpiry = addBusinessDays(baseDate, durationBusinessDays);
+      const fallbackExpiry = new Date(baseDate);
+      fallbackExpiry.setDate(fallbackExpiry.getDate() + durationCalendarDays);
       const expiresAt = explicitExpiry ? new Date(explicitExpiry) : fallbackExpiry;
       if (Number.isNaN(expiresAt.getTime())) continue;
 
-      const businessDaysLeft = businessDaysBetween(now, expiresAt);
-      if (businessDaysLeft < 0 || businessDaysLeft > 3) continue;
+      const calendarDaysLeft = Math.ceil((expiresAt.getTime() - now.getTime()) / (1000 * 60 * 60 * 24));
+      if (calendarDaysLeft < 0 || calendarDaysLeft > 3) continue;
 
       const reminderKey = `${expiresAt.toISOString().slice(0, 10)}:${planType}:3bd`;
       if (String(extra.lastReminderKey ?? "") === reminderKey) continue;
