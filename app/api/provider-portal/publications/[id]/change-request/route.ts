@@ -212,7 +212,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     extra.sourceServiceId = text(fields.sourceServiceId ?? body.sourceServiceId, 120);
     extra.portalOwnerEmail = sessionEmail;
     extra.email = sessionEmail;
-    extra.publicationTitle = text(publication.title, 220);
+    extra.publicationTitle = text(body.publicationTitle || publication.title, 220);
     extra.createdFromPublicationChange = true;
 
     const id = crypto.randomUUID();
