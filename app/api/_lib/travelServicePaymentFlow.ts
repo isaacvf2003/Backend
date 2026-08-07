@@ -244,9 +244,7 @@ export async function applyResolvedTravelServicePayment(
   if (!normalizedRequestKind) {
     normalizedRequestKind = String(current.requestKind ?? "").trim().toLowerCase();
   }
-  const isDirectRenewalRequest =
-    normalizedRequestKind === "renew_featured_120d" ||
-    normalizedRequestKind === "renew_featured_monthly";
+  const isDirectRenewalRequest = false;
 
   if (storedStatus === "paid") {
     const expiry = resolveNextExpiry({

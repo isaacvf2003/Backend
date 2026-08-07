@@ -23,10 +23,10 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true, status: "paid" });
     }
     if (!payment.providerPaymentId) {
-      const successfulReturn = ["success", "approved", "paid", "completed", "ok"].includes(returnStatus);
-      if (payment.planType !== "featured_monthly" && !successfulReturn) {
+      if (payment.planType !== "featured_monthly") {
         return NextResponse.json({ ok: false, error: "provider payment id missing" }, { status: 409 });
       }
+      const successfulReturn = ["success", "approved", "paid", "completed", "ok"].includes(returnStatus);
       const alreadyPaidMonthly = payment.status === "paid" || Boolean(payment.paidAt);
       const cancelledByLauncher = ["abandoned", "launch_cancel", "closed"].includes(returnStatus);
       const normalizedReturn = alreadyPaidMonthly
