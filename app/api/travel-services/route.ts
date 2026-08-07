@@ -794,6 +794,8 @@ export async function POST(request: Request) {
       priceNegotiable: body.priceNegotiable === true,
       promoCode: requestedPromoCode,
       promoMeta,
+      contanos: body.contanos ?? "",
+      description: body.contanos ?? "",
       category: body.category ?? [],
       typeProfile: body.typeProfile ?? [],
       publicationPlan,

@@ -436,6 +436,8 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
       priceNegotiable: body.priceNegotiable === undefined ? toBoolean(currentExtra.priceNegotiable) : toBoolean(body.priceNegotiable),
       pricePeriod: body.pricePeriod ?? currentExtra.pricePeriod ?? "month",
       promoCode: body.promoCode ?? currentExtra.promoCode ?? "",
+      contanos: body.contanos ?? currentExtra.contanos ?? "",
+      description: body.contanos ?? currentExtra.description ?? "",
       category,
       typeProfile,
       publicationPlan,
