@@ -1,6 +1,6 @@
 import { prisma } from '@/app/lib/prisma'
 import { NextResponse } from 'next/server'
-import { sendNeedsInfoEmail, sendPublicationChangeStatusEmail, sendRejectedEmail, sendTravelServiceReceivedEmail, sendTravelServiceStatusEmail } from '@/app/api/_lib/adminMail';
+import { sendNeedsInfoEmail, sendPublicationChangeStatusEmail, sendRejectedEmail, sendTravelServiceReceivedEmail, sendTravelServiceStatusEmail, sendAdminNewSubmissionAlert } from '@/app/api/_lib/adminMail';
 import { getTravelServiceHistorySourceById, upsertDashboardServiceHistory } from '@/app/api/_lib/dashboardHistory';
 import { findPromoCodeByCode, normalizePromoCode, promoCodeStatus } from '@/app/api/_lib/promoCodes';
 import { createProviderPortalMagicLink, createProviderPortalResumeMagicLink, getFrontendBaseUrl, getProviderPortalProfileName } from '@/app/api/_lib/providerPortal';
@@ -873,6 +873,15 @@ export async function POST(request: Request) {
         email: String(body.email).trim(),
         locale: String(body.locale ?? "es"),
         recipientName: String(body.name ?? "").trim(),
+      }).catch(() => null);
+
+      await sendAdminNewSubmissionAlert({
+        serviceId: id,
+        email: String(body.email).trim(),
+        profileName: String(body.name ?? "").trim() || String(body.email).trim().split('@')[0],
+        isNewUser: true,
+        plan: String(publicationPlan ?? "basic_free"),
+        category: Array.isArray(body.category) ? body.category.join(", ") : String(body.category ?? ""),
       }).catch(() => null);
     }
 

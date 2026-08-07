@@ -8,6 +8,7 @@ import {
   getSmtpPort,
   getSmtpUser,
   isSmtpSecure,
+  getDefaultAdminEmail,
 } from "@/app/lib/adminSecurity";
 
 type Locale = "es" | "en" | "pt" | "it";
@@ -20,9 +21,32 @@ function normalizeLocale(value?: string | null): Locale {
   return "es";
 }
 
-function greetingByHour(locale: Locale, date = new Date()) {
-  const hour = Number(new Intl.DateTimeFormat("en-US", { hour: "2-digit", hour12: false, timeZone: "America/Argentina/Buenos_Aires" }).format(date));
-  const slot = hour < 12 ? "morning" : hour < 20 ? "afternoon" : "night";
+function resolveTimezone(email: string, locale: Locale): string {
+  const cleanEmail = String(email ?? "").trim().toLowerCase();
+  
+  if (cleanEmail.endsWith(".it")) return "Europe/Rome";
+  if (cleanEmail.endsWith(".es")) return "Europe/Madrid";
+  if (cleanEmail.endsWith(".br")) return "America/Sao_Paulo";
+  if (cleanEmail.endsWith(".mx")) return "America/Mexico_City";
+  if (cleanEmail.endsWith(".co")) return "America/Bogota";
+  if (cleanEmail.endsWith(".cl")) return "America/Santiago";
+  if (cleanEmail.endsWith(".uy")) return "America/Montevideo";
+  if (cleanEmail.endsWith(".pe")) return "America/Lima";
+  if (cleanEmail.endsWith(".ve")) return "America/Caracas";
+  if (cleanEmail.endsWith(".ar")) return "America/Argentina/Buenos_Aires";
+  if (cleanEmail.endsWith(".uk")) return "Europe/London";
+  
+  if (locale === "it") return "Europe/Rome";
+  if (locale === "pt") return "America/Sao_Paulo";
+  if (locale === "en") return "America/New_York";
+  
+  return "America/Argentina/Buenos_Aires";
+}
+
+function greetingByHour(locale: Locale, email?: string, date = new Date()) {
+  const timeZone = resolveTimezone(email ?? "", locale);
+  const hour = Number(new Intl.DateTimeFormat("en-US", { hour: "2-digit", hour12: false, timeZone }).format(date));
+  const slot = (hour >= 6 && hour < 12) ? "morning" : (hour >= 12 && hour < 20) ? "afternoon" : "night";
   const map = {
     es: { morning: "Buenos días", afternoon: "Buenas tardes", night: "Buenas noches" },
     en: { morning: "Good morning", afternoon: "Good afternoon", night: "Good evening" },
@@ -92,12 +116,13 @@ function getBrandLogoUrl() {
 
 function renderEmailShell(params: {
   locale: Locale;
+  email?: string;
   title: string;
   intro?: string;
   recipientName?: string | null;
   bodyHtml: string;
 }) {
-  const greeting = greetingByHour(params.locale);
+  const greeting = greetingByHour(params.locale, params.email);
   const safeTitle = escapeHtml(params.title);
   const safeIntro = params.intro ? escapeHtml(params.intro) : "";
   const person = String(params.recipientName ?? "").trim();
@@ -236,12 +261,12 @@ export async function sendRefundSuccessEmail(params: {
       body: "Il tuo rimborso è stato elaborato con successo. La richiesta è stata rimborsata e non è richiesta alcuna ulteriore azione da parte tua.",
     },
   } as const;
-  const txt = copy[locale];
   await sendEmail({
     to: params.email,
     subject: txt.subject,
     html: renderEmailShell({
       locale,
+      email: params.email,
       title: txt.title,
       recipientName: params.recipientName,
       bodyHtml: `<p style="margin:0;font-size:16px;line-height:1.7;color:#334155">${escapeHtml(txt.body)}</p>`,
@@ -304,6 +329,7 @@ export async function sendMonthlySubscriptionCancelledEmail(params: {
     subject: txt.subject,
     html: renderEmailShell({
       locale,
+      email: params.email,
       title: txt.title,
       recipientName: params.recipientName,
       bodyHtml: `
@@ -339,6 +365,7 @@ export async function sendTravelServiceReceivedEmail(params: {
     subject: subjectMap[locale],
     html: renderEmailShell({
       locale,
+      email: params.email,
       title: subjectMap[locale],
       recipientName: params.recipientName,
       bodyHtml: `<p style="margin:0;font-size:16px;line-height:1.7;color:#334155">${escapeHtml(messageMap[locale])}</p>`,
@@ -507,6 +534,7 @@ export async function sendTravelServiceStatusEmail(params: {
     subject: emailSubject,
     html: renderEmailShell({
       locale,
+      email: params.email,
       title: emailSubject,
       recipientName: params.recipientName,
       bodyHtml: `
@@ -620,6 +648,7 @@ export async function sendPublicationChangeStatusEmail(params: {
     subject,
     html: renderEmailShell({
       locale,
+      email: params.email,
       title: subject,
       recipientName: params.recipientName,
       bodyHtml: `
@@ -753,6 +782,7 @@ export async function sendProviderPortalMagicLinkEmail(params: {
     subject: txt.subject,
     html: renderEmailShell({
       locale,
+      email: params.email,
       title: txt.subject,
       recipientName: params.recipientName,
       intro: txt.intro,
@@ -1069,4 +1099,39 @@ export async function sendTravelInterestMatchesEmail(params: {
       bodyHtml: `${cards}${moreHtml}`,
     }),
   });
+}
+
+export async function sendAdminNewSubmissionAlert(params: {
+  serviceId: string;
+  email: string;
+  profileName: string;
+  isNewUser: boolean;
+  plan: string;
+  category: string;
+}) {
+  if (getMailProvider() === "none") return;
+  const to = getDefaultAdminEmail();
+  if (!to) return;
+  
+  const typeLabel = params.isNewUser ? "Nueva Solicitud / Registro" : "Resubida / Modificación de Solicitud";
+  const frontendUrl = getFrontendBaseUrl() || "https://travelgrin.com";
+  
+  await sendEmail({
+    to,
+    subject: `[TravelGrin Admin] ${typeLabel} - ${params.profileName}`,
+    html: `
+      <div style="font-family:Arial,sans-serif;max-width:640px;margin:0 auto;padding:24px;color:#0f172a;background:#f8fafc;border:1px solid #cbd5e1;border-radius:18px">
+        <h2 style="margin:0 0 16px;color:#0ea5b7;font-size:22px;border-bottom:2px solid #0ea5b7;padding-bottom:8px">${typeLabel}</h2>
+        <p style="margin:0 0 10px;font-size:15px;line-height:1.5"><strong>Usuario (Oferente):</strong> ${escapeHtml(params.profileName)}</p>
+        <p style="margin:0 0 10px;font-size:15px;line-height:1.5"><strong>Email:</strong> ${escapeHtml(params.email)}</p>
+        <p style="margin:0 0 10px;font-size:15px;line-height:1.5"><strong>ID de la Solicitud:</strong> ${escapeHtml(params.serviceId)}</p>
+        <p style="margin:0 0 10px;font-size:15px;line-height:1.5"><strong>Plan Solicitado:</strong> ${escapeHtml(params.plan)}</p>
+        <p style="margin:0 0 10px;font-size:15px;line-height:1.5"><strong>Categoría:</strong> ${escapeHtml(params.category)}</p>
+        <hr style="border:none;border-top:1px solid #cbd5e1;margin:18px 0" />
+        <div style="margin-top:14px">
+          <a href="${frontendUrl}/tgn-panel-control?section=usuarios" style="display:inline-block;background:#0ea5b7;color:#fff;text-decoration:none;padding:12px 18px;border-radius:10px;font-weight:600;font-size:15px">Ver en el Panel de Control</a>
+        </div>
+      </div>
+    `,
+  }).catch(() => null);
 }
