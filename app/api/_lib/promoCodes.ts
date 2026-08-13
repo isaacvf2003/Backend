@@ -72,9 +72,9 @@ export function promoCodeStatus(
   now = new Date(),
 ): { valid: boolean; reason?: string; remainingUses: number | null } {
   if (!promo.isActive) return { valid: false, reason: "inactive", remainingUses: null };
-  if (promo.scope === "partners" && options.isPartner !== true) {
-    return { valid: false, reason: "partner_only", remainingUses: null };
-  }
+  // if (promo.scope === "partners" && options.isPartner !== true) {
+  //   return { valid: false, reason: "partner_only", remainingUses: null };
+  // }
   if (promo.expiresAt && new Date(promo.expiresAt).getTime() < now.getTime()) {
     return { valid: false, reason: "expired", remainingUses: 0 };
   }
