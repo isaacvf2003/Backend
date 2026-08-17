@@ -15,6 +15,21 @@ async function syncPublicationHistorySafely(input: Parameters<typeof upsertDashb
   }
 }
 
+function parseNullableDate(value: unknown): Date | null {
+  if (!value) return null;
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) || value.getFullYear() < 1970 || value.getFullYear() > 2100 ? null : value;
+  }
+  let str = String(value).trim();
+  if (!str) return null;
+  // Handle extended ISO string year like +020330-01-01T... -> 2033-01-01T...
+  str = str.replace(/^\+\d*(\d{4})-/, "$1-");
+  const d = new Date(str);
+  if (Number.isNaN(d.getTime())) return null;
+  if (d.getFullYear() < 1970 || d.getFullYear() > 2100) return null;
+  return d;
+}
+
 export async function GET() {
   const guard = await requireAdmin();
   if (guard.error) return guard.error;
@@ -67,7 +82,7 @@ export async function POST(req: Request) {
         images: body.images ?? null,
         website: body.website ?? null,
         socialLinks: body.socialLinks ?? null,
-        expiration: body.expiration ?? null,
+        expiration: parseNullableDate(body.expiration),
 
         fields: body.fields ?? {},
         filterOptions: {
@@ -149,7 +164,7 @@ export async function PUT(req: Request) {
         images: body.images ?? null,
         website: body.website ?? null,
         socialLinks: body.socialLinks ?? null,
-        expiration: body.expiration ?? null,
+        expiration: parseNullableDate(body.expiration),
         fields: body.fields ?? {},
 
         filterOptions: {
