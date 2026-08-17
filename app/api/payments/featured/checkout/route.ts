@@ -55,10 +55,8 @@ export async function POST(req: Request) {
     ).trim().replace(/\/$/, "");
 
     const priceRule = await resolveFeaturedPlanPriceByCountry(country, planType);
-    const durationDays = planType === "featured_120d" ? Math.max(1, Math.round(Number(priceRule.durationDays ?? 120))) : 30;
-    const finalCurrency = requestedCurrency || String(priceRule.currency ?? "USD");
-    
-    const baseAmount = Number(priceRule.amount ?? 0);
+    let promoCustomDurationDays: number | null = null;
+    let promoCustomPrice: number | null = null;
     let discountPercent = 0;
     if (promoCode) {
       const { findPromoCodeByCode, promoCodeStatus } = await import("@/app/api/_lib/promoCodes");
@@ -67,13 +65,26 @@ export async function POST(req: Request) {
         const status = promoCodeStatus(promo);
         if (status.valid) {
           discountPercent = promo.discountPercent;
+          promoCustomDurationDays = promo.customDurationDays;
+          promoCustomPrice = promo.customPrice;
         }
       }
     }
-    const finalAmount = Math.max(0, Number((baseAmount * (1 - discountPercent / 100)).toFixed(2)));
+
+    const durationDays = planType === "featured_monthly"
+      ? 30
+      : promoCustomDurationDays !== null && promoCustomDurationDays > 0
+        ? promoCustomDurationDays
+        : Math.max(1, Math.round(Number(priceRule.durationDays ?? 120)));
+
+    const finalCurrency = requestedCurrency || String(priceRule.currency ?? "USD");
+    const baseAmount = Number(priceRule.amount ?? 0);
+    const finalAmount = promoCustomPrice !== null
+      ? promoCustomPrice
+      : Math.max(0, Number((baseAmount * (1 - discountPercent / 100)).toFixed(2)));
 
     if (!Number.isFinite(finalAmount) || finalAmount <= 0) {
-      return NextResponse.json({ ok: false, error: "No hay precio activo configurado para este plan y pais." }, { status: 400 });
+      return NextResponse.json({ ok: false, error: "No hay precio activo configurado para este plan y país de destino." }, { status: 400 });
     }
     const serviceRows = await prisma.$queryRawUnsafe<Array<{ whatSearching: string | null }>>(
       `SELECT "whatSearching" FROM travel_services WHERE id = $1 LIMIT 1`,
@@ -115,7 +126,7 @@ export async function POST(req: Request) {
         : null;
       if (!subscriptionPlan) {
         return NextResponse.json(
-          { ok: false, errorCode: "subscription_plan_missing", error: "No hay un plan mensual activo configurado para este país." },
+          { ok: false, errorCode: "subscription_plan_missing", error: "No hay un plan mensual activo configurado para este país de destino." },
           { status: 400 },
         );
       }
@@ -185,7 +196,7 @@ export async function POST(req: Request) {
         {
           ok: false,
           errorCode: "dlocalgo_country_unsupported",
-          error: "El pais de pasaporte seleccionado no es compatible con dLocal Go para pagos con tarjeta.",
+          error: "El pais de destino seleccionado no es compatible con dLocal Go para pagos con tarjeta.",
         },
         { status: 400 },
       );

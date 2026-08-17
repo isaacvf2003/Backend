@@ -714,18 +714,25 @@ export async function POST(request: Request) {
     const requestedPromoCode = normalizePromoCode(String(body.promoCode ?? ""));
     const rawPlanAmount = Number(body.planAmount ?? 0);
     const planAmount = Number.isFinite(rawPlanAmount) && rawPlanAmount > 0 ? rawPlanAmount : 0;
-    const isPartnerPromoApplicant = body.isIntermediario === true;
+    let isPartnerPromoApplicant = body.isIntermediario === true;
+    let effectivePublicationPlan = publicationPlan;
     const portalOwnerEmail = normalizeEmail(body.portalOwnerEmail ?? body.email ?? "");
     const submittedViaPortal = body.submittedViaPortal === true;
     const persistedEmail = submittedViaPortal && isValidEmail(portalOwnerEmail)
       ? portalOwnerEmail
       : String(body.email ?? '').trim();
     let promoMeta: Record<string, unknown> | null = null;
+    let promoCustomDurationDays: number | null = null;
 
-    if ((publicationPlan === "featured" || publicationPlan === "monthly") && requestedPromoCode) {
+    if (requestedPromoCode) {
       const promo = await findPromoCodeByCode(requestedPromoCode);
       if (!promo) {
         return NextResponse.json({ ok: false, reason: "invalid", errorCode: "promo_invalid", error: "Codigo promocional invalido." }, { status: 400 });
+      }
+      if (promo.scope === "partners") {
+        isPartnerPromoApplicant = true;
+        body.isIntermediario = true;
+        effectivePublicationPlan = "featured";
       }
       const status = promoCodeStatus(promo, { isPartner: isPartnerPromoApplicant });
       if (!status.valid) {
@@ -740,13 +747,18 @@ export async function POST(request: Request) {
         }
         return NextResponse.json({ ok: false, reason: status.reason ?? "inactive", errorCode: "promo_inactive", error: "El codigo promocional no esta activo." }, { status: 400 });
       }
-      const finalAmount = planAmount > 0
-        ? Number((planAmount * (1 - promo.discountPercent / 100)).toFixed(2))
-        : 0;
+      promoCustomDurationDays = promo.customDurationDays;
+      const finalAmount = promo.customPrice !== null
+        ? promo.customPrice
+        : planAmount > 0
+          ? Number((planAmount * (1 - promo.discountPercent / 100)).toFixed(2))
+          : 0;
       promoMeta = {
         code: promo.code,
         promoId: promo.id,
         discountPercent: promo.discountPercent,
+        customDurationDays: promo.customDurationDays,
+        customPrice: promo.customPrice,
         scope: promo.scope,
         originalAmount: planAmount > 0 ? planAmount : null,
         finalAmount: planAmount > 0 ? finalAmount : null,
@@ -796,9 +808,10 @@ export async function POST(request: Request) {
       promoMeta,
       contanos: body.contanos ?? "",
       description: body.contanos ?? "",
+      isIntermediario: body.isIntermediario === true,
       category: body.category ?? [],
       typeProfile: body.typeProfile ?? [],
-      publicationPlan,
+      publicationPlan: effectivePublicationPlan,
       requestKind: String(body.requestKind ?? "").trim(),
       previousPlan: String(body.previousPlan ?? "").trim(),
       requestedPlan: String(body.requestedPlan ?? "").trim(),
@@ -807,6 +820,7 @@ export async function POST(request: Request) {
       planAmount: body.planAmount ?? 0,
       planCurrency: body.planCurrency ?? "USD",
       discountedPlanAmount: body.discountedPlanAmount ?? 0,
+      planDurationDays: promoCustomDurationDays !== null && promoCustomDurationDays > 0 ? promoCustomDurationDays : (Number(body.planDurationDays) || 120),
       acceptedTerms: body.acceptedTerms === true,
       submittedViaPortal,
       portalOwnerEmail,

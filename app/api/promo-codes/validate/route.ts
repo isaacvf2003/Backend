@@ -36,9 +36,14 @@ export async function POST(req: Request) {
     }
 
     const discountPercent = Number(promo.discountPercent ?? 0);
-    const discountedAmount = planAmount > 0
-      ? Number((planAmount * (1 - discountPercent / 100)).toFixed(2))
-      : null;
+    const customPrice = promo.customPrice !== null && promo.customPrice !== undefined ? Number(promo.customPrice) : null;
+    const customDurationDays = promo.customDurationDays !== null && promo.customDurationDays !== undefined ? Number(promo.customDurationDays) : null;
+
+    const discountedAmount = customPrice !== null
+      ? customPrice
+      : planAmount > 0
+        ? Number((planAmount * (1 - discountPercent / 100)).toFixed(2))
+        : null;
 
     return NextResponse.json({
       ok: true,
@@ -46,6 +51,8 @@ export async function POST(req: Request) {
         id: promo.id,
         code: promo.code,
         discountPercent,
+        customDurationDays,
+        customPrice,
         expiresAt: promo.expiresAt,
         maxUses: promo.maxUses,
         usedCount: promo.usedCount,
