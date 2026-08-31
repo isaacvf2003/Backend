@@ -812,7 +812,12 @@ export async function POST(request: Request) {
       planDurationDays: effectivePlanDurationDays,
       requestKind: String(body.requestKind ?? "").trim(),
       previousPlan: String(body.previousPlan ?? "").trim(),
-      requestedPlan: String(body.requestedPlan ?? "").trim(),
+      requestedPlan:
+        publicationPlan === "featured"
+          ? `Destacado ${effectivePlanDurationDays} días`
+          : publicationPlan === "monthly"
+            ? "Plan mensual"
+            : (String(body.requestedPlan ?? "").trim() || "Gratis 60 días"),
       sourceServiceId: String(body.sourceServiceId ?? "").trim(),
       sourcePublicationId: String(body.sourcePublicationId ?? "").trim(),
       planAmount: body.planAmount ?? 0,
