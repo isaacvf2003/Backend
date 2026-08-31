@@ -725,7 +725,7 @@ export async function POST(request: Request) {
       : 120;
 
     if ((publicationPlan === "featured" || publicationPlan === "monthly") && requestedPromoCode) {
-      const promoResult = await checkPromoCodeValidity(requestedPromoCode, { isPartner: isPartnerPromoApplicant, email: applicantEmail });
+      const promoResult = await checkPromoCodeValidity(requestedPromoCode, { isPartner: isPartnerPromoApplicant, email: persistedEmail });
       if (!promoResult.valid || !promoResult.promo) {
         return NextResponse.json(
           {
