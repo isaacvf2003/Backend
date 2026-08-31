@@ -81,18 +81,10 @@ function withCategoryIconInI18n(
 }
 let cachedCategoriesResponse: { items: any[]; tree: any[] } | null = null;
 let cachedCategoriesTimestamp = 0;
-const CACHE_TTL = 30000; // 30 seconds
+const CACHE_TTL = 30000;
+export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const nowTime = Date.now();
-  if (cachedCategoriesResponse && nowTime - cachedCategoriesTimestamp < CACHE_TTL) {
-    return NextResponse.json(cachedCategoriesResponse, {
-      headers: {
-        "Cache-Control": "public, max-age=60, s-maxage=60, stale-while-revalidate=30",
-      },
-    });
-  }
-
   const [items, orderMap, filterGroups] = await Promise.all([
     prisma.category.findMany({
       orderBy: [{ blockId: "asc" }, { parentId: "asc" }, { description: "asc" }],
@@ -155,12 +147,10 @@ export async function GET() {
   }
 
   const responseData = { items: sorted, tree: roots };
-  cachedCategoriesResponse = responseData;
-  cachedCategoriesTimestamp = nowTime;
 
   return NextResponse.json(responseData, {
     headers: {
-      "Cache-Control": "public, max-age=60, s-maxage=60, stale-while-revalidate=30",
+      "Cache-Control": "no-store, must-revalidate",
     },
   });
 }

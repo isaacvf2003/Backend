@@ -17,15 +17,12 @@ function norm(input: any) {
     .trim();
 }
 
-// Levenshtein with early-exit threshold
 function levenshtein(a: string, b: string, max: number) {
   if (a === b) return 0;
   const la = a.length;
   const lb = b.length;
   if (Math.abs(la - lb) > max) return max + 1;
   if (!la || !lb) return Math.max(la, lb);
-
-  // ensure b is shorter for memory
   if (lb > la) return levenshtein(b, a, max);
 
   let prev = new Array(lb + 1);
@@ -142,7 +139,6 @@ function fuzzyIncludes(haystack: string, needleRaw: string) {
   const text = norm(haystack);
   if (!text) return false;
 
-  // Quick include
   if (text.includes(needle)) return true;
 
   const qWords = needle.split(/\s+/).filter(Boolean);
@@ -153,7 +149,6 @@ function fuzzyIncludes(haystack: string, needleRaw: string) {
     .map((t) => t.trim())
     .filter((t) => t.length >= 2);
 
-  // Each query word must match at least one token (typo-tolerant)
   for (const w of qWords) {
     const max = w.length <= 4 ? 1 : w.length <= 7 ? 2 : 3;
     let ok = false;
@@ -213,7 +208,6 @@ export async function GET(req: Request) {
 
   const status = url.searchParams.get("status") ?? "active";
 
-  // Fixed filters
   const rawCategory = url.searchParams.get("category");
   const rawSubcategory = url.searchParams.get("subcategory");
   const country = url.searchParams.get("country");
@@ -225,8 +219,6 @@ export async function GET(req: Request) {
   const city = url.searchParams.get("city");
   const q = url.searchParams.get("q");
   const sort = url.searchParams.get("sort") ?? "relevance";
-
-  // Price filters
   const pricePreset = url.searchParams.get("pricePreset");
   const priceMin = url.searchParams.get("priceMin");
   const priceMax = url.searchParams.get("priceMax");
@@ -235,7 +227,6 @@ export async function GET(req: Request) {
 
   const nowTime = Date.now();
 
-  // Dynamic filter groups (created by admin) - stored via PublicationFilterOption
   let dynamicGroups: any[];
   if (cachedGroups && nowTime - cachedGroups.timestamp < CACHE_TTL) {
     dynamicGroups = cachedGroups.data;
@@ -592,7 +583,6 @@ export async function GET(req: Request) {
         return false;
       }
     }
-    // Categories / Subcategories (stored as labels)
     if (subcategoryList.length || categoryList.length) {
       const fieldCategorySelections = Array.isArray((p as any)?.fields?.categorySelections)
         ? (p as any).fields.categorySelections.map((entry: any) => norm(String(entry ?? ""))).filter(Boolean)
@@ -738,7 +728,6 @@ export async function GET(req: Request) {
       }
     }
 
-    // Dynamic groups (AND across groups, OR inside each group)
     const selectedOptionIds = new Set((p as any).filterOptions?.map((x: any) => x.filterOptionId) ?? []);
     for (const key of allDynamicKeys) {
       const raw = url.searchParams.get(key);
@@ -778,7 +767,6 @@ export async function GET(req: Request) {
       if (!ok) return false;
     }
 
-    // Free text (tolerant to minor typos)
     if (q) {
       const hay = [
         (p as any).title,

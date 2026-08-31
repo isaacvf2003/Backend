@@ -11,7 +11,6 @@ const Body = z.object({
 });
 
 export async function POST(req: Request) {
-  // For MVP, only admin can start payments.
   const admin = await getAdminFromCookie();
   if (!admin) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
@@ -27,7 +26,5 @@ export async function POST(req: Request) {
     },
   });
 
-  // TODO: integrate Mercado Pago / dLocal Go here
-  // return a redirect url or an externalId
   return NextResponse.json({ ok: true, paymentId: payment.id, redirectUrl: null });
 }

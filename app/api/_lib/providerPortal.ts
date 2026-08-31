@@ -51,18 +51,22 @@ function getPortalCookieOptions() {
 }
 
 export function getFrontendBaseUrl() {
-  const value = String(
-    process.env.FRONTEND_URL ??
-      process.env.NEXT_PUBLIC_SITE_URL ??
-      process.env.NEXT_PUBLIC_APP_URL ??
-      process.env.APP_URL ??
-      (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : "") ??
-      (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "") ??
+  const envUrl = String(
+    process.env.FRONTEND_URL ||
+      process.env.NEXT_PUBLIC_SITE_URL ||
+      process.env.NEXT_PUBLIC_APP_URL ||
+      process.env.APP_URL ||
       "",
   )
     .trim()
     .replace(/\/$/, "");
-  return value;
+
+  if (envUrl && !envUrl.includes("vercel.app")) {
+    return envUrl;
+  }
+
+  // Official custom production domain is travelgrin.com
+  return "https://travelgrin.com";
 }
 
 function hashMagicToken(token: string) {

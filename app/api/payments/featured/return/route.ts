@@ -23,10 +23,10 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true, status: "paid" });
     }
     if (!payment.providerPaymentId) {
-      if (payment.planType !== "featured_monthly") {
+      const successfulReturn = ["success", "approved", "paid", "completed", "ok"].includes(returnStatus);
+      if (payment.planType !== "featured_monthly" && !successfulReturn) {
         return NextResponse.json({ ok: false, error: "provider payment id missing" }, { status: 409 });
       }
-      const successfulReturn = ["success", "approved", "paid", "completed", "ok"].includes(returnStatus);
       const alreadyPaidMonthly = payment.status === "paid" || Boolean(payment.paidAt);
       const cancelledByLauncher = ["abandoned", "launch_cancel", "closed"].includes(returnStatus);
       const normalizedReturn = alreadyPaidMonthly
@@ -34,15 +34,9 @@ export async function POST(req: Request) {
         : ["success", "approved", "paid", "completed", "ok"].includes(returnStatus)
           ? "paid"
           : ["cancel", "cancelled", "canceled", "back"].includes(returnStatus)
-            // dLocal Go subscriptions can bounce back with `cancel` even when the
-            // subscription and first charge were completed successfully.
             ? "paid"
             : cancelledByLauncher || ["failed", "error", "no_payment", "not_found"].includes(returnStatus)
               ? "cancelled"
-              // Subscription checkout can return through the hosted flow before the
-              // first payment id is available in our local record. In that case we
-              // must not leave the request stuck in processing when the user already
-              // completed the first charge successfully in dLocal Go.
               : "paid";
       const syntheticProviderPayment = {
         id: payment.providerPaymentId || payment.externalReference,

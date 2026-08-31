@@ -1,8 +1,8 @@
 import { prisma } from '@/app/lib/prisma'
 import { NextResponse } from 'next/server'
-import { sendNeedsInfoEmail, sendPublicationChangeStatusEmail, sendRejectedEmail, sendTravelServiceReceivedEmail, sendTravelServiceStatusEmail, sendAdminNewSubmissionAlert } from '@/app/api/_lib/adminMail';
+import { sendNeedsInfoEmail, sendPublicationChangeStatusEmail, sendRejectedEmail, sendTravelServiceReceivedEmail, sendTravelServiceStatusEmail } from '@/app/api/_lib/adminMail';
 import { getTravelServiceHistorySourceById, upsertDashboardServiceHistory } from '@/app/api/_lib/dashboardHistory';
-import { findPromoCodeByCode, normalizePromoCode, promoCodeStatus } from '@/app/api/_lib/promoCodes';
+import { checkPromoCodeValidity, findPromoCodeByCode, normalizePromoCode, promoCodeStatus } from '@/app/api/_lib/promoCodes';
 import { createProviderPortalMagicLink, createProviderPortalResumeMagicLink, getFrontendBaseUrl, getProviderPortalProfileName } from '@/app/api/_lib/providerPortal';
 import { getLatestTravelServicePaymentByServiceId } from '@/app/api/_lib/travelServiceBilling';
 import { normalizeProviderPaymentStatusForService } from '@/app/api/_lib/travelServicePaymentFlow';
@@ -375,7 +375,6 @@ async function applyPublicationChangeRequest(extra: Record<string, unknown>, ser
   const nextExpiration = (isUpgradeRequest || isRenewalRequest || requestKind === "downgrade_free")
     ? approvalExpiryForPlan(planType, new Date(), Number(extra.planDurationDays ?? (requestKind === "downgrade_free" ? 60 : 120))).toISOString()
     : "";
-  // Resolve actual provider logo and images, defaulting to current publication fields if change request payload is empty
   let resolvedProviderLogo = text(extra.providerLogo, 1000000) || text(currentFields.providerLogo, 1000000) || null;
   let resolvedProviderLogoAsset = (extra.providerLogoAsset && typeof extra.providerLogoAsset === "object" ? extra.providerLogoAsset : null)
     || currentFields.providerLogoAsset
@@ -714,51 +713,52 @@ export async function POST(request: Request) {
     const requestedPromoCode = normalizePromoCode(String(body.promoCode ?? ""));
     const rawPlanAmount = Number(body.planAmount ?? 0);
     const planAmount = Number.isFinite(rawPlanAmount) && rawPlanAmount > 0 ? rawPlanAmount : 0;
-    let isPartnerPromoApplicant = body.isIntermediario === true;
-    let effectivePublicationPlan = publicationPlan;
+    let isPartnerPromoApplicant = body.isIntermediario === true || body.isPartner === true;
     const portalOwnerEmail = normalizeEmail(body.portalOwnerEmail ?? body.email ?? "");
     const submittedViaPortal = body.submittedViaPortal === true;
     const persistedEmail = submittedViaPortal && isValidEmail(portalOwnerEmail)
       ? portalOwnerEmail
       : String(body.email ?? '').trim();
     let promoMeta: Record<string, unknown> | null = null;
-    let promoCustomDurationDays: number | null = null;
+    let effectivePlanDurationDays = Number.isFinite(Number(body.planDurationDays)) && Number(body.planDurationDays) > 0
+      ? Math.round(Number(body.planDurationDays))
+      : 120;
 
-    if (requestedPromoCode) {
-      const promo = await findPromoCodeByCode(requestedPromoCode);
-      if (!promo) {
-        return NextResponse.json({ ok: false, reason: "invalid", errorCode: "promo_invalid", error: "Codigo promocional invalido." }, { status: 400 });
+    if ((publicationPlan === "featured" || publicationPlan === "monthly") && requestedPromoCode) {
+      const promoResult = await checkPromoCodeValidity(requestedPromoCode, { isPartner: isPartnerPromoApplicant, email: applicantEmail });
+      if (!promoResult.valid || !promoResult.promo) {
+        return NextResponse.json(
+          {
+            ok: false,
+            reason: promoResult.reason,
+            errorCode: promoResult.errorCode || "promo_invalid",
+            error: promoResult.error || "Codigo promocional invalido.",
+          },
+          { status: 400 },
+        );
       }
+      const promo = promoResult.promo;
+
       if (promo.scope === "partners") {
         isPartnerPromoApplicant = true;
-        body.isIntermediario = true;
-        effectivePublicationPlan = "featured";
       }
-      const status = promoCodeStatus(promo, { isPartner: isPartnerPromoApplicant });
-      if (!status.valid) {
-        if (status.reason === "partner_only") {
-          return NextResponse.json({ ok: false, reason: status.reason, errorCode: "promo_partner_only", error: "Este codigo promocional aplica solo a partners/intermediarios." }, { status: 400 });
-        }
-        if (status.reason === "expired") {
-          return NextResponse.json({ ok: false, reason: status.reason, errorCode: "promo_expired", error: "El codigo promocional ya vencio." }, { status: 400 });
-        }
-        if (status.reason === "max_uses_reached") {
-          return NextResponse.json({ ok: false, reason: status.reason, errorCode: "promo_max_uses_reached", error: "El codigo promocional ya alcanzo su limite de uso." }, { status: 400 });
-        }
-        return NextResponse.json({ ok: false, reason: status.reason ?? "inactive", errorCode: "promo_inactive", error: "El codigo promocional no esta activo." }, { status: 400 });
+      if (promo.durationDays !== null && promo.durationDays > 0) {
+        effectivePlanDurationDays = promo.durationDays;
       }
-      promoCustomDurationDays = promo.customDurationDays;
-      const finalAmount = promo.customPrice !== null
-        ? promo.customPrice
-        : planAmount > 0
-          ? Number((planAmount * (1 - promo.discountPercent / 100)).toFixed(2))
-          : 0;
+
+      let finalAmount = 0;
+      if (promo.customPrice !== null && promo.customPrice >= 0) {
+        finalAmount = promo.customPrice;
+      } else if (planAmount > 0) {
+        finalAmount = Number((planAmount * (1 - promo.discountPercent / 100)).toFixed(2));
+      }
+
       promoMeta = {
         code: promo.code,
         promoId: promo.id,
         discountPercent: promo.discountPercent,
-        customDurationDays: promo.customDurationDays,
         customPrice: promo.customPrice,
+        durationDays: promo.durationDays,
         scope: promo.scope,
         originalAmount: planAmount > 0 ? planAmount : null,
         finalAmount: planAmount > 0 ? finalAmount : null,
@@ -806,12 +806,10 @@ export async function POST(request: Request) {
       priceNegotiable: body.priceNegotiable === true,
       promoCode: requestedPromoCode,
       promoMeta,
-      contanos: body.contanos ?? "",
-      description: body.contanos ?? "",
-      isIntermediario: body.isIntermediario === true,
       category: body.category ?? [],
       typeProfile: body.typeProfile ?? [],
-      publicationPlan: effectivePublicationPlan,
+      publicationPlan,
+      planDurationDays: effectivePlanDurationDays,
       requestKind: String(body.requestKind ?? "").trim(),
       previousPlan: String(body.previousPlan ?? "").trim(),
       requestedPlan: String(body.requestedPlan ?? "").trim(),
@@ -819,8 +817,7 @@ export async function POST(request: Request) {
       sourcePublicationId: String(body.sourcePublicationId ?? "").trim(),
       planAmount: body.planAmount ?? 0,
       planCurrency: body.planCurrency ?? "USD",
-      discountedPlanAmount: body.discountedPlanAmount ?? 0,
-      planDurationDays: promoCustomDurationDays !== null && promoCustomDurationDays > 0 ? promoCustomDurationDays : (Number(body.planDurationDays) || 120),
+      discountedPlanAmount: promoMeta?.finalAmount ?? body.discountedPlanAmount ?? 0,
       acceptedTerms: body.acceptedTerms === true,
       submittedViaPortal,
       portalOwnerEmail,
@@ -834,7 +831,7 @@ export async function POST(request: Request) {
       approvedAt: null,
       expirationAt: explicitExpiration && !Number.isNaN(explicitExpiration.getTime())
         ? explicitExpiration.toISOString()
-        : null,
+        : addUtcDays(new Date(), effectivePlanDurationDays).toISOString(),
     };
 
     await prisma.$transaction(async (tx) => {
@@ -852,7 +849,7 @@ export async function POST(request: Request) {
         typeProfileValue,
         persistedEmail,
         Boolean(body.isOfrezco),
-        Boolean(body.isIntermediario),
+        Boolean(isPartnerPromoApplicant),
         String(body.country ?? ''),
         String(body.destinationCountry ?? ''),
         JSON.stringify(extraData),
@@ -882,20 +879,16 @@ export async function POST(request: Request) {
       });
     }
 
-    if (String(body.email ?? "").trim()) {
+    const isPaidPlanNeedingCheckout =
+      (publicationPlan === "featured" || publicationPlan === "monthly") &&
+      initialStatus !== "aprobado" &&
+      (!promoMeta || (promoMeta && Number(promoMeta.finalAmount ?? 0) > 0));
+
+    if (String(body.email ?? "").trim() && !isPaidPlanNeedingCheckout) {
       await sendTravelServiceReceivedEmail({
         email: String(body.email).trim(),
         locale: String(body.locale ?? "es"),
         recipientName: String(body.name ?? "").trim(),
-      }).catch(() => null);
-
-      await sendAdminNewSubmissionAlert({
-        serviceId: id,
-        email: String(body.email).trim(),
-        profileName: String(body.name ?? "").trim() || String(body.email).trim().split('@')[0],
-        isNewUser: true,
-        plan: String(publicationPlan ?? "basic_free"),
-        category: Array.isArray(body.category) ? body.category.join(", ") : String(body.category ?? ""),
       }).catch(() => null);
     }
 
@@ -1046,7 +1039,7 @@ export async function PUT(request: Request) {
 
       if (!recipientEmail) {
         console.warn("[travel-services] Estado guardado sin email de destinatario", { id, status });
-      } else if (isPublicationChangeRequest || isPublicationRenewalRequest) {
+      } else if (isPublicationChangeRequest) {
         try {
           if (["aprobado", "approved", "accepted"].includes(status)) {
             await sendPublicationChangeStatusEmail({
@@ -1060,7 +1053,6 @@ export async function PUT(request: Request) {
                   ? `${getFrontendBaseUrl()}/publicacion/${encodeURIComponent(String(extra.sourcePublicationId ?? "").trim())}`
                   : undefined
               ),
-              isRenewal: isPublicationRenewalRequest,
             });
           } else if (status === "needs_info") {
             const magicLink = await createProviderPortalResumeMagicLink({
@@ -1078,7 +1070,6 @@ export async function PUT(request: Request) {
                 publicationTitle: String(extra.publicationTitle ?? ""),
                 resumeUrl: magicLink.link,
                 statusReason: reason,
-                isRenewal: isPublicationRenewalRequest,
               });
             }
           } else if (status === "rejected") {
@@ -1089,7 +1080,6 @@ export async function PUT(request: Request) {
               recipientName,
               publicationTitle: String(extra.publicationTitle ?? ""),
               statusReason: reason,
-              isRenewal: isPublicationRenewalRequest,
             });
           }
         } catch (mailError) {

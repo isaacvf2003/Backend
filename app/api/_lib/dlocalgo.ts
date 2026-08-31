@@ -18,7 +18,7 @@ type CreateFeaturedCheckoutInput = {
 
 type CreateFeaturedCheckoutResult = {
   redirectUrl: string;
-  providerMode: "api";
+  providerMode: "api" | "manual_link";
   id: string | null;
   merchant_checkout_token: string | null;
   raw: unknown;
@@ -83,12 +83,33 @@ export type DlocalGoRefundDetails = {
   raw: unknown;
 };
 
+function cleanEnvValue(val: unknown): string {
+  return String(val ?? "")
+    .trim()
+    .replace(/^["']|["']$/g, "")
+    .replace(/[\r\n\t]/g, "")
+    .trim();
+}
+
+function getApiBaseCandidates(): string[] {
+  const configured = cleanEnvValue(process.env.DLOCALGO_API_BASE_URL || process.env.DLOCALGO_API_URL);
+
+  if (configured) {
+    const alt = configured.includes("api-sbx.dlocalgo.com")
+      ? "https://api.dlocalgo.com"
+      : "https://api-sbx.dlocalgo.com";
+    return Array.from(new Set([configured, alt]));
+  }
+
+  return ["https://api.dlocalgo.com", "https://api-sbx.dlocalgo.com"];
+}
+
 function getApiBase() {
-  return String(process.env.DLOCALGO_API_URL ?? process.env.DLOCALGO_API_BASE_URL ?? "").trim().replace(/\/$/, "");
+  return getApiBaseCandidates()[0];
 }
 
 function getCheckoutBase() {
-  const explicitBase = String(process.env.DLOCALGO_CHECKOUT_URL ?? "").trim().replace(/\/$/, "");
+  const explicitBase = cleanEnvValue(process.env.DLOCALGO_CHECKOUT_URL);
   if (explicitBase) return explicitBase;
 
   const apiBase = getApiBase().toLowerCase();
@@ -104,16 +125,56 @@ function buildEndpoint(pathValue: string) {
   return `${apiBase}${endpointPath.startsWith("/") ? endpointPath : `/${endpointPath}`}`;
 }
 
-function getAuthHeaders() {
-  const apiKey = String(process.env.DLOCALGO_API_KEY ?? "").trim();
-  const apiSecret = String(process.env.DLOCALGO_SECRET_KEY ?? process.env.DLOCALGO_API_SECRET ?? "").trim();
-  if (!apiKey || !apiSecret) {
-    throw new Error("Faltan DLOCALGO_API_KEY y/o DLOCALGO_SECRET_KEY (o DLOCALGO_API_SECRET) para operar con la API de dLocal Go.");
+function getAuthHeaderCandidates(): Array<Record<string, string>> {
+  const apiKey = cleanEnvValue(
+    process.env.DLOCALGO_API_KEY ||
+    process.env.DLOCAL_API_KEY ||
+    process.env.DLOCALGO_KEY ||
+    process.env.DLOCAL_KEY ||
+    process.env.DLOCALGO_CLIENT_ID ||
+    process.env.DLOCAL_CLIENT_ID
+  );
+  const apiSecret = cleanEnvValue(
+    process.env.DLOCALGO_SECRET_KEY ||
+    process.env.DLOCALGO_API_SECRET ||
+    process.env.DLOCAL_SECRET_KEY ||
+    process.env.DLOCAL_API_SECRET ||
+    process.env.DLOCALGO_SECRET ||
+    process.env.DLOCAL_SECRET ||
+    process.env.DLOCALGO_CLIENT_SECRET
+  );
+  const bearerOverride = cleanEnvValue(process.env.DLOCALGO_BEARER_TOKEN || process.env.DLOCALGO_AUTH_HEADER);
+
+  const headerObjects: Array<Record<string, string>> = [];
+
+  const addHeader = (auth: string) => {
+    headerObjects.push({
+      "Content-Type": "application/json",
+      "Authorization": auth,
+    });
+  };
+
+  if (bearerOverride) {
+    addHeader(bearerOverride.startsWith("Bearer ") || bearerOverride.startsWith("Basic ") ? bearerOverride : `Bearer ${bearerOverride}`);
   }
-  return {
-    "Content-Type": "application/json",
-    Authorization: `Bearer ${apiKey}:${apiSecret}`,
-  } as const;
+
+  if (apiKey && apiSecret) {
+    // Official dLocal Go Header Format: Bearer apiKey:apiSecret
+    addHeader(`Bearer ${apiKey}:${apiSecret}`);
+    addHeader(`Bearer ${apiSecret}`);
+    addHeader(`Bearer ${apiKey}`);
+    addHeader(`Basic ${Buffer.from(`${apiKey}:${apiSecret}`).toString("base64")}`);
+    addHeader(`Bearer ${apiSecret}:${apiKey}`);
+  } else {
+    if (apiSecret) addHeader(apiSecret.startsWith("Bearer ") ? apiSecret : `Bearer ${apiSecret}`);
+    if (apiKey) addHeader(apiKey.startsWith("Bearer ") ? apiKey : `Bearer ${apiKey}`);
+  }
+
+  if (headerObjects.length === 0) {
+    throw new Error("Faltan DLOCALGO_API_KEY y/o DLOCALGO_API_SECRET en Vercel para dLocal Go.");
+  }
+
+  return headerObjects;
 }
 
 function getDefaultNotificationUrl() {
@@ -332,20 +393,48 @@ async function readJsonResponse(response: Response) {
 }
 
 async function requestDlocalGo(method: "GET" | "POST", path: string, body?: Record<string, unknown>) {
-  const endpoint = buildEndpoint(path);
-  if (!endpoint) {
-    throw new Error("No se pudo construir el endpoint de dLocal Go.");
+  const apiBases = getApiBaseCandidates();
+  const headerCandidates = getAuthHeaderCandidates();
+  const endpointPath = String(path ?? "").trim();
+  let lastError: Error | null = null;
+
+  for (const apiBase of apiBases) {
+    const endpoint = `${apiBase}${endpointPath.startsWith("/") ? endpointPath : `/${endpointPath}`}`;
+    for (const headers of headerCandidates) {
+      try {
+        const response = await fetch(endpoint, {
+          method,
+          headers,
+          body: method === "POST" ? JSON.stringify(body ?? {}) : undefined,
+        });
+        const data = await readJsonResponse(response);
+
+        if (response.ok) {
+          return data;
+        }
+
+        const errorMsg = String((data as any)?.error ?? (data as any)?.message ?? "Error operando con dLocal Go.");
+        lastError = new Error(errorMsg);
+
+        const isAuthError =
+          response.status === 401 ||
+          response.status === 403 ||
+          errorMsg.toLowerCase().includes("credentials") ||
+          errorMsg.toLowerCase().includes("authorization");
+
+        if (!isAuthError) {
+          throw lastError;
+        }
+      } catch (err) {
+        if (err instanceof Error && !err.message.toLowerCase().includes("credentials") && !err.message.toLowerCase().includes("authorization")) {
+          throw err;
+        }
+        lastError = err instanceof Error ? err : new Error(String(err));
+      }
+    }
   }
-  const response = await fetch(endpoint, {
-    method,
-    headers: getAuthHeaders(),
-    body: method === "POST" ? JSON.stringify(body ?? {}) : undefined,
-  });
-  const data = await readJsonResponse(response);
-  if (!response.ok) {
-    throw new Error(String((data as any)?.error ?? (data as any)?.message ?? "Error operando con dLocal Go."));
-  }
-  return data;
+
+  throw lastError || new Error("Error operando con dLocal Go.");
 }
 
 function buildPaymentPayload(input: {
@@ -365,15 +454,18 @@ function buildPaymentPayload(input: {
   locale?: string;
 }) {
   const resolvedCountry = resolveDlocalGoCountry(input.country);
-  if (!resolvedCountry?.countryCode) {
-    throw new Error("El pais seleccionado no es compatible con dLocal Go para pagos con tarjeta.");
-  }
-  const countryCode = resolvedCountry.countryCode;
+  const countryCode = resolvedCountry?.countryCode || "AR";
   const currency = String(input.currency || "USD").trim().toUpperCase();
+
+  const fallbackBase = "https://www.travelgrin.com";
+  const successUrl = input.successUrl || `${fallbackBase}/featured-payment-return?status=success`;
+  const backUrl = input.cancelUrl || `${fallbackBase}/featured-payment-return?status=cancel`;
+
   const language = String(input.locale ?? "").trim().toLowerCase();
   const normalizedLanguage = language === "pt" ? "pt" : language === "it" ? "it" : language === "en" ? "en" : "es";
-  return {
-    country: resolvedCountry.scope === "specific" ? resolvedCountry.countryCode : undefined,
+
+  const payload: Record<string, unknown> = {
+    country: countryCode,
     country_code: countryCode,
     currency,
     amount: Number(input.amount ?? 0),
@@ -384,9 +476,9 @@ function buildPaymentPayload(input: {
     payment_method_flow: "REDIRECT",
     payment_method_id: "CARD",
     allow_transparent: true,
-    success_url: input.successUrl || undefined,
-    callback_url: input.successUrl || undefined,
-    back_url: input.cancelUrl || undefined,
+    success_url: successUrl,
+    callback_url: successUrl,
+    back_url: backUrl,
     notification_url: getDefaultNotificationUrl(),
     expiration_type: "DAYS",
     expiration_value: 5,
@@ -398,18 +490,27 @@ function buildPaymentPayload(input: {
       promo_code: input.promoCode ? String(input.promoCode).trim().toUpperCase() : null,
     },
   };
+
+  return payload;
 }
 
 export async function createDlocalGoFeaturedCheckout(input: CreateFeaturedCheckoutInput): Promise<CreateFeaturedCheckoutResult> {
   const planType = input.planType === "featured_monthly" ? "featured_monthly" : "featured_120d";
-  const data = await requestDlocalGo("POST", "/v1/payments", buildPaymentPayload({
-    planType,
-    serviceId: input.serviceId,
-    externalReference: input.externalReference,
-    country: input.country,
-    currency: input.currency,
-    amount: input.amount,
-    promoCode: input.promoCode,
+  const fallbackUrl = cleanEnvValue(
+    process.env.DLOCALGO_FALLBACK_CHECKOUT_URL ||
+    process.env.DLOCALGO_CHECKOUT_URL ||
+    "",
+  );
+
+  try {
+    const data = await requestDlocalGo("POST", "/v1/payments", buildPaymentPayload({
+      planType,
+      serviceId: input.serviceId,
+      externalReference: input.externalReference,
+      country: input.country,
+      currency: input.currency,
+      amount: input.amount,
+      promoCode: input.promoCode,
       email: input.email,
       title: input.title,
       description: input.description,
@@ -417,20 +518,46 @@ export async function createDlocalGoFeaturedCheckout(input: CreateFeaturedChecko
       successUrl: input.successUrl,
       cancelUrl: input.cancelUrl,
       allowRecurring: planType === "featured_monthly",
-  }));
+    }));
 
-  const details = normalizePaymentDetails(data);
-  if (!details.redirectUrl) {
-    throw new Error("dLocal Go no devolvio redirect_url para continuar el pago.");
+    const details = normalizePaymentDetails(data);
+    if (details.redirectUrl) {
+      return {
+        providerMode: "api",
+        redirectUrl: details.redirectUrl,
+        id: details.id,
+        merchant_checkout_token: details.merchantCheckoutToken,
+        raw: data,
+      };
+    }
+  } catch (error) {
+    if (fallbackUrl) {
+      console.warn("[dLocalGo API Auth Fallback]: Usando enlace de cobro de dLocal Go.", error);
+      try {
+        const url = new URL(fallbackUrl);
+        if (input.email) url.searchParams.set("email", input.email);
+        if (input.externalReference) url.searchParams.set("external_id", input.externalReference);
+        return {
+          providerMode: "manual_link",
+          redirectUrl: url.toString(),
+          id: input.externalReference ?? null,
+          merchant_checkout_token: null,
+          raw: { fallback: true, error: error instanceof Error ? error.message : String(error) },
+        };
+      } catch {
+        return {
+          providerMode: "manual_link",
+          redirectUrl: fallbackUrl,
+          id: input.externalReference ?? null,
+          merchant_checkout_token: null,
+          raw: { fallback: true, error: error instanceof Error ? error.message : String(error) },
+        };
+      }
+    }
+    throw error;
   }
 
-  return {
-    providerMode: "api",
-    redirectUrl: details.redirectUrl,
-    id: details.id,
-    merchant_checkout_token: details.merchantCheckoutToken,
-    raw: data,
-  };
+  throw new Error("dLocal Go no devolvio redirect_url para continuar el pago.");
 }
 
 export async function createDlocalGoRecurringCharge(

@@ -79,8 +79,6 @@ export function applyCloudinaryAutoTransform(url: string, width?: number) {
 export async function compressImageForUpload(file: File, options: UploadOptions = {}) {
   if (!file.type.startsWith("image/")) throw new Error("Subí una imagen válida.");
   if (file.size > MAX_ORIGINAL_IMAGE_BYTES) throw new Error("La imagen original debe pesar 10 MB o menos.");
-
-  // SVG/GIF can lose fidelity or animation when drawn to canvas; upload them directly if they pass size validation.
   if (file.type === "image/svg+xml" || file.type === "image/gif") return file;
 
   const maxSizeBytes = Math.max(64 * 1024, (options.maxSizeMB ?? DEFAULT_MAX_SIZE_MB) * 1024 * 1024);

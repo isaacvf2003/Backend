@@ -3,7 +3,7 @@ import prisma from "@/app/lib/prisma";
 import { getProviderPortalSession } from "@/app/api/_lib/providerPortal";
 import { getTravelServiceHistorySourceById, upsertDashboardServiceHistory } from "@/app/api/_lib/dashboardHistory";
 import { getLatestTravelServicePaymentByServiceId } from "@/app/api/_lib/travelServiceBilling";
-import { sendMonthlySubscriptionCancelledEmail, sendAdminNewSubmissionAlert } from "@/app/api/_lib/adminMail";
+import { sendMonthlySubscriptionCancelledEmail } from "@/app/api/_lib/adminMail";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -436,8 +436,6 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
       priceNegotiable: body.priceNegotiable === undefined ? toBoolean(currentExtra.priceNegotiable) : toBoolean(body.priceNegotiable),
       pricePeriod: body.pricePeriod ?? currentExtra.pricePeriod ?? "month",
       promoCode: body.promoCode ?? currentExtra.promoCode ?? "",
-      contanos: body.contanos ?? currentExtra.contanos ?? "",
-      description: body.contanos ?? currentExtra.description ?? "",
       category,
       typeProfile,
       publicationPlan,
@@ -531,15 +529,6 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
         updatedAt: nowIso,
       });
     }
-
-    await sendAdminNewSubmissionAlert({
-      serviceId: submissionId,
-      email: sessionEmail,
-      profileName: String(body.name ?? currentExtra.profileName ?? "").trim() || sessionEmail.split('@')[0],
-      isNewUser: false,
-      plan: String(publicationPlan ?? "basic_free"),
-      category: Array.isArray(category) ? category.join(", ") : String(category ?? ""),
-    }).catch(() => null);
 
     return NextResponse.json({
       ok: true,

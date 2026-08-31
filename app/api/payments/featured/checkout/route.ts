@@ -55,36 +55,33 @@ export async function POST(req: Request) {
     ).trim().replace(/\/$/, "");
 
     const priceRule = await resolveFeaturedPlanPriceByCountry(country, planType);
-    let promoCustomDurationDays: number | null = null;
-    let promoCustomPrice: number | null = null;
+    let durationDays = planType === "featured_120d" ? Math.max(1, Math.round(Number(priceRule.durationDays ?? 120))) : 30;
+    const finalCurrency = requestedCurrency || String(priceRule.currency ?? "USD");
+    
+    const baseAmount = Number(priceRule.amount ?? 0);
     let discountPercent = 0;
+    let promoCustomPrice: number | null = null;
+
     if (promoCode) {
-      const { findPromoCodeByCode, promoCodeStatus } = await import("@/app/api/_lib/promoCodes");
-      const promo = await findPromoCodeByCode(promoCode);
-      if (promo) {
-        const status = promoCodeStatus(promo);
-        if (status.valid) {
-          discountPercent = promo.discountPercent;
-          promoCustomDurationDays = promo.customDurationDays;
-          promoCustomPrice = promo.customPrice;
+      const { checkPromoCodeValidity } = await import("@/app/api/_lib/promoCodes");
+      const promoResult = await checkPromoCodeValidity(promoCode, { email });
+      if (promoResult.valid && promoResult.promo) {
+        discountPercent = promoResult.promo.discountPercent;
+        if (promoResult.promo.customPrice !== null && promoResult.promo.customPrice >= 0) {
+          promoCustomPrice = promoResult.promo.customPrice;
+        }
+        if (promoResult.promo.durationDays !== null && promoResult.promo.durationDays > 0) {
+          durationDays = promoResult.promo.durationDays;
         }
       }
     }
 
-    const durationDays = planType === "featured_monthly"
-      ? 30
-      : promoCustomDurationDays !== null && promoCustomDurationDays > 0
-        ? promoCustomDurationDays
-        : Math.max(1, Math.round(Number(priceRule.durationDays ?? 120)));
-
-    const finalCurrency = requestedCurrency || String(priceRule.currency ?? "USD");
-    const baseAmount = Number(priceRule.amount ?? 0);
     const finalAmount = promoCustomPrice !== null
       ? promoCustomPrice
       : Math.max(0, Number((baseAmount * (1 - discountPercent / 100)).toFixed(2)));
 
-    if (!Number.isFinite(finalAmount) || finalAmount <= 0) {
-      return NextResponse.json({ ok: false, error: "No hay precio activo configurado para este plan y país de destino." }, { status: 400 });
+    if (!Number.isFinite(finalAmount) || finalAmount < 0) {
+      return NextResponse.json({ ok: false, error: "No hay precio activo configurado para este plan y pais." }, { status: 400 });
     }
     const serviceRows = await prisma.$queryRawUnsafe<Array<{ whatSearching: string | null }>>(
       `SELECT "whatSearching" FROM travel_services WHERE id = $1 LIMIT 1`,
@@ -108,12 +105,45 @@ export async function POST(req: Request) {
 
     const safeServiceId = encodeURIComponent(serviceId || "");
     const safeLocale = encodeURIComponent(locale || "es");
-    const successUrl = frontendBase
-      ? `${frontendBase}/featured-payment-return?status=success&serviceId=${safeServiceId}&locale=${safeLocale}`
-      : undefined;
-    const cancelUrl = frontendBase
-      ? `${frontendBase}/featured-payment-return?status=cancel&serviceId=${safeServiceId}&locale=${safeLocale}`
-      : undefined;
+    const effectiveFrontendBase = frontendBase || "https://www.travelgrin.com";
+    const successUrl = `${effectiveFrontendBase}/featured-payment-return?status=success&serviceId=${safeServiceId}&locale=${safeLocale}`;
+    const cancelUrl = `${effectiveFrontendBase}/featured-payment-return?status=cancel&serviceId=${safeServiceId}&locale=${safeLocale}`;
+
+    if (finalAmount === 0) {
+      await updateTravelServicePaymentByReference(pending.externalReference, {
+        checkoutUrl: successUrl,
+        status: "paid",
+        raw: { promoCode, freeDiscount: true },
+      });
+
+      await prisma.$executeRawUnsafe(
+        `
+          UPDATE travel_services
+          SET status = 'aprobado',
+              "whatSearching" = COALESCE("whatSearching",'{}')::jsonb || $2::jsonb,
+              "updatedAt" = NOW()
+          WHERE id = $1
+        `,
+        serviceId,
+        JSON.stringify({
+          paymentStatus: "paid",
+          paymentType,
+          planType,
+          featuredExternalReference: pending.externalReference,
+          featuredCheckoutUrl: successUrl,
+          planCurrency: finalCurrency,
+          planAmount: 0,
+          planDurationDays: durationDays,
+        }),
+      );
+
+      return NextResponse.json({
+        ok: true,
+        redirectUrl: successUrl,
+        providerMode: "free_promo",
+        externalReference: pending.externalReference,
+      });
+    }
     const checkoutTitle = paymentType === "monthly"
       ? locale === "en" ? "Travelgrin Monthly Plan" : locale === "pt" ? "Travelgrin Plano mensal" : locale === "it" ? "Travelgrin Piano mensile" : "Travelgrin Plan mensual"
       : locale === "en" ? "Travelgrin Featured Publication" : locale === "pt" ? "Travelgrin Publicacao destacada" : locale === "it" ? "Travelgrin Pubblicazione in evidenza" : "Travelgrin Publicacion destacada";
@@ -126,7 +156,7 @@ export async function POST(req: Request) {
         : null;
       if (!subscriptionPlan) {
         return NextResponse.json(
-          { ok: false, errorCode: "subscription_plan_missing", error: "No hay un plan mensual activo configurado para este país de destino." },
+          { ok: false, errorCode: "subscription_plan_missing", error: "No hay un plan mensual activo configurado para este país." },
           { status: 400 },
         );
       }
@@ -196,7 +226,7 @@ export async function POST(req: Request) {
         {
           ok: false,
           errorCode: "dlocalgo_country_unsupported",
-          error: "El pais de destino seleccionado no es compatible con dLocal Go para pagos con tarjeta.",
+          error: "El pais de pasaporte seleccionado no es compatible con dLocal Go para pagos con tarjeta.",
         },
         { status: 400 },
       );
@@ -261,8 +291,10 @@ export async function POST(req: Request) {
       externalReference: pending.externalReference,
     });
   } catch (error) {
+    const errorMsg = error instanceof Error ? error.message : "Error desconocido en checkout";
+    console.error("[dLocalGo Checkout Error]:", errorMsg);
     return NextResponse.json(
-      { ok: false, error: error instanceof Error ? error.message : "unknown" },
+      { ok: false, error: errorMsg },
       { status: 500 },
     );
   }

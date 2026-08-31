@@ -1,6 +1,7 @@
 import { prisma } from "@/app/lib/prisma";
 import type { DlocalGoPaymentDetails } from "@/app/api/_lib/dlocalgo";
 import { updateTravelServicePaymentByReference, type TravelServicePaymentRecord, type TravelServicePaymentStatus } from "@/app/api/_lib/travelServiceBilling";
+import { sendTravelServiceReceivedEmail } from "@/app/api/_lib/adminMail";
 
 function parseJsonObject(value: unknown) {
   try {
@@ -244,7 +245,9 @@ export async function applyResolvedTravelServicePayment(
   if (!normalizedRequestKind) {
     normalizedRequestKind = String(current.requestKind ?? "").trim().toLowerCase();
   }
-  const isDirectRenewalRequest = false;
+  const isDirectRenewalRequest =
+    normalizedRequestKind === "renew_featured_120d" ||
+    normalizedRequestKind === "renew_featured_monthly";
 
   if (storedStatus === "paid") {
     const expiry = resolveNextExpiry({
@@ -289,6 +292,15 @@ export async function applyResolvedTravelServicePayment(
       featured: true,
       planType: targetPlan,
     });
+
+    const recipientEmail = String(payment.payerEmail || current.email || "").trim();
+    if (recipientEmail) {
+      await sendTravelServiceReceivedEmail({
+        email: recipientEmail,
+        locale: String(current.locale ?? "es"),
+        recipientName: String(current.name ?? "").trim(),
+      }).catch(() => null);
+    }
   } else if (storedStatus === "failed" || storedStatus === "cancelled") {
     if (options?.source !== "recurring") {
       await updateTravelServiceLifecycleStatus(payment.serviceId, storedStatus === "cancelled" ? "pago_cancelado" : "pago_fallido");

@@ -17,7 +17,6 @@ export async function PATCH(req: Request, { params }: Params) {
     order: number;
   }>;
 
-  // Persist block-level visibleInCard inside labelI18n as a meta key.
   let mergedLabelI18n = body.labelI18n ?? undefined;
   if (body.visibleInCard !== undefined) {
     const existing = await prisma.filterGroup.findUnique({ where: { id: params.id }, select: { labelI18n: true } });

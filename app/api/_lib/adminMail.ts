@@ -8,7 +8,6 @@ import {
   getSmtpPort,
   getSmtpUser,
   isSmtpSecure,
-  getDefaultAdminEmail,
 } from "@/app/lib/adminSecurity";
 
 type Locale = "es" | "en" | "pt" | "it";
@@ -21,32 +20,9 @@ function normalizeLocale(value?: string | null): Locale {
   return "es";
 }
 
-function resolveTimezone(email: string, locale: Locale): string {
-  const cleanEmail = String(email ?? "").trim().toLowerCase();
-  
-  if (cleanEmail.endsWith(".it")) return "Europe/Rome";
-  if (cleanEmail.endsWith(".es")) return "Europe/Madrid";
-  if (cleanEmail.endsWith(".br")) return "America/Sao_Paulo";
-  if (cleanEmail.endsWith(".mx")) return "America/Mexico_City";
-  if (cleanEmail.endsWith(".co")) return "America/Bogota";
-  if (cleanEmail.endsWith(".cl")) return "America/Santiago";
-  if (cleanEmail.endsWith(".uy")) return "America/Montevideo";
-  if (cleanEmail.endsWith(".pe")) return "America/Lima";
-  if (cleanEmail.endsWith(".ve")) return "America/Caracas";
-  if (cleanEmail.endsWith(".ar")) return "America/Argentina/Buenos_Aires";
-  if (cleanEmail.endsWith(".uk")) return "Europe/London";
-  
-  if (locale === "it") return "Europe/Rome";
-  if (locale === "pt") return "America/Sao_Paulo";
-  if (locale === "en") return "America/New_York";
-  
-  return "America/Argentina/Buenos_Aires";
-}
-
-function greetingByHour(locale: Locale, email?: string, date = new Date()) {
-  const timeZone = resolveTimezone(email ?? "", locale);
-  const hour = Number(new Intl.DateTimeFormat("en-US", { hour: "2-digit", hour12: false, timeZone }).format(date));
-  const slot = (hour >= 6 && hour < 12) ? "morning" : (hour >= 12 && hour < 20) ? "afternoon" : "night";
+function greetingByHour(locale: Locale, date = new Date()) {
+  const hour = Number(new Intl.DateTimeFormat("en-US", { hour: "2-digit", hour12: false, timeZone: "America/Argentina/Buenos_Aires" }).format(date));
+  const slot = hour < 12 ? "morning" : hour < 20 ? "afternoon" : "night";
   const map = {
     es: { morning: "Buenos días", afternoon: "Buenas tardes", night: "Buenas noches" },
     en: { morning: "Good morning", afternoon: "Good afternoon", night: "Good evening" },
@@ -116,13 +92,12 @@ function getBrandLogoUrl() {
 
 function renderEmailShell(params: {
   locale: Locale;
-  email?: string;
   title: string;
   intro?: string;
   recipientName?: string | null;
   bodyHtml: string;
 }) {
-  const greeting = greetingByHour(params.locale, params.email);
+  const greeting = greetingByHour(params.locale);
   const safeTitle = escapeHtml(params.title);
   const safeIntro = params.intro ? escapeHtml(params.intro) : "";
   const person = String(params.recipientName ?? "").trim();
@@ -261,12 +236,12 @@ export async function sendRefundSuccessEmail(params: {
       body: "Il tuo rimborso è stato elaborato con successo. La richiesta è stata rimborsata e non è richiesta alcuna ulteriore azione da parte tua.",
     },
   } as const;
+  const txt = copy[locale];
   await sendEmail({
     to: params.email,
     subject: txt.subject,
     html: renderEmailShell({
       locale,
-      email: params.email,
       title: txt.title,
       recipientName: params.recipientName,
       bodyHtml: `<p style="margin:0;font-size:16px;line-height:1.7;color:#334155">${escapeHtml(txt.body)}</p>`,
@@ -329,7 +304,6 @@ export async function sendMonthlySubscriptionCancelledEmail(params: {
     subject: txt.subject,
     html: renderEmailShell({
       locale,
-      email: params.email,
       title: txt.title,
       recipientName: params.recipientName,
       bodyHtml: `
@@ -365,7 +339,6 @@ export async function sendTravelServiceReceivedEmail(params: {
     subject: subjectMap[locale],
     html: renderEmailShell({
       locale,
-      email: params.email,
       title: subjectMap[locale],
       recipientName: params.recipientName,
       bodyHtml: `<p style="margin:0;font-size:16px;line-height:1.7;color:#334155">${escapeHtml(messageMap[locale])}</p>`,
@@ -534,7 +507,6 @@ export async function sendTravelServiceStatusEmail(params: {
     subject: emailSubject,
     html: renderEmailShell({
       locale,
-      email: params.email,
       title: emailSubject,
       recipientName: params.recipientName,
       bodyHtml: `
@@ -559,7 +531,6 @@ export async function sendPublicationChangeStatusEmail(params: {
   publicationUrl?: string | null;
   resumeUrl?: string | null;
   statusReason?: string | null;
-  isRenewal?: boolean | null;
 }) {
   if (getMailProvider() === "none") return;
   if (!isValidEmailAddress(params.email)) return;
@@ -567,27 +538,27 @@ export async function sendPublicationChangeStatusEmail(params: {
   const copy = {
     es: {
       subject: {
-        aprobado: params.isRenewal ? "Tu renovación de destacado fue aprobada en TravelGrin" : "Tus cambios fueron aprobados en TravelGrin",
-        rechazado: params.isRenewal ? "Tu renovación de destacado no fue aprobada en TravelGrin" : "Tus cambios no fueron aprobados en TravelGrin",
-        "falta info": params.isRenewal ? "Necesitamos más información para procesar tu renovación en TravelGrin" : "Necesitamos mas informacion para actualizar tu publicacion",
+        aprobado: "Tus cambios fueron aprobados en TravelGrin",
+        rechazado: "Tus cambios no fueron aprobados en TravelGrin",
+        "falta info": "Necesitamos mas informacion para actualizar tu publicacion",
       },
-      approved: params.isRenewal ? "El administrador aprobó tu solicitud de renovación de destacado y la publicación ya fue actualizada." : "El admin aprobo tu solicitud de cambios y la publicacion ya fue actualizada.",
-      rejected: params.isRenewal ? "El administrador revisó tu solicitud de renovación de destacado y no fue aprobada." : "El admin reviso tu solicitud de cambios y no fue aprobada.",
-      needsInfo: params.isRenewal ? "El administrador necesita que completes o corrijas información antes de aplicar la renovación de destacado." : "El admin necesita que completes o corrijas informacion antes de aplicar los cambios.",
-      publication: "Publicación",
+      approved: "El admin aprobo tu solicitud de cambios y la publicacion ya fue actualizada.",
+      rejected: "El admin reviso tu solicitud de cambios y no fue aprobada.",
+      needsInfo: "El admin necesita que completes o corrijas informacion antes de aplicar los cambios.",
+      publication: "Publicacion",
       reason: "Motivo",
-      view: "Ver publicación",
-      complete: "Completar información",
+      view: "Ver publicacion",
+      complete: "Completar informacion",
     },
     en: {
       subject: {
-        aprobado: params.isRenewal ? "Your featured renewal was approved on TravelGrin" : "Your changes were approved on TravelGrin",
-        rechazado: params.isRenewal ? "Your featured renewal was not approved on TravelGrin" : "Your changes were not approved on TravelGrin",
-        "falta info": params.isRenewal ? "We need more information to process your renewal on TravelGrin" : "We need more information to update your publication",
+        aprobado: "Your changes were approved on TravelGrin",
+        rechazado: "Your changes were not approved on TravelGrin",
+        "falta info": "We need more information to update your publication",
       },
-      approved: params.isRenewal ? "The admin approved your featured renewal request and the publication has been updated." : "The admin approved your change request and the publication has been updated.",
-      rejected: params.isRenewal ? "The admin reviewed your featured renewal request and it was not approved." : "The admin reviewed your change request and it was not approved.",
-      needsInfo: params.isRenewal ? "The admin needs you to complete or correct information before applying the featured renewal." : "The admin needs you to complete or correct information before applying the changes.",
+      approved: "The admin approved your change request and the publication has been updated.",
+      rejected: "The admin reviewed your change request and it was not approved.",
+      needsInfo: "The admin needs you to complete or correct information before applying the changes.",
       publication: "Publication",
       reason: "Reason",
       view: "View publication",
@@ -595,27 +566,27 @@ export async function sendPublicationChangeStatusEmail(params: {
     },
     pt: {
       subject: {
-        aprobado: params.isRenewal ? "Sua renovação de destaque foi aprovada na TravelGrin" : "Suas alteracoes foram aprovadas na TravelGrin",
-        rechazado: params.isRenewal ? "Sua renovação de destaque não foi aprovada na TravelGrin" : "Suas alteracoes nao foram aprovadas na TravelGrin",
-        "falta info": params.isRenewal ? "Precisamos de mais informações para processar sua renovação na TravelGrin" : "Precisamos de mais informacoes para atualizar sua publicacao",
+        aprobado: "Suas alteracoes foram aprovadas na TravelGrin",
+        rechazado: "Suas alteracoes nao foram aprovadas na TravelGrin",
+        "falta info": "Precisamos de mais informacoes para atualizar sua publicacao",
       },
-      approved: params.isRenewal ? "O administrador aprovou sua solicitação de renovação de destaque e a publicação já foi atualizada." : "O admin aprovou sua solicitacao de alteracoes e a publicacao ja foi atualizada.",
-      rejected: params.isRenewal ? "O administrador revisou sua solicitação de renovação de destaque e ela não foi aprovada." : "O admin revisou sua solicitacao de alteracoes e ela nao foi aprovada.",
-      needsInfo: params.isRenewal ? "O administrador precisa que você complete ou corrija informações antes de aplicar la renovação de destaque." : "O admin precisa que voce complete ou corrija informacoes antes de aplicar as alteracoes.",
-      publication: "Publicação",
+      approved: "O admin aprovou sua solicitacao de alteracoes e a publicacao ja foi atualizada.",
+      rejected: "O admin revisou sua solicitacao de alteracoes e ela nao foi aprovada.",
+      needsInfo: "O admin precisa que voce complete ou corrija informacoes antes de aplicar as alteracoes.",
+      publication: "Publicacao",
       reason: "Motivo",
-      view: "Ver publicação",
-      complete: "Completar informações",
+      view: "Ver publicacao",
+      complete: "Completar informacoes",
     },
     it: {
       subject: {
-        aprobado: params.isRenewal ? "Il tuo rinnovo in evidenza è stato approvato su TravelGrin" : "Le tue modifiche sono state approvate su TravelGrin",
-        rechazado: params.isRenewal ? "Il tuo rinnovo in evidenza non è stato approvato su TravelGrin" : "Le tue modifiche non sono state approvate su TravelGrin",
-        "falta info": params.isRenewal ? "Abbiamo bisogno di più informazioni per elaborare il tuo rinnovo su TravelGrin" : "Abbiamo bisogno di piu informazioni per aggiornare la tua pubblicazione",
+        aprobado: "Le tue modifiche sono state approvate su TravelGrin",
+        rechazado: "Le tue modifiche non sono state approvate su TravelGrin",
+        "falta info": "Abbiamo bisogno di piu informazioni per aggiornare la tua pubblicazione",
       },
-      approved: params.isRenewal ? "L'amministratore ha approvato la tua richiesta di rinnovo in evidenza e la pubblicazione è stata aggiornata." : "L'admin ha approvato la tua richiesta di modifica e la pubblicazione e stata aggiornata.",
-      rejected: params.isRenewal ? "L'amministratore ha esaminato la tua richiesta di rinnovo in evidenza e non è stata approvata." : "L'admin ha revisionato la tua richiesta di modifica e non e stata approvata.",
-      needsInfo: params.isRenewal ? "L'amministratore ha bisogno che tu completi o corregga le informazioni prima di applicare il rinnovo in evidenza." : "L'admin ha bisogno che completi o correggi alcune informazioni prima di applicare le modifiche.",
+      approved: "L'admin ha approvato la tua richiesta di modifica e la pubblicazione e stata aggiornata.",
+      rejected: "L'admin ha revisionato la tua richiesta di modifica e non e stata approvata.",
+      needsInfo: "L'admin ha bisogno che completi o correggi alcune informazioni prima di applicare le modifiche.",
       publication: "Pubblicazione",
       reason: "Motivo",
       view: "Vedi pubblicazione",
@@ -648,7 +619,6 @@ export async function sendPublicationChangeStatusEmail(params: {
     subject,
     html: renderEmailShell({
       locale,
-      email: params.email,
       title: subject,
       recipientName: params.recipientName,
       bodyHtml: `
@@ -782,7 +752,6 @@ export async function sendProviderPortalMagicLinkEmail(params: {
     subject: txt.subject,
     html: renderEmailShell({
       locale,
-      email: params.email,
       title: txt.subject,
       recipientName: params.recipientName,
       intro: txt.intro,
@@ -1099,39 +1068,4 @@ export async function sendTravelInterestMatchesEmail(params: {
       bodyHtml: `${cards}${moreHtml}`,
     }),
   });
-}
-
-export async function sendAdminNewSubmissionAlert(params: {
-  serviceId: string;
-  email: string;
-  profileName: string;
-  isNewUser: boolean;
-  plan: string;
-  category: string;
-}) {
-  if (getMailProvider() === "none") return;
-  const to = getDefaultAdminEmail();
-  if (!to) return;
-  
-  const typeLabel = params.isNewUser ? "Nueva Solicitud / Registro" : "Resubida / Modificación de Solicitud";
-  const frontendUrl = getFrontendBaseUrl() || "https://travelgrin.com";
-  
-  await sendEmail({
-    to,
-    subject: `[TravelGrin Admin] ${typeLabel} - ${params.profileName}`,
-    html: `
-      <div style="font-family:Arial,sans-serif;max-width:640px;margin:0 auto;padding:24px;color:#0f172a;background:#f8fafc;border:1px solid #cbd5e1;border-radius:18px">
-        <h2 style="margin:0 0 16px;color:#0ea5b7;font-size:22px;border-bottom:2px solid #0ea5b7;padding-bottom:8px">${typeLabel}</h2>
-        <p style="margin:0 0 10px;font-size:15px;line-height:1.5"><strong>Usuario (Oferente):</strong> ${escapeHtml(params.profileName)}</p>
-        <p style="margin:0 0 10px;font-size:15px;line-height:1.5"><strong>Email:</strong> ${escapeHtml(params.email)}</p>
-        <p style="margin:0 0 10px;font-size:15px;line-height:1.5"><strong>ID de la Solicitud:</strong> ${escapeHtml(params.serviceId)}</p>
-        <p style="margin:0 0 10px;font-size:15px;line-height:1.5"><strong>Plan Solicitado:</strong> ${escapeHtml(params.plan)}</p>
-        <p style="margin:0 0 10px;font-size:15px;line-height:1.5"><strong>Categoría:</strong> ${escapeHtml(params.category)}</p>
-        <hr style="border:none;border-top:1px solid #cbd5e1;margin:18px 0" />
-        <div style="margin-top:14px">
-          <a href="${frontendUrl}/tgn-panel-control?section=usuarios" style="display:inline-block;background:#0ea5b7;color:#fff;text-decoration:none;padding:12px 18px;border-radius:10px;font-weight:600;font-size:15px">Ver en el Panel de Control</a>
-        </div>
-      </div>
-    `,
-  }).catch(() => null);
 }

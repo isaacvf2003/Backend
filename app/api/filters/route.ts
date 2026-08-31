@@ -11,21 +11,9 @@ function parseRange(value: string) {
   return { min, max };
 }
 
-let cachedFiltersResponse: any = null;
-let cachedFiltersTimestamp = 0;
-const CACHE_TTL = 30000; // 30 seconds
+export const dynamic = "force-dynamic";
 
-// Public: used by the search page to render dynamic filter groups.
 export async function GET() {
-  const nowTime = Date.now();
-  if (cachedFiltersResponse && nowTime - cachedFiltersTimestamp < CACHE_TTL) {
-    return NextResponse.json(cachedFiltersResponse, {
-      headers: {
-        "Cache-Control": "public, max-age=60, s-maxage=60, stale-while-revalidate=30",
-      },
-    });
-  }
-
   await ensurePriceBlock();
   const groups = await prisma.filterGroup.findMany({
     where: { isProfileBlock: false, isPublicVisible: true },
@@ -78,12 +66,10 @@ export async function GET() {
   });
 
   const responseData = { ok: true, groups: normalized };
-  cachedFiltersResponse = responseData;
-  cachedFiltersTimestamp = nowTime;
 
   return NextResponse.json(responseData, {
     headers: {
-      "Cache-Control": "public, max-age=60, s-maxage=60, stale-while-revalidate=30",
+      "Cache-Control": "no-store, must-revalidate",
     },
   });
 }
