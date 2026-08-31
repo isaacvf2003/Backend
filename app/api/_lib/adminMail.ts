@@ -319,19 +319,31 @@ export async function sendTravelServiceReceivedEmail(params: {
   email: string;
   locale?: string | null;
   recipientName?: string | null;
+  isFeaturedPayment?: boolean;
 }) {
   const locale = normalizeLocale(params.locale);
+  const isFeatured = params.isFeaturedPayment === true;
+
   const subjectMap = {
-    es: "Recibimos tu formulario en TravelGrin",
-    en: "We received your TravelGrin form",
-    pt: "Recebemos seu formulário na TravelGrin",
-    it: "Abbiamo ricevuto il tuo modulo su TravelGrin",
+    es: isFeatured ? "¡Recibimos tu pago y tu solicitud destacada en TravelGrin!" : "Recibimos tu formulario en TravelGrin",
+    en: isFeatured ? "We received your payment and featured request on TravelGrin!" : "We received your TravelGrin form",
+    pt: isFeatured ? "Recebemos seu pagamento e solicitação em destaque na TravelGrin!" : "Recebemos seu formulário na TravelGrin",
+    it: isFeatured ? "Abbiamo ricevuto il tuo pagamento e la richiesta in evidenza su TravelGrin!" : "Abbiamo ricevuto il tuo modulo su TravelGrin",
   } as const;
+
   const messageMap = {
-    es: "Gracias por tu registro. Estaremos revisando tu formulario y pronto nos pondremos en contacto contigo.",
-    en: "Thank you for registering. We will review your form and contact you soon.",
-    pt: "Obrigado pelo seu registro. Vamos revisar seu formulário e entraremos em contato em breve.",
-    it: "Grazie per la registrazione. Esamineremo il tuo modulo e ti contatteremo presto.",
+    es: isFeatured
+      ? "¡Gracias por tu pago! Hemos recibido la solicitud de tu publicación destacada. Estaremos revisando tu formulario y pronto nos pondremos en contacto contigo o verás tu publicación activa."
+      : "Gracias por tu registro. Estaremos revisando tu formulario y pronto nos pondremos en contacto contigo.",
+    en: isFeatured
+      ? "Thank you for your payment! We have received your featured listing request. We will review your form and contact you soon or activate your publication."
+      : "Thank you for registering. We will review your form and contact you soon.",
+    pt: isFeatured
+      ? "Obrigado pelo seu pagamento! Recebemos a solicitação da sua publicação em destaque. Vamos revisar seu formulário e entraremos em contato em breve."
+      : "Obrigado pelo seu registro. Vamos revisar seu formulário e entraremos em contato em breve.",
+    it: isFeatured
+      ? "Grazie per il tuo pagamento! Abbiamo ricevuto la richiesta per la tua pubblicazione in evidenza. Esamineremo il tuo modulo e ti contatteremo presto."
+      : "Grazie per la registrazione. Esamineremo il tuo modulo e ti contatteremo presto.",
   } as const;
 
   await sendEmail({

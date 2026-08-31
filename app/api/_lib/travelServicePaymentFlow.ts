@@ -299,6 +299,7 @@ export async function applyResolvedTravelServicePayment(
         email: recipientEmail,
         locale: String(current.locale ?? "es"),
         recipientName: String(current.name ?? "").trim(),
+        isFeaturedPayment: true,
       }).catch(() => null);
     }
   } else if (storedStatus === "failed" || storedStatus === "cancelled") {

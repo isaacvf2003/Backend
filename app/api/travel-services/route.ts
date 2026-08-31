@@ -884,11 +884,12 @@ export async function POST(request: Request) {
       initialStatus !== "aprobado" &&
       (!promoMeta || (promoMeta && Number(promoMeta.finalAmount ?? 0) > 0));
 
-    if (String(body.email ?? "").trim() && !isPaidPlanNeedingCheckout) {
+    if (persistedEmail && !isPaidPlanNeedingCheckout) {
       await sendTravelServiceReceivedEmail({
-        email: String(body.email).trim(),
+        email: persistedEmail,
         locale: String(body.locale ?? "es"),
         recipientName: String(body.name ?? "").trim(),
+        isFeaturedPayment: publicationPlan === "featured" || publicationPlan === "monthly",
       }).catch(() => null);
     }
 
