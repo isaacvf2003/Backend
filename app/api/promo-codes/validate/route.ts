@@ -1,3 +1,4 @@
+import { NextResponse } from "next/server";
 import { checkPromoCodeValidity, normalizePromoCode } from "@/app/api/_lib/promoCodes";
 
 export const dynamic = "force-dynamic";
@@ -52,7 +53,7 @@ export async function POST(req: Request) {
         expiresAt: promo.expiresAt,
         maxUses: promo.maxUses,
         usedCount: promo.usedCount,
-        remainingUses: status.remainingUses,
+        remainingUses: result.remainingUses,
         scope: promo.scope,
       },
       pricing: {
