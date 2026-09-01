@@ -204,50 +204,42 @@ async function fetchPageContent(url: string) {
 
 async function getAvailableSystemTaxonomies() {
   try {
-    const [dbCategories, dbFilterGroups] = await Promise.all([
-      prisma.category.findMany({
-        where: { isPublicVisible: true },
-        select: { description: true, parentId: true },
-      }),
-      prisma.filterGroup.findMany({
-        select: { key: true, label: true, options: { select: { label: true, value: true } } },
-      }),
-    ]);
+    const dbCategories = await prisma.category.findMany({
+      where: { isPublicVisible: true },
+      select: { id: true, description: true, taxonomyType: true, parentId: true },
+    });
 
-    const parents = dbCategories.filter((c) => !c.parentId).map((c) => c.description).filter(Boolean);
-    const children = dbCategories.filter((c) => c.parentId).map((c) => c.description).filter(Boolean);
-
-    const getGroupOptions = (keyMatch: string) => {
-      const group = dbFilterGroups.find(
-        (g) => g.key.toLowerCase().includes(keyMatch) || g.label.toLowerCase().includes(keyMatch)
-      );
-      return group ? group.options.map((o) => o.label || o.value).filter(Boolean) : [];
+    const normalizeType = (t: string | null | undefined) => {
+      const clean = String(t ?? "").toLowerCase().trim();
+      if (["tipo", "tipos"].includes(clean)) return "tipo";
+      if (["prestacion", "prestaciones"].includes(clean)) return "prestacion";
+      if (["idioma", "idiomas"].includes(clean)) return "idioma";
+      if (clean === "actividad") return "actividad";
+      if (clean === "modalidad") return "modalidad";
+      return "categoria";
     };
 
+    const mainCats = dbCategories.filter((c) => normalizeType(c.taxonomyType) === "categoria" && !c.parentId).map((c) => c.description).filter(Boolean);
+    const subCats = dbCategories.filter((c) => normalizeType(c.taxonomyType) === "categoria" && c.parentId).map((c) => c.description).filter(Boolean);
+    const activities = dbCategories.filter((c) => normalizeType(c.taxonomyType) === "actividad").map((c) => c.description).filter(Boolean);
+    const types = dbCategories.filter((c) => normalizeType(c.taxonomyType) === "tipo").map((c) => c.description).filter(Boolean);
+    const modalities = dbCategories.filter((c) => normalizeType(c.taxonomyType) === "modalidad").map((c) => c.description).filter(Boolean);
+
     return {
-      categories: Array.from(new Set(parents)),
-      subcategories: Array.from(new Set(children)),
-      activities: getGroupOptions("actividad"),
-      types: getGroupOptions("tipo"),
-      modalities: getGroupOptions("modalidad"),
+      categories: Array.from(new Set(mainCats)),
+      subcategories: Array.from(new Set(subCats)),
+      activities: Array.from(new Set(activities)),
+      types: Array.from(new Set(types)),
+      modalities: Array.from(new Set(modalities)),
     };
   } catch (e) {
+    console.error("Error fetching system taxonomies from DB:", e);
     return {
-      categories: [
-        "Gestiones migratorias y visas",
-        "Estudios Universitarios",
-        "Salud y Bienestar",
-        "Asesoría Legal y Abogados",
-      ],
-      subcategories: [
-        "Visas de entrada",
-        "Residencia y ciudadanía",
-        "Grado y Posgrado",
-        "Asesoría legal migratoria",
-      ],
-      activities: ["Asesoría legal y traductores", "Acompañamiento en destino", "Trámites universitarios"],
-      types: ["Estudio de abogados", "Universidad", "Hospital / Clínica", "Agencia"],
-      modalities: ["Presencial", "Virtual / Remoto"],
+      categories: [],
+      subcategories: [],
+      activities: [],
+      types: [],
+      modalities: [],
     };
   }
 }
@@ -266,12 +258,12 @@ DATOS EXTRAÍDOS DE LA WEB:
 - Meta Descripción: ${extractedData.description}
 - Texto Completo: ${extractedData.textContent}
 
-OPCIONES DE TAXONOMÍAS DISPONIBLES EN EL SISTEMA (DEBES SELECCIONAR VALORES DE ESTAS LISTAS):
-- Categorías: ${taxonomies.categories.join(", ")}
-- Subcategorías: ${taxonomies.subcategories.join(", ")}
-- Actividades: ${taxonomies.activities.join(", ")}
-- Tipos de perfil: ${taxonomies.types.join(", ")}
-- Modalidades: ${taxonomies.modalities.join(", ")}
+OPCIONES DE TAXONOMÍAS EXISTENTES EN LA BASE DE DATOS DEL ADMINISTRADOR (IMPORTANTE: SOLO PUEDES ELEGIR VALORES DE ESTAS LISTAS):
+- Categorías permitidas: ${taxonomies.categories.length ? taxonomies.categories.map((c: string) => `"${c}"`).join(", ") : "Ninguna (dejar array vacío)"}
+- Subcategorías permitidas: ${taxonomies.subcategories.length ? taxonomies.subcategories.map((c: string) => `"${c}"`).join(", ") : "Ninguna (dejar array vacío)"}
+- Actividades permitidas: ${taxonomies.activities.length ? taxonomies.activities.map((c: string) => `"${c}"`).join(", ") : "Ninguna (dejar array vacío)"}
+- Tipos de perfil permitidos: ${taxonomies.types.length ? taxonomies.types.map((c: string) => `"${c}"`).join(", ") : "Ninguna (dejar array vacío)"}
+- Modalidades permitidas: ${taxonomies.modalities.length ? taxonomies.modalities.map((c: string) => `"${c}"`).join(", ") : "Ninguna (dejar array vacío)"}
 
 REGLAS ESTRUCTURALES OBLIGATORIAS:
 
@@ -297,17 +289,17 @@ La descripción principal DEBE SEGUIR ESTA ESTRUCTURA HTML EXACTA (SIN EL SCORE 
   "title": "Score Scout 78/100",
   "titleI18n": { "es": "Score Scout 78/100", "en": "Score Scout 78/100", "pt": "Score Scout 78/100", "it": "Score Scout 78/100" },
   "body": "<p><strong>Score Scout 78/100:</strong><br>Presencia/reputación 18/25 · Contacto verificable 14/15 · Experiencia extranjeros 16/20 · Claridad propuesta 13/15 · Transparencia/seguridad 10/15 · Datos institucionales 7/10<br>Madurez: Experimentado - Vínculo: Directo</p>",
-  "bodyI18n": { ... traducido a los 4 idiomas },
+  "bodyI18n": { ... traducido a los 4 idiomas (es, en, pt, it) },
   "visibleInCard": true
 }
 Adicionalmente puedes agregar 1 o 2 bloques extra (ej. "Requisitos y Admisión", "Programas y Servicios").
 
 3. 'publisherName': Nombre de la institución u oferente (ej: "Universidad de Buenos Aires", "Hospital Italiano", "Immi Legal").
 
-4. 'headquarterCountry': Si no es viaje, el país por defecto es "Argentina".
+4. 'headquarterCountry': Si no es viaje internacional, el país por defecto es "Argentina".
 5. 'headquarterCity': Ciudad principal (ej: "Buenos Aires").
 
-6. 'categorySelections', 'subcategorySelections', 'providerActivities', 'providerTypes', 'providerModalities': Arrays de strings seleccionados de las listas de taxonomías entregadas arriba.
+6. 'categorySelections', 'subcategorySelections', 'providerActivities', 'providerTypes', 'providerModalities': Arrays de strings seleccionados ÚNICAMENTE de las listas de taxonomías entregadas arriba. Si ninguna lista aplica o está vacía, devuelve array vacío [].
 
 Responde ÚNICAMENTE con el objeto JSON estructurado, sin markdown de bloques de código.
 `;
@@ -336,7 +328,7 @@ Responde ÚNICAMENTE con el objeto JSON estructurado, sin markdown de bloques de
   const rawJsonText = data.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
   const parsed = JSON.parse(rawJsonText.replace(/```json|```/g, "").trim());
 
-  return formatPublicationResult(parsed, extractedData);
+  return formatPublicationResult(parsed, extractedData, taxonomies);
 }
 
 async function processWithOpenAI(
@@ -353,7 +345,7 @@ DATOS WEB:
 - Meta Descripción: ${extractedData.description}
 - Texto: ${extractedData.textContent}
 
-OPCIONES TAXONOMÍAS:
+OPCIONES TAXONOMÍAS EXISTENTES EN LA BASE DE DATOS (SOLO SELECCIONA VALORES QUE EXISTAN EN ESTAS LISTAS):
 - Categorías: ${taxonomies.categories.join(", ")}
 - Subcategorías: ${taxonomies.subcategories.join(", ")}
 - Actividades: ${taxonomies.activities.join(", ")}
@@ -396,10 +388,10 @@ Genera JSON estricto con los campos correspondientes traducidos a es, en, pt, it
   const rawContent = data.choices?.[0]?.message?.content || "{}";
   const parsed = JSON.parse(rawContent);
 
-  return formatPublicationResult(parsed, extractedData);
+  return formatPublicationResult(parsed, extractedData, taxonomies);
 }
 
-function createFallbackPublication(extractedData: any): ScrapedPublication {
+function createFallbackPublication(extractedData: any, taxonomies?: any): ScrapedPublication {
   const host = new URL(extractedData.url).hostname.replace("www.", "");
   const title = extractedData.title || `Servicios de ${host}`;
 
@@ -428,6 +420,12 @@ function createFallbackPublication(extractedData: any): ScrapedPublication {
 Presencia/reputación 18/25 · Contacto verificable 14/15 · Experiencia extranjeros 16/20 · Claridad propuesta 13/15 · Transparencia/seguridad 10/15 · Datos institucionales 7/10<br>
 Madurez: Experimentado - Vínculo: Directo</p>
 `;
+
+  const validCat = taxonomies?.categories?.[0] || "";
+  const validSubcat = taxonomies?.subcategories?.[0] || "";
+  const validAct = taxonomies?.activities?.[0] ? [taxonomies.activities[0]] : [];
+  const validType = taxonomies?.types?.[0] ? [taxonomies.types[0]] : [];
+  const validMod = taxonomies?.modalities?.[0] ? [taxonomies.modalities[0]] : [];
 
   return {
     url: extractedData.url,
@@ -459,7 +457,7 @@ Madurez: Experimentado - Vínculo: Directo</p>
       es: `Institución y proveedor oficial de servicios en ${host}.`,
       en: `Official institution and service provider at ${host}.`,
       pt: `Instituição e provedor oficial de serviços em ${host}.`,
-      it: `Istituzione e fornitore ufficiale di servizi in ${host}.`,
+      it: `Istituzione e fornitore ufficiale di serviços in ${host}.`,
     },
     providerStartYear: "2010",
     providerRating: "4.8",
@@ -478,17 +476,25 @@ Madurez: Experimentado - Vínculo: Directo</p>
     website: extractedData.url,
     socialLinksDetailed: extractedData.socialLinksExtracted || [{ kind: "web", label: "Sitio Oficial", url: extractedData.url }],
     images: extractedData.images || [],
-    category: "Estudios Universitarios",
-    subcategory: "Institución",
-    categorySelections: ["Estudios Universitarios"],
-    subcategorySelections: ["Institución"],
-    providerActivities: ["Trámites universitarios"],
-    providerTypes: ["Universidad"],
-    providerModalities: ["Presencial"],
+    category: validCat,
+    subcategory: validSubcat,
+    categorySelections: validCat ? [validCat] : [],
+    subcategorySelections: validSubcat ? [validSubcat] : [],
+    providerActivities: validAct,
+    providerTypes: validType,
+    providerModalities: validMod,
   };
 }
 
-function formatPublicationResult(parsed: any, extractedData: any): ScrapedPublication {
+function filterExistingTaxonomiesOnly(inputList: any, validList: string[]): string[] {
+  if (!Array.isArray(inputList) || !validList || !validList.length) return [];
+  const validSet = new Set(validList.map((s) => s.toLowerCase().trim()));
+  return inputList
+    .map((item) => String(item ?? "").trim())
+    .filter((item) => item && validSet.has(item.toLowerCase()));
+}
+
+function formatPublicationResult(parsed: any, extractedData: any, taxonomies?: any): ScrapedPublication {
   const host = new URL(extractedData.url).hostname.replace("www.", "");
   const title = parsed.title || extractedData.title || `Publicación de ${host}`;
   const desc = parsed.description || `<p>${extractedData.description || "Sin descripción"}</p>`;
@@ -496,6 +502,19 @@ function formatPublicationResult(parsed: any, extractedData: any): ScrapedPublic
   const socialLinks = Array.isArray(parsed.socialLinksDetailed) && parsed.socialLinksDetailed.length
     ? parsed.socialLinksDetailed
     : (extractedData.socialLinksExtracted || [{ kind: "web", label: "Página oficial", url: extractedData.url }]);
+
+  // Filter against DB valid taxonomies
+  const validCats = taxonomies?.categories || [];
+  const validSubcats = taxonomies?.subcategories || [];
+  const validActs = taxonomies?.activities || [];
+  const validTypes = taxonomies?.types || [];
+  const validMods = taxonomies?.modalities || [];
+
+  const matchedCatSelections = filterExistingTaxonomiesOnly(parsed.categorySelections || [parsed.category], validCats);
+  const matchedSubcatSelections = filterExistingTaxonomiesOnly(parsed.subcategorySelections || [parsed.subcategory], validSubcats);
+  const matchedActivities = filterExistingTaxonomiesOnly(parsed.providerActivities, validActs);
+  const matchedTypes = filterExistingTaxonomiesOnly(parsed.providerTypes, validTypes);
+  const matchedModalities = filterExistingTaxonomiesOnly(parsed.providerModalities, validMods);
 
   return {
     url: extractedData.url,
@@ -528,13 +547,13 @@ function formatPublicationResult(parsed: any, extractedData: any): ScrapedPublic
     website: parsed.website || extractedData.url,
     socialLinksDetailed: socialLinks,
     images: extractedData.images || [],
-    category: parsed.category || "Estudios Universitarios",
-    subcategory: parsed.subcategory || "",
-    categorySelections: Array.isArray(parsed.categorySelections) ? parsed.categorySelections : [parsed.category || "Estudios Universitarios"],
-    subcategorySelections: Array.isArray(parsed.subcategorySelections) ? parsed.subcategorySelections : [parsed.subcategory || ""],
-    providerActivities: Array.isArray(parsed.providerActivities) ? parsed.providerActivities : [],
-    providerTypes: Array.isArray(parsed.providerTypes) ? parsed.providerTypes : [],
-    providerModalities: Array.isArray(parsed.providerModalities) ? parsed.providerModalities : [],
+    category: matchedCatSelections[0] || "",
+    subcategory: matchedSubcatSelections[0] || "",
+    categorySelections: matchedCatSelections,
+    subcategorySelections: matchedSubcatSelections,
+    providerActivities: matchedActivities,
+    providerTypes: matchedTypes,
+    providerModalities: matchedModalities,
   };
 }
 
@@ -551,7 +570,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Debe proporcionar al menos una URL válida." }, { status: 400 });
     }
 
-    // Fetch active system taxonomies from database
+    // Fetch active system taxonomies directly created by admin in DB
     const taxonomies = await getAvailableSystemTaxonomies();
 
     // Determine AI Provider dynamically
@@ -580,11 +599,11 @@ export async function POST(req: Request) {
           results.push(res);
         } else {
           // Fallback parsing if no key is configured
-          results.push(createFallbackPublication(extracted));
+          results.push(createFallbackPublication(extracted, taxonomies));
         }
       } catch (err: any) {
         console.error(`AI processing error for ${url}:`, err.message);
-        results.push(createFallbackPublication(extracted));
+        results.push(createFallbackPublication(extracted, taxonomies));
       }
     }
 
