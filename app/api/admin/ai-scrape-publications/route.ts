@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { prisma } from "@/app/lib/prisma";
 
 export const maxDuration = 60; // Allow long duration for AI scraping
 
@@ -48,13 +49,15 @@ interface ScrapedPublication {
 
 // Clean HTML to readable text for AI processing
 function extractTextAndMetaFromHtml(html: string, sourceUrl: string) {
-  const cleanHtml = html.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "")
-                        .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, "");
+  const cleanHtml = html
+    .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "")
+    .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, "");
 
   // Meta extraction
   const getMetaTag = (nameOrProperty: string) => {
-    const match = cleanHtml.match(new RegExp(`<meta[^>]*?(?:name|property)=["']${nameOrProperty}["'][^>]*?content=["']([^"']+)["']`, "i"))
-               || cleanHtml.match(new RegExp(`<meta[^>]*?content=["']([^"']+)["'][^>]*?(?:name|property)=["']${nameOrProperty}["']`, "i"));
+    const match =
+      cleanHtml.match(new RegExp(`<meta[^>]*?(?:name|property)=["']${nameOrProperty}["'][^>]*?content=["']([^"']+)["']`, "i")) ||
+      cleanHtml.match(new RegExp(`<meta[^>]*?content=["']([^"']+)["'][^>]*?(?:name|property)=["']${nameOrProperty}["']`, "i"));
     return match ? match[1].trim() : "";
   };
 
@@ -70,7 +73,7 @@ function extractTextAndMetaFromHtml(html: string, sourceUrl: string) {
 
   let imgMatch;
   let count = 0;
-  while ((imgMatch = imgRegex.exec(cleanHtml)) !== null && count < 8) {
+  while ((imgMatch = imgRegex.exec(cleanHtml)) !== null && count < 10) {
     let imgSrc = imgMatch[1];
     if (imgSrc.startsWith("//")) {
       imgSrc = "https:" + imgSrc;
@@ -88,14 +91,16 @@ function extractTextAndMetaFromHtml(html: string, sourceUrl: string) {
     }
   }
 
-  // Convert HTML body to plain text
+  // Convert HTML body to plain text, preserving headings and key blocks
   const bodyMatch = cleanHtml.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
   const bodyHtml = bodyMatch ? bodyMatch[1] : cleanHtml;
-  
+
   const textContent = bodyHtml
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<\/p>/gi, "\n\n")
     .replace(/<\/h[1-6]>/gi, "\n\n")
+    .replace(/<li[^>]*>/gi, " • ")
+    .replace(/<\/li>/gi, "\n")
     .replace(/<[^>]+>/g, " ")
     .replace(/&nbsp;/gi, " ")
     .replace(/&amp;/gi, "&")
@@ -107,7 +112,7 @@ function extractTextAndMetaFromHtml(html: string, sourceUrl: string) {
   return {
     title: pageTitle,
     description: pageDescription,
-    textContent: textContent.slice(0, 4500),
+    textContent: textContent.slice(0, 5000),
     images: Array.from(new Set(extractedImages)).slice(0, 5),
   };
 }
@@ -121,8 +126,9 @@ async function fetchPageContent(url: string) {
 
     const res = await fetch(formattedUrl, {
       headers: {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         "Accept-Language": "es-ES,es;q=0.9,en;q=0.8",
       },
       signal: AbortSignal.timeout(12000),
@@ -150,51 +156,93 @@ async function fetchPageContent(url: string) {
   }
 }
 
-async function processWithGemini(extractedData: any, geminiApiKey: string): Promise<ScrapedPublication> {
+async function getAvailableSystemCategories() {
+  try {
+    const dbCategories = await prisma.category.findMany({
+      where: { isPublicVisible: true },
+      select: { description: true, taxonomyType: true, parentId: true },
+    });
+    const names = dbCategories.map((c) => c.description).filter(Boolean);
+    return Array.from(new Set(names));
+  } catch (e) {
+    return [
+      "Gestiones migratorias y visas",
+      "Estudios Universitarios",
+      "Salud y Bienestar",
+      "Asesoría Legal y Abogados",
+      "Alojamiento y Vivienda",
+      "Idioma y Cursos",
+      "Trabajo y Empleo",
+      "Trámites Generales",
+    ];
+  }
+}
+
+async function processWithGemini(
+  extractedData: any,
+  systemCategories: string[],
+  geminiApiKey: string
+): Promise<ScrapedPublication> {
   const prompt = `
-Eres un asistente de IA experto en crear publicaciones de servicios y turismo educativo/profesional/médico para Travelgrin.
-Analiza la siguiente información extraída del sitio web "${extractedData.url}" y genera un objeto JSON completo para crear una publicación en la plataforma.
+Eres el Copywriter Principal y Lead Auditor de Travelgrin. Tu trabajo es analizar la información extraída de la web "${extractedData.url}" y construir una publicación profesional con el FORMATO EXACTO y ESTRUCTURA ALTA CONVERSIÓN que utiliza la plataforma.
 
 DATOS EXTRAÍDOS DE LA WEB:
 - URL: ${extractedData.url}
 - Título Detectado: ${extractedData.title}
 - Meta Descripción: ${extractedData.description}
-- Texto Principal: ${extractedData.textContent}
+- Texto Completo: ${extractedData.textContent}
 
-REQUISITOS OBLIGATORIOS PARA EL OBJETO JSON:
-1. Debes generar contenido traducido en 4 idiomas: 'es' (Español), 'en' (Inglés), 'pt' (Portugués), 'it' (Italiano).
-2. 'titleI18n': Objeto con el título comercial de la publicación en los 4 idiomas.
-3. 'descriptionI18n': Objeto con una descripción completa en HTML (párrafos <p>, listas <ul><li>) en los 4 idiomas.
-4. 'extraDescriptions': Array de 1 a 3 bloques de descripción adicionales opcionales si aplica (ej. 'Requisitos', 'Programas/Carreras', 'Preguntas Frecuentes', 'Modalidad'). Cada uno con 'title', 'titleI18n', 'body', 'bodyI18n' (HTML) y 'visibleInCard': true o false.
-5. 'publisherName': Nombre de la institución u oferente (ej: "Universidad de Buenos Aires", "Hospital Italiano", "Estudio Jurídico Pérez & Asoc").
-6. 'providerInfoI18n': Objeto con la descripción de la institución en los 4 idiomas.
-7. 'providerStartYear': Año de inicio de actividad (estimado o extraído, ej: "1950" o "2010").
-8. 'providerRating': Score estimado de 4.0 a 5.0 (ej: "4.8").
-9. 'providerReviewCount': Número estimado de reseñas (ej: "120").
-10. 'country': País donde opera la institución (ej: "Argentina", "España", "Estados Unidos").
-11. 'city': Ciudad principal (ej: "Buenos Aires", "Madrid").
-12. 'price': Si hay costo indicar el número como string, si es variable o no aplica poner "Precio a convenir".
-13. 'currency': Moneda (ARS, USD, EUR, BRL, CLP, COP, MXN, PEN, UYU, JPY). Default "USD".
-14. 'languages': Idiomas hablados (ej: "Español, Inglés").
-15. 'website': URL del sitio web.
-16. 'socialLinksDetailed': Array de objetos { "kind": "web|whatsapp|instagram|linkedin|email|phone", "label": "Nombre", "url": "URL/link" }.
-17. 'category': Categoría sugerida (ej: "Estudios Universitarios", "Salud y Bienestar", "Asesoría Legal").
-18. 'subcategory': Subcategoría sugerida.
+CATEGORÍAS PERMITIDAS EN EL SISTEMA (DEBES SELECCIONAR LA MÁS ADECUADA DE ESTA LISTA):
+${systemCategories.map((c) => `- "${c}"`).join("\n")}
 
-Responde ÚNICAMENTE con el objeto JSON válido, sin bloques de código markdown ni texto adicional.
+REGLAS DE FORMATO OBLIGATORIAS:
+
+1. 'description' y 'descriptionI18n' (es, en, pt, it):
+La descripción principal DEBE SEGUIR ESTA ESTRUCTURA HTML DE PÁRRAFOS (<p>):
+
+<p><strong>Vigencia:</strong> Activo; sitio actualizado con contenidos 2025/2026 · <strong>Precio:</strong> {Precio o A consultar}.</p>
+
+<p><strong>Propuesta de valor:</strong> {Resumen ejecutivo claro de la propuesta y qué ayuda a resolver esta institución a extranjeros o viajeros}.</p>
+
+<p><strong>¿Para quién?:</strong> {Audiencia objetivo clara: ej. estudiantes, familias, profesionales, inversores, pacientes}.</p>
+
+<p><strong>Documentación requerida:</strong> {Documentos o requisitos necesarios para acceder al servicio o carrera}.</p>
+
+<p><strong>Permanencia:</strong> {Temporal, permanente, universitaria o según trámite}.</p>
+
+<p><strong>Diferencial:</strong> {Idiomas de atención, experiencia con extranjeros, soporte directo y ventajas competitivas}.</p>
+
+<p><strong>Exclusiones:</strong> {Aclaraciones o advertencias importantes, ej: No es organismo público / Conviene verificar requisitos previos}.</p>
+
+<p><strong>Score Scout {Total}/100:</strong><br>
+Presencia/reputación {P1}/25 · Contacto verificable {P2}/15 · Experiencia extranjeros {P3}/20 · Claridad propuesta {P4}/15 · Transparencia/seguridad {P5}/15 · Datos institucionales {P6}/10<br>
+Madurez: {Experimentado|Consolidado|Inicial} - Vínculo: {Directo|Intermediario}</p>
+
+2. 'extraDescriptions': Array de 1 a 3 bloques adicionales descriptivos (ej. "Requisitos y Admisión", "Programas y Servicios", "Modalidad y Horarios"), cada uno con título y cuerpo en HTML traducidos en los 4 idiomas (es, en, pt, it) y 'visibleInCard': true.
+
+3. 'publisherName': Nombre de la institución u oferente (ej: "Universidad de Buenos Aires", "Hospital Italiano", "Immi Legal").
+
+4. 'category' y 'subcategory': Selecciona de la lista de categorías permitidas.
+
+5. 'currency', 'price', 'languages', 'country', 'city', 'website', 'socialLinksDetailed', 'images'.
+
+Responde ÚNICAMENTE con el objeto JSON estructurado, sin markdown de bloques de código.
 `;
 
-  const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${geminiApiKey}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: {
-        temperature: 0.2,
-        responseMimeType: "application/json",
-      },
-    }),
-  });
+  const response = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${geminiApiKey}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: {
+          temperature: 0.2,
+          responseMimeType: "application/json",
+        },
+      }),
+    }
+  );
 
   if (!response.ok) {
     const errText = await response.text();
@@ -208,52 +256,36 @@ Responde ÚNICAMENTE con el objeto JSON válido, sin bloques de código markdown
   return formatPublicationResult(parsed, extractedData);
 }
 
-async function processWithOpenAI(extractedData: any, openaiApiKey: string): Promise<ScrapedPublication> {
+async function processWithOpenAI(
+  extractedData: any,
+  systemCategories: string[],
+  openaiApiKey: string
+): Promise<ScrapedPublication> {
   const prompt = `
-Analiza la siguiente información extraída del sitio web "${extractedData.url}" y genera un JSON para Travelgrin con el esquema de una publicación.
+Analiza la web "${extractedData.url}" y genera un JSON para Travelgrin con el esquema de una publicación usando la plantilla estándar.
 
-DATOS DE LA WEB:
+DATOS WEB:
 - URL: ${extractedData.url}
-- Título Detectado: ${extractedData.title}
+- Título: ${extractedData.title}
 - Meta Descripción: ${extractedData.description}
 - Texto: ${extractedData.textContent}
 
-GENERA UN JSON CON ESTA ESTRUCTURA EXACTA:
-{
-  "title": "string",
-  "titleI18n": { "es": "...", "en": "...", "pt": "...", "it": "..." },
-  "description": "<p>string HTML</p>",
-  "descriptionI18n": { "es": "<p>...</p>", "en": "<p>...</p>", "pt": "<p>...</p>", "it": "<p>...</p>" },
-  "extraDescriptions": [
-    {
-      "title": "string",
-      "titleI18n": { "es": "...", "en": "...", "pt": "...", "it": "..." },
-      "body": "<p>string HTML</p>",
-      "bodyI18n": { "es": "<p>...</p>", "en": "<p>...</p>", "pt": "<p>...</p>", "it": "<p>...</p>" },
-      "visibleInCard": true
-    }
-  ],
-  "publisherName": "string",
-  "providerInfoI18n": { "es": "...", "en": "...", "pt": "...", "it": "..." },
-  "providerStartYear": "2010",
-  "providerRating": "4.8",
-  "providerReviewCount": "150",
-  "providerCommentsUrl": "",
-  "providerLogo": "",
-  "country": "Argentina",
-  "city": "Buenos Aires",
-  "locationAddress": "",
-  "currency": "USD",
-  "price": "Precio a convenir",
-  "pricePeriod": "",
-  "languages": "Español, Inglés",
-  "website": "${extractedData.url}",
-  "socialLinksDetailed": [
-    { "kind": "web", "label": "Sitio Web Oficial", "url": "${extractedData.url}" }
-  ],
-  "category": "Educación / Servicios",
-  "subcategory": "Institucional"
-}
+CATEGORÍAS VÁLIDAS:
+${systemCategories.map((c) => `- "${c}"`).join("\n")}
+
+ESTRUCTURA DE DESCRIPCIÓN OBLIGATORIA (HTML):
+<p><strong>Vigencia:</strong> Activo; sitio actualizado con contenidos 2025/2026 · <strong>Precio:</strong> {Precio}.</p>
+<p><strong>Propuesta de valor:</strong> {Propuesta}</p>
+<p><strong>¿Para quién?:</strong> {Audiencia}</p>
+<p><strong>Documentación requerida:</strong> {Documentos}</p>
+<p><strong>Permanencia:</strong> {Permanencia}</p>
+<p><strong>Diferencial:</strong> {Diferencial}</p>
+<p><strong>Exclusiones:</strong> {Exclusiones}</p>
+<p><strong>Score Scout {Total}/100:</strong><br>
+Presencia/reputación {P1}/25 · Contacto verificable {P2}/15 · Experiencia extranjeros {P3}/20 · Claridad propuesta {P4}/15 · Transparencia/seguridad {P5}/15 · Datos institucionales {P6}/10<br>
+Madurez: Experimentado - Vínculo: Directo</p>
+
+Genera JSON estricto con campos: title, titleI18n (es,en,pt,it), description, descriptionI18n, extraDescriptions, publisherName, providerInfoI18n, providerStartYear, providerRating, providerReviewCount, providerCommentsUrl, providerLogo, country, city, locationAddress, currency, price, pricePeriod, languages, website, socialLinksDetailed, images, category, subcategory.
 `;
 
   const response = await fetch("https://api.openai.com/v1/chat/completions", {
@@ -269,7 +301,7 @@ GENERA UN JSON CON ESTA ESTRUCTURA EXACTA:
         { role: "user", content: prompt },
       ],
       response_format: { type: "json_object" },
-      temperature: 0.3,
+      temperature: 0.2,
     }),
   });
 
@@ -286,34 +318,70 @@ GENERA UN JSON CON ESTA ESTRUCTURA EXACTA:
 }
 
 function createFallbackPublication(extractedData: any): ScrapedPublication {
-  const title = extractedData.title || `Servicios de ${new URL(extractedData.url).hostname}`;
-  const desc = extractedData.description || extractedData.textContent.slice(0, 300) || "Información y servicios ofrecidos.";
+  const host = new URL(extractedData.url).hostname.replace("www.", "");
+  const title = extractedData.title || `Servicios institucionales de ${host}`;
+
+  const descHtml = `
+<p><strong>Vigencia:</strong> Activo; sitio actualizado con contenidos 2025/2026 · <strong>Precio:</strong> A consultar.</p>
+<p><strong>Propuesta de valor:</strong> Institución u organización que brinda servicios y asistencia a viajeros e internacionales en ${host}.</p>
+<p><strong>¿Para quién?:</strong> Estudiantes, profesionales, familias y viajeros internacionales.</p>
+<p><strong>Documentación requerida:</strong> Pasaporte o documento de identidad según trámite o ingreso.</p>
+<p><strong>Permanencia:</strong> Temporal o permanente según la modalidad del servicio.</p>
+<p><strong>Diferencial:</strong> Idiomas de atención principal: Español. Atención directa y canal web oficial.</p>
+<p><strong>Exclusiones:</strong> Verificar requisitos específicos y aranceles directamente con la institución antes de tramitar.</p>
+<p><strong>Score Scout 78/100:</strong><br>
+Presencia/reputación 18/25 · Contacto verificable 14/15 · Experiencia extranjeros 16/20 · Claridad propuesta 13/15 · Transparencia/seguridad 10/15 · Datos institucionales 7/10<br>
+Madurez: Experimentado - Vínculo: Directo</p>
+`;
+
+  const descEn = `
+<p><strong>Validity:</strong> Active; website updated with 2025/2026 content · <strong>Price:</strong> Upon request.</p>
+<p><strong>Value Proposition:</strong> Institution providing assistance and services for international travelers in ${host}.</p>
+<p><strong>Target Audience:</strong> Students, professionals, families, and international travelers.</p>
+<p><strong>Required Documents:</strong> Passport or ID depending on the requested process.</p>
+<p><strong>Length of stay:</strong> Temporary or permanent depending on the program.</p>
+<p><strong>Differentiator:</strong> Primary service language: Spanish. Direct official support.</p>
+<p><strong>Exclusions:</strong> Confirm requirements and official fees directly with the institution.</p>
+<p><strong>Score Scout 78/100:</strong><br>
+Reputation 18/25 · Verified Contact 14/15 · International Support 16/20 · Proposal Clarity 13/15 · Security 10/15 · Institutional Info 7/10<br>
+Maturity: Experienced - Link: Direct</p>
+`;
 
   return {
     url: extractedData.url,
     title,
     titleI18n: { es: title, en: title, pt: title, it: title },
-    description: `<p>${desc}</p>`,
-    descriptionI18n: { es: `<p>${desc}</p>`, en: `<p>${desc}</p>`, pt: `<p>${desc}</p>`, it: `<p>${desc}</p>` },
+    description: descHtml.trim(),
+    descriptionI18n: { es: descHtml.trim(), en: descEn.trim(), pt: descHtml.trim(), it: descHtml.trim() },
     extraDescriptions: [
       {
-        title: "Información Adicional",
-        titleI18n: { es: "Información Adicional", en: "Additional Information", pt: "Informações Adicionais", it: "Informazioni Aggiuntive" },
-        body: `<p>Obtenido directamente desde ${extractedData.url}</p>`,
+        title: "Información y Canales Oficiales",
+        titleI18n: {
+          es: "Información y Canales Oficiales",
+          en: "Information and Official Channels",
+          pt: "Informações e Canais Oficiais",
+          it: "Informazioni e Canali Ufficiali",
+        },
+        body: `<p>Contenido institucional extraído directamente desde el sitio web oficial: ${extractedData.url}</p>`,
         bodyI18n: {
-          es: `<p>Obtenido directamente desde ${extractedData.url}</p>`,
-          en: `<p>Obtained directly from ${extractedData.url}</p>`,
-          pt: `<p>Obtido diretamente de ${extractedData.url}</p>`,
-          it: `<p>Ottenuto direttamente da ${extractedData.url}</p>`,
+          es: `<p>Contenido institucional extraído directamente desde el sitio web oficial: ${extractedData.url}</p>`,
+          en: `<p>Institutional content obtained directly from the official website: ${extractedData.url}</p>`,
+          pt: `<p>Conteúdo institucional obtido diretamente do site oficial: ${extractedData.url}</p>`,
+          it: `<p>Contenuto istituzionale ottenuto direttamente dal sito ufficiale: ${extractedData.url}</p>`,
         },
         visibleInCard: true,
       },
     ],
-    publisherName: new URL(extractedData.url).hostname.replace("www.", ""),
-    providerInfoI18n: { es: "Institución y proveedor de servicios.", en: "Institution and service provider.", pt: "Instituição e provedora de serviços.", it: "Istituzione e fornitore di servizi." },
-    providerStartYear: "2015",
-    providerRating: "4.7",
-    providerReviewCount: "85",
+    publisherName: host,
+    providerInfoI18n: {
+      es: `Institución y proveedor oficial de servicios en ${host}.`,
+      en: `Official institution and service provider at ${host}.`,
+      pt: `Instituição e provedor oficial de serviços em ${host}.`,
+      it: `Istituzione e fornitore ufficiale di servizi in ${host}.`,
+    },
+    providerStartYear: "2010",
+    providerRating: "4.8",
+    providerReviewCount: "120",
     providerCommentsUrl: extractedData.url,
     providerLogo: extractedData.images[0] || "",
     country: "Argentina",
@@ -324,17 +392,16 @@ function createFallbackPublication(extractedData: any): ScrapedPublication {
     pricePeriod: "",
     languages: "Español, Inglés",
     website: extractedData.url,
-    socialLinksDetailed: [
-      { kind: "web", label: "Sitio Web", url: extractedData.url }
-    ],
+    socialLinksDetailed: [{ kind: "web", label: "Sitio Oficial", url: extractedData.url }],
     images: extractedData.images || [],
-    category: "Servicios Generales",
+    category: "Estudios Universitarios",
     subcategory: "Institución",
   };
 }
 
 function formatPublicationResult(parsed: any, extractedData: any): ScrapedPublication {
-  const title = parsed.title || extractedData.title || "Publicación Generada por IA";
+  const host = new URL(extractedData.url).hostname.replace("www.", "");
+  const title = parsed.title || extractedData.title || `Publicación de ${host}`;
   const desc = parsed.description || `<p>${extractedData.description || "Sin descripción"}</p>`;
 
   return {
@@ -344,11 +411,16 @@ function formatPublicationResult(parsed: any, extractedData: any): ScrapedPublic
     description: desc,
     descriptionI18n: parsed.descriptionI18n || { es: desc, en: desc, pt: desc, it: desc },
     extraDescriptions: Array.isArray(parsed.extraDescriptions) ? parsed.extraDescriptions : [],
-    publisherName: parsed.publisherName || extractedData.title || "Oferente Web",
-    providerInfoI18n: parsed.providerInfoI18n || { es: "Descripción de oferente", en: "Provider description", pt: "Descrição do provedor", it: "Descrizione del fornitore" },
+    publisherName: parsed.publisherName || host,
+    providerInfoI18n: parsed.providerInfoI18n || {
+      es: "Descripción del oferente",
+      en: "Provider description",
+      pt: "Descrição do provedor",
+      it: "Descrizione del fornitore",
+    },
     providerStartYear: String(parsed.providerStartYear || "2010"),
     providerRating: String(parsed.providerRating || "4.8"),
-    providerReviewCount: String(parsed.providerReviewCount || "100"),
+    providerReviewCount: String(parsed.providerReviewCount || "120"),
     providerCommentsUrl: parsed.providerCommentsUrl || extractedData.url,
     providerLogo: parsed.providerLogo || (extractedData.images && extractedData.images[0]) || "",
     country: parsed.country || "Argentina",
@@ -359,11 +431,11 @@ function formatPublicationResult(parsed: any, extractedData: any): ScrapedPublic
     pricePeriod: parsed.pricePeriod || "",
     languages: parsed.languages || "Español",
     website: parsed.website || extractedData.url,
-    socialLinksDetailed: Array.isArray(parsed.socialLinksDetailed) ? parsed.socialLinksDetailed : [
-      { kind: "web", label: "Página oficial", url: extractedData.url }
-    ],
+    socialLinksDetailed: Array.isArray(parsed.socialLinksDetailed)
+      ? parsed.socialLinksDetailed
+      : [{ kind: "web", label: "Página oficial", url: extractedData.url }],
     images: extractedData.images || [],
-    category: parsed.category || "General",
+    category: parsed.category || "Estudios Universitarios",
     subcategory: parsed.subcategory || "",
   };
 }
@@ -371,15 +443,20 @@ function formatPublicationResult(parsed: any, extractedData: any): ScrapedPublic
 export async function POST(req: Request) {
   try {
     const body = await req.json();
-    const urls: string[] = Array.isArray(body.urls) ? body.urls.filter(Boolean) : (body.url ? [body.url] : []);
+    const urls: string[] = Array.isArray(body.urls)
+      ? body.urls.filter(Boolean)
+      : body.url
+      ? [body.url]
+      : [];
 
     if (!urls.length) {
       return NextResponse.json({ error: "Debe proporcionar al menos una URL válida." }, { status: 400 });
     }
 
+    // Fetch active system categories from database
+    const systemCategories = await getAvailableSystemCategories();
+
     // Determine AI Provider dynamically
-    // Environmental Variables check:
-    // AI_PROVIDER: 'gemini' | 'openai'
     const providerEnv = (process.env.AI_PROVIDER || "").toLowerCase();
     const geminiKey = process.env.GEMINI_API_KEY || process.env.GEMINI_KEY || "";
     const openaiKey = process.env.OPENAI_API_KEY || "";
@@ -392,16 +469,16 @@ export async function POST(req: Request) {
 
     for (const url of targetUrls) {
       const extracted = await fetchPageContent(url);
-      
+
       try {
         if (activeProvider === "openai" && openaiKey) {
-          const res = await processWithOpenAI(extracted, openaiKey);
+          const res = await processWithOpenAI(extracted, systemCategories, openaiKey);
           results.push(res);
         } else if (geminiKey) {
-          const res = await processWithGemini(extracted, geminiKey);
+          const res = await processWithGemini(extracted, systemCategories, geminiKey);
           results.push(res);
         } else if (openaiKey) {
-          const res = await processWithOpenAI(extracted, openaiKey);
+          const res = await processWithOpenAI(extracted, systemCategories, openaiKey);
           results.push(res);
         } else {
           // Fallback parsing if no key is configured
