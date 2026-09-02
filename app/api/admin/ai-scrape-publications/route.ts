@@ -54,7 +54,7 @@ interface ScrapedPublication {
   providerModalities: string[];
 }
 
-// Clean HTML to readable text for AI processing
+// Clean HTML to readable text for AI processing and extract rich metadata
 function extractTextAndMetaFromHtml(html: string, sourceUrl: string) {
   const cleanHtml = html
     .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "")
@@ -72,6 +72,25 @@ function extractTextAndMetaFromHtml(html: string, sourceUrl: string) {
   const pageTitle = getMetaTag("og:title") || (titleMatch ? titleMatch[1].trim() : "");
   const pageDescription = getMetaTag("og:description") || getMetaTag("description") || "";
   const ogImage = getMetaTag("og:image") || "";
+
+  // Year of foundation / start detection heuristics
+  const foundingYearRegexes = [
+    /(?:fundad[oa]|cread[oa]|inici[oó]|establecid[oa]|fundación|trayectoria desde|desde|since|est\.)\s*(?:en|de|el)?\s*([12]\d{3})/i,
+    /(?:18\d{2}|19\d{2}|20[0-2]\d)\s*(?:-|–|a)\s*(?:202[0-9]|presente|actualidad)/i,
+    /(?:©|copyright|\(c\))\s*([12]\d{3})/i,
+  ];
+
+  let detectedFoundingYear: string | null = null;
+  for (const regex of foundingYearRegexes) {
+    const m = cleanHtml.match(regex);
+    if (m) {
+      const yr = m[1] || m[0].match(/([12]\d{3})/)?.[1];
+      if (yr && Number(yr) >= 1500 && Number(yr) <= new Date().getFullYear()) {
+        detectedFoundingYear = yr;
+        break;
+      }
+    }
+  }
 
   // Phone numbers extraction
   const phoneRegex = /(?:\+?\d{1,3}[-.\s]?)?\(?\d{2,4}\)?[-.\s]?\d{3,4}[-.\s]?\d{3,4}/g;
@@ -135,7 +154,7 @@ function extractTextAndMetaFromHtml(html: string, sourceUrl: string) {
     }
   }
 
-  // Convert HTML body to plain text
+  // Convert HTML body to plain text with rich length (up to 35,000 characters)
   const bodyMatch = cleanHtml.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
   const bodyHtml = bodyMatch ? bodyMatch[1] : cleanHtml;
 
@@ -156,7 +175,8 @@ function extractTextAndMetaFromHtml(html: string, sourceUrl: string) {
   return {
     title: pageTitle,
     description: pageDescription,
-    textContent: textContent.slice(0, 5000),
+    textContent: textContent.slice(0, 35000),
+    detectedFoundingYear,
     images: Array.from(new Set(extractedImages)).slice(0, 5),
     socialLinksExtracted,
   };
@@ -196,6 +216,7 @@ async function fetchPageContent(url: string) {
       title: "",
       description: "",
       textContent: `Contenido extraído del sitio web ${url}`,
+      detectedFoundingYear: null,
       images: [],
       socialLinksExtracted: [{ kind: "web", label: "Página Oficial", url }],
     };
@@ -207,6 +228,7 @@ async function getAvailableSystemTaxonomies() {
     const [dbCategories, dbFilterGroups] = await Promise.all([
       prisma.category.findMany({
         select: { id: true, description: true, taxonomyType: true, blockId: true, parentId: true, isPublicVisible: true },
+        orderBy: [{ blockId: "asc" }, { parentId: "asc" }, { description: "asc" }],
       }),
       prisma.filterGroup.findMany({
         include: { options: true },
@@ -265,20 +287,30 @@ async function getAvailableSystemTaxonomies() {
       return {
         ...cat,
         resolvedTaxonomyType: taxonomyType,
-        blockName: block?.label || "General",
+        blockName: block?.label || "Categoría General",
       };
     });
 
-    // Parent and child publication categories
-    const mainCategories = categoryMapWithTaxonomy
-      .filter((c) => c.resolvedTaxonomyType === "categoria" && !c.parentId)
-      .map((c) => ({
-        name: c.description,
-        block: c.blockName,
-        subcategories: categoryMapWithTaxonomy
+    // Group all publication categories by their Block Name (e.g. CATEGORIA, DURACIÓN ESTIMADA, ETAPA DE MI PLAN)
+    const blocksMap = new Map<string, { blockName: string; parentCategories: Array<{ name: string; subcategories: string[] }> }>();
+
+    categoryMapWithTaxonomy
+      .filter((c) => !c.parentId && c.resolvedTaxonomyType === "categoria")
+      .forEach((c) => {
+        const blockKey = c.blockName;
+        if (!blocksMap.has(blockKey)) {
+          blocksMap.set(blockKey, { blockName: blockKey, parentCategories: [] });
+        }
+        const children = categoryMapWithTaxonomy
           .filter((sub) => sub.parentId === c.id)
-          .map((sub) => sub.description),
-      }));
+          .map((sub) => sub.description);
+        blocksMap.get(blockKey)!.parentCategories.push({
+          name: c.description,
+          subcategories: children,
+        });
+      });
+
+    const categoryTree = Array.from(blocksMap.values());
 
     const activities = categoryMapWithTaxonomy
       .filter((c) => c.resolvedTaxonomyType === "actividad")
@@ -292,7 +324,6 @@ async function getAvailableSystemTaxonomies() {
       .filter((c) => c.resolvedTaxonomyType === "modalidad")
       .map((c) => c.description);
 
-    // Also include filter options from filter groups if any
     dbFilterGroups.forEach((group) => {
       const gType = normalizeType(group.taxonomyType);
       if (gType === "actividad") {
@@ -304,13 +335,13 @@ async function getAvailableSystemTaxonomies() {
       }
     });
 
-    const allMainCatNames = mainCategories.map((c) => c.name).filter(Boolean);
-    const allSubCatNames = mainCategories.flatMap((c) => c.subcategories).filter(Boolean);
+    const allMainCatNames = categoryMapWithTaxonomy.filter((c) => !c.parentId && c.resolvedTaxonomyType === "categoria").map((c) => c.description);
+    const allSubCatNames = categoryMapWithTaxonomy.filter((c) => c.parentId && c.resolvedTaxonomyType === "categoria").map((c) => c.description);
 
     return {
-      categoryTree: mainCategories,
-      categories: Array.from(new Set(allMainCatNames)),
-      subcategories: Array.from(new Set(allSubCatNames)),
+      categoryTree,
+      categories: Array.from(new Set(allMainCatNames.filter(Boolean))),
+      subcategories: Array.from(new Set(allSubCatNames.filter(Boolean))),
       activities: Array.from(new Set(activities.filter(Boolean))),
       types: Array.from(new Set(types.filter(Boolean))),
       modalities: Array.from(new Set(modalities.filter(Boolean))),
@@ -336,26 +367,32 @@ async function processWithGemini(
   const categoryTreeFormat = taxonomies.categoryTree.length
     ? taxonomies.categoryTree
         .map(
-          (cat: any) =>
-            `* Categoría Padre: "${cat.name}" (Bloque: ${cat.block})\n  Subcategorías asociadas: ${
-              cat.subcategories.length
-                ? cat.subcategories.map((s: string) => `"${s}"`).join(", ")
-                : "Sin subcategorías directas"
-            }`
+          (block: any) =>
+            `=== BLOQUE: ${block.blockName} ===\n` +
+            block.parentCategories
+              .map(
+                (cat: any) =>
+                  `  - Categoría Padre: "${cat.name}"\n` +
+                  (cat.subcategories.length
+                    ? `    Subcategorías asociadas: ${cat.subcategories.map((s: string) => `"${s}"`).join(", ")}`
+                    : `    Subcategorías: (ninguna)`)
+              )
+              .join("\n")
         )
         .join("\n\n")
     : "Sin categorías cargadas";
 
   const prompt = `
-Eres el Lead Classifier y Copywriter de Travelgrin. Tu objetivo es comprender a fondo el sitio web "${extractedData.url}" y mapearlo con máxima precisión a la estructura del sistema.
+Eres el Lead AI Auditor y Clasificador de Travelgrin. Tu misión es analizar a fondo el sitio web "${extractedData.url}" y mapear con máxima fidelidad la publicación en la base de datos de la plataforma.
 
 DATOS EXTRAÍDOS DE LA WEB:
 - URL: ${extractedData.url}
 - Título Detectado: ${extractedData.title}
 - Meta Descripción: ${extractedData.description}
+${extractedData.detectedFoundingYear ? `- AÑO HISTÓRICO / FUNDACIÓN DETECTADO EN CÓDIGO/TEXTO: ${extractedData.detectedFoundingYear}` : ""}
 - Texto Completo: ${extractedData.textContent}
 
-CATÁLOGO REAL Y EXCLUSIVO DE CATEGORÍAS EN LA BASE DE DATOS:
+CATÁLOGO REAL Y EXHAUSTIVO DE CATEGORÍAS (ORGANIZADAS POR BLOQUES):
 ${categoryTreeFormat}
 
 ACTIVIDADES DISPONIBLES EN LA BASE DE DATOS:
@@ -367,22 +404,29 @@ ${taxonomies.types.map((t: string) => `"${t}"`).join(", ") || "Ninguna"}
 MODALIDADES DISPONIBLES EN LA BASE DE DATOS:
 ${taxonomies.modalities.map((m: string) => `"${m}"`).join(", ") || "Ninguna"}
 
-REGLAS DE CLASIFICACIÓN INTELIGENTE:
-1. 'categorySelections': Array con TODAS las Categorías Padre aplicables a los servicios del sitio (ej. si aplica más de una, selecciona todas las que correspondan).
-2. 'subcategorySelections': Array con TODAS las Subcategorías que coincidan con la oferta del sitio.
-3. 'providerActivities': Array de Actividades que realiza el oferente (seleccionadas SOLO de la lista de actividades entregada).
-4. 'providerTypes': Array de Tipos de perfil que correspondan a la entidad (ej. Universidad, Hospital, Estudio de abogados, etc., seleccionados SOLO de la lista).
-5. 'providerModalities': Array con las modalidades de atención que ofrece (ej. Presencial, Virtual/Online si ambas aplican).
-6. Si para alguna lista ninguna opción coincide con la web, devuelve array vacío []. NO inventes nombres que no estén en las listas.
+REGLAS OBLIGATORIAS DE CLASIFICACIÓN Y EXTRACCIÓN:
 
-REGLAS DE FORMATO:
-- 'description' y 'descriptionI18n' (es, en, pt, it): HTML con Vigencia, Propuesta de valor, ¿Para quién?, Documentación requerida, Permanencia, Diferencial, Exclusiones. (SIN Score Scout en este texto).
-- 'extraDescriptions': El Bloque 1 DEBE SER "Score Scout 78/100" con su desglose HTML completo, visibleInCard: true y traducido a es, en, pt, it.
-- 'publisherName': Nombre real de la entidad.
-- 'headquarterCountry': País sede (por defecto "Argentina" si no es viaje internacional).
-- 'headquarterCity': Ciudad sede (ej. "Buenos Aires").
+1. 'providerStartYear': Año REAL de inicio o fundación de la institución/empresa (ej: "1821" para UBA / Facultad de Derecho, "1853" para Hospital Italiano, o el año exacto que mencione el texto). Búscalo en la historia, sobre nosotros, o usa el año detectado (${extractedData.detectedFoundingYear || "año del sitio"}). No uses 2010 a menos que realmente se haya fundado en 2010.
 
-Responde ÚNICAMENTE con el objeto JSON estructurado, sin bloques de código markdown.
+2. 'categorySelections': Array con TODAS las categorías padre que describan la oferta del sitio. Revisa todos los bloques (ej. Categoría de servicio, Duración estimada aplicable como "1 - 4 semanas" o "más de 1 año", y Etapa de plan como "Explorando opciones" o "Preparando el viaje"). Selecciona todas las que correspondan al perfil del sitio.
+
+3. 'subcategorySelections': Array con TODAS las subcategorías exactas que coincidan con los servicios brindados (ej: "Visas de entrada", "Residencia y ciudadanía", "Grado y Posgrado").
+
+4. 'providerModalities': Array de modalidades ofrecidas (ej: "Presencial" y/o "Virtual / Remoto" si ambas aplican).
+
+5. 'providerTypes': Array con el tipo de institución (ej: "Universidad", "Estudio de abogados", "Hospital / Clínica", etc., seleccionados solo de la lista dada).
+
+6. 'providerActivities': Array con las actividades correspondientes.
+
+7. 'description' y 'descriptionI18n' (es, en, pt, it): HTML estructurado con Vigencia, Propuesta de valor, ¿Para quién?, Documentación requerida, Permanencia, Diferencial, Exclusiones. (SIN Score Scout en este texto).
+
+8. 'extraDescriptions': El Bloque 1 DEBE SER "Score Scout 78/100" con desglose HTML y visibleInCard: true, traducido a los 4 idiomas.
+
+9. 'publisherName': Nombre real de la entidad (ej: "Facultad de Derecho - Universidad de Buenos Aires").
+
+10. 'headquarterCountry': "Argentina" (default si no es viaje internacional) y 'headquarterCity' (ej: "Buenos Aires").
+
+Responde ÚNICAMENTE con el objeto JSON estructurado, sin markdown.
 `;
 
   const response = await fetch(
@@ -420,38 +464,44 @@ async function processWithOpenAI(
   const categoryTreeFormat = taxonomies.categoryTree.length
     ? taxonomies.categoryTree
         .map(
-          (cat: any) =>
-            `* Categoría: "${cat.name}"\n  Subcategorías: ${
-              cat.subcategories.length
-                ? cat.subcategories.map((s: string) => `"${s}"`).join(", ")
-                : "Sin subcategorías"
-            }`
+          (block: any) =>
+            `=== BLOQUE: ${block.blockName} ===\n` +
+            block.parentCategories
+              .map(
+                (cat: any) =>
+                  `  - Categoría Padre: "${cat.name}"\n` +
+                  (cat.subcategories.length
+                    ? `    Subcategorías: ${cat.subcategories.map((s: string) => `"${s}"`).join(", ")}`
+                    : `    Subcategorías: (ninguna)`)
+              )
+              .join("\n")
         )
         .join("\n\n")
     : "Sin categorías";
 
   const prompt = `
-Analiza la web "${extractedData.url}" y mapea con precisión a las taxonomías del sistema.
+Analiza la web "${extractedData.url}" y mapea exhaustivamente la publicación para Travelgrin.
 
 DATOS WEB:
 - URL: ${extractedData.url}
 - Título: ${extractedData.title}
 - Meta Descripción: ${extractedData.description}
+${extractedData.detectedFoundingYear ? `- AÑO FUNDACIÓN DETECTADO: ${extractedData.detectedFoundingYear}` : ""}
 - Texto: ${extractedData.textContent}
 
-TAXONOMÍAS DISPONIBLES EN BASE DE DATOS:
+CATÁLOGO REAL POR BLOQUES:
 ${categoryTreeFormat}
 - Actividades: ${taxonomies.activities.join(", ")}
 - Tipos: ${taxonomies.types.join(", ")}
 - Modalidades: ${taxonomies.modalities.join(", ")}
 
 REGLAS:
-- Selecciona múltiples categorySelections y subcategorySelections si corresponden.
-- Selecciona providerActivities, providerTypes, providerModalities estrictamente de las listas.
-- description: HTML con Vigencia, Propuesta, ¿Para quién?, Documentación, Permanencia, Diferencial, Exclusiones.
+- providerStartYear: Año real de fundación (ej: 1821 para UBA) extraído del sitio o usa ${extractedData.detectedFoundingYear || "el año real detectado"}.
+- categorySelections: Selecciona TODAS las categorías padre aplicables entre todos los bloques (servicios, duración estimada, etapa).
+- subcategorySelections: Selecciona TODAS las subcategorías que coincidan con la oferta.
+- providerModalities, providerTypes, providerActivities: Selecciona todas las que apliquen.
+- description: HTML estructurado con Vigencia, Propuesta, ¿Para quién?, Documentación, Permanencia, Diferencial, Exclusiones.
 - extraDescriptions: Bloque 1 "Score Scout 78/100" con desglose HTML y visibleInCard: true.
-- headquarterCountry: "Argentina" (default)
-- headquarterCity: "Buenos Aires" (o ciudad detectada)
 
 Genera JSON estricto con campos traducidos a es, en, pt, it.
 `;
@@ -488,6 +538,7 @@ Genera JSON estricto con campos traducidos a es, en, pt, it.
 function createFallbackPublication(extractedData: any, taxonomies?: any): ScrapedPublication {
   const host = new URL(extractedData.url).hostname.replace("www.", "");
   const title = extractedData.title || `Servicios de ${host}`;
+  const startYear = extractedData.detectedFoundingYear || "2015";
 
   const descHtml = `
 <p><strong>Vigencia:</strong> Activo; sitio actualizado con contenidos 2025/2026 · <strong>Precio:</strong> A consultar.</p>
@@ -553,7 +604,7 @@ Madurez: Experimentado - Vínculo: Directo</p>
       pt: `Instituição e provedor oficial de serviços em ${host}.`,
       it: `Istituzione e fornitore ufficiale di serviços in ${host}.`,
     },
-    providerStartYear: "2010",
+    providerStartYear: startYear,
     providerRating: "4.8",
     providerReviewCount: "120",
     providerCommentsUrl: extractedData.url,
@@ -610,6 +661,9 @@ function formatPublicationResult(parsed: any, extractedData: any, taxonomies?: a
   const matchedTypes = filterExistingTaxonomiesOnly(parsed.providerTypes, validTypes);
   const matchedModalities = filterExistingTaxonomiesOnly(parsed.providerModalities, validMods);
 
+  // Year calculation
+  const startYear = String(parsed.providerStartYear || extractedData.detectedFoundingYear || "2015").trim();
+
   return {
     url: extractedData.url,
     title,
@@ -624,7 +678,7 @@ function formatPublicationResult(parsed: any, extractedData: any, taxonomies?: a
       pt: "Descrição do provedor",
       it: "Descrizione del fornitore",
     },
-    providerStartYear: String(parsed.providerStartYear || "2010"),
+    providerStartYear: startYear,
     providerRating: String(parsed.providerRating || "4.8"),
     providerReviewCount: String(parsed.providerReviewCount || "120"),
     providerCommentsUrl: parsed.providerCommentsUrl || extractedData.url,
