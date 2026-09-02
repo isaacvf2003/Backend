@@ -321,7 +321,7 @@ async function getAvailableSystemTaxonomies() {
       };
     });
 
-    // Group all publication categories by their Block Name (e.g. CATEGORIA, DURACIÓN ESTIMADA, ETAPA DE MI PLAN)
+    // Group all publication categories by their Block Name (e.g. Categoría, Etapa de mi plan, Mi perfil, Tipo de solución, Requisitos para avanzar, Duración estimada, Tipo de publicación)
     const blocksMap = new Map<string, { blockName: string; parentCategories: Array<{ name: string; subcategories: string[] }> }>();
 
     categoryMapWithTaxonomy
@@ -439,9 +439,9 @@ async function processWithGemini(
             block.parentCategories
               .map(
                 (cat: any) =>
-                  `  - Categoría Padre: "${cat.name}"\n` +
+                  `  - Opción / Categoría Padre: "${cat.name}"\n` +
                   (cat.subcategories.length
-                    ? `    Subcategorías asociadas: ${cat.subcategories.map((s: string) => `"${s}"`).join(", ")}`
+                    ? `    Subcategorías: ${cat.subcategories.map((s: string) => `"${s}"`).join(", ")}`
                     : `    Subcategorías: (ninguna)`)
               )
               .join("\n")
@@ -450,7 +450,7 @@ async function processWithGemini(
     : "Sin categorías cargadas";
 
   const prompt = `
-Eres el Lead AI Auditor y Clasificador Experto de Travelgrin. Tu misión es analizar con MÁXIMA INTELIGENCIA Y COMPRENSIÓN SEMÁNTICA el sitio web "${extractedData.url}" y mapear la publicación a la taxonomía oficial de la plataforma.
+Eres el Lead AI Auditor y Clasificador Experto de Travelgrin. Tu misión es analizar con MÁXIMA INTELIGENCIA Y COMPRENSIÓN SEMÁNTICA el sitio web "${extractedData.url}" y clasificar la publicación en la taxonomía oficial de la plataforma.
 
 DATOS EXTRAÍDOS DE LA WEB:
 - URL: ${extractedData.url}
@@ -459,43 +459,50 @@ DATOS EXTRAÍDOS DE LA WEB:
 ${extractedData.detectedFoundingYear ? `- AÑO HISTÓRICO / FUNDACIÓN DETECTADO EN CÓDIGO/TEXTO: ${extractedData.detectedFoundingYear}` : ""}
 - Texto Completo del Sitio: ${extractedData.textContent}
 
-CATÁLOGO OFICIAL DE BLOQUES, CATEGORÍAS Y SUBCATEGORÍAS DISPONIBLES EN LA BASE DE DATOS:
+CATÁLOGO OFICIAL DE BLOQUES Y CATEGORÍAS EN LA BASE DE DATOS:
 ${categoryTreeFormat}
 
-ACTIVIDADES DISPONIBLES EN LA BASE DE DATOS:
-${taxonomies.activities.map((a: string) => `"${a}"`).join(", ") || "Ninguna"}
+SECTOR DE QUIEN OFRECE (ACTIVIDADES DISPONIBLES EN BD):
+${taxonomies.activities.map((a: string) => `"${a}"`).join(", ") || "Educación y formación, Servicios profesionales y técnicos, Salud y asistencia social, etc."}
 
-TIPOS DE PERFIL / OFERENTE EN LA BASE DE DATOS:
-${taxonomies.types.map((t: string) => `"${t}"`).join(", ") || "Ninguna"}
+QUIÉN LO OFRECE (TIPOS DE PERFIL DISPONIBLES EN BD):
+${taxonomies.types.map((t: string) => `"${t}"`).join(", ") || "Organismo público, Institución privada, Profesional independiente, Agencia, Organismo sin ánimo de lucro, Otros"}
 
-MODALIDADES DISPONIBLES EN LA BASE DE DATOS:
-${taxonomies.modalities.map((m: string) => `"${m}"`).join(", ") || "Ninguna"}
+ACOMPAÑAMIENTO Y SOPORTE (MODALIDADES DISPONIBLES EN BD):
+${taxonomies.modalities.map((m: string) => `"${m}"`).join(", ") || "Atención online, Atención presencial, Incluye gestión o trámite, Incluye más de un servicio, Sin acompañamiento"}
 
-COMPRENSIÓN PROFUNDA DE CADA BLOQUE DEL SISTEMA TRAVELGRIN:
+REGLAS DE MÁXIMA PRECISIÓN Y COHERENCIA PARA CADA BLOQUE:
 
-1. COMPRENSIÓN DE CATEGORÍAS Y SUBCATEGORÍAS ('categorySelections' y 'subcategorySelections'):
-- Travelgrin tiene categorías distribuidas en bloques según su función:
-  * Bloque de SERVICIOS / ÁREAS (ej: "Estudios Universitarios", "Gestiones migratorias y visas", "Salud y Bienestar", "Asesoría Legal y Abogados"):
-    Selecciona la categoría padre que define el rubro del oferente y sus subcategorías específicas (ej: "Grado y Posgrado", "Visas de entrada", "Residencia y ciudadanía", etc.).
-  * Bloque de DURACIÓN ESTIMADA (ej: "1 - 4 semanas", "1 - 3 meses", "3 - 6 meses", "6 - 12 meses", "más de 1 año", "Indistinto"):
-    Selecciona la duración estimada que toma este tipo de carrera, servicio o trámite. Si es una carrera universitaria (como Derecho, Medicina, Ingeniería), selecciona "más de 1 año". Si es un trámite migratorio, selecciona "1 - 4 semanas" o "1 - 3 meses".
-  * Bloque de ETAPA DEL VIAJERO (ej: "Explorando opciones", "Preparando el viaje", "Instalación y adaptación", "Extender mi estadía"):
-    Selecciona las etapas en las que el usuario necesita a este oferente. Para universidades aplica "Explorando opciones" y "Preparando el viaje". Para visas y residencias aplica "Preparando el viaje" e "Instalación y adaptación".
-- OBLIGATORIO: 'categorySelections' DEBE ser un array con TODAS las categorías padre seleccionadas entre los diferentes bloques.
-- OBLIGATORIO: 'subcategorySelections' DEBE ser un array con TODAS las subcategorías seleccionadas.
+1. COMPRENSIÓN MULTIDIMENSIONAL DE CATEGORÍAS ('categorySelections' y 'subcategorySelections'):
+- Revisa CADA UNO de los bloques del catálogo arriba y selecciona las opciones que correspondan:
+  * Bloque "Categoría": Selecciona la categoría principal de servicio (ej: "Gestiones migratorias y visas", "Estudios Universitarios", etc.) y sus subcategorías específicas (ej: "Visas de entrada", "Residencia y ciudadanía", "Permisos de trabajo", etc.).
+  * Bloque "Etapa de mi plan": Selecciona las etapas del usuario (ej: "Explorando opciones", "Preparando el viaje", "Recién llegado al destino", "Instalación y adaptación", "Extender mi estadía").
+  * Bloque "Mi perfil": Selecciona los perfiles a los que está dirigido (ej: "Estudiante", "Profesional", "Emprendedor", "Empresa", "Inversor").
+  * Bloque "Tipo de solución": Selecciona el tipo de solución (ej: "Curso o formación", "Programa", "Servicio especializado", "Convocatoria").
+  * Bloque "Requisitos para avanzar": Selecciona los requisitos (ej: "Requiere documentación", "Tiene proceso de selección", "Sin requisitos previos").
+  * Bloque "Duración estimada": Selecciona la duración típica (ej: "más de 1 año" para carreras universitarias, "1 - 4 semanas" para trámites rápidos, "1 - 3 meses", etc.).
+- 'categorySelections': Array con TODAS las opciones padre seleccionadas de estos bloques.
+- 'subcategorySelections': Array con TODAS las subcategorías seleccionadas.
 
-2. COMPRENSIÓN DE MODALIDAD ('providerModalities'):
-- Si el oferente atiende en un campus/oficina física y también ofrece aulas virtuales, trámites web o consultas online, selecciona AMBAS modalidades (ej: ["Presencial", "Atención online"]).
+2. 'providerTypes' (Quién lo ofrece):
+- Para universidades y facultades públicas (como UBA / derecho.uba.ar): ["Organismo público"] o ["Institución privada"].
+- Para estudios de abogados / profesionales: ["Profesional independiente"] o ["Institución privada"].
+- Para agencias de viaje/migración: ["Agencia"].
+- Para ONGs: ["Organismo sin ánimo de lucro"].
 
-3. COMPRENSIÓN DEL TIPO DE PERFIL ('providerTypes'):
-- ¿Qué tipo de entidad es? (ej: ["Universidad"], ["Estudio de abogados"], ["Hospital / Clínica"], ["Instituto de idiomas"], ["Agencia"]).
-- IMPORTANTE: Para entidades académicas como universidades o facultades (como derecho.uba.ar), el tipo SIEMPRE es "Universidad" o "Institución", NUNCA "Agencia".
+3. 'providerActivities' (Sector de quien ofrece):
+- Para universidades, escuelas y cursos: ["Educación y formación"].
+- Para hospitales y clínicas: ["Salud y asistencia social"].
+- Para estudios de abogados y consultorías: ["Servicios profesionales y técnicos"].
+- Para hoteles y alojamiento: ["Hostelería, alojamiento y turismo"].
+- Para software / web: ["Tecnologías de la información y comunicación"].
+- NUNCA selecciones "Agricultura, ganadería y pesca" a menos que sea una explotación agropecuaria real.
 
-4. COMPRENSIÓN DE ACTIVIDAD ('providerActivities'):
-- Selecciona de la lista de actividades la que mejor describa las tareas del oferente (ej: "Trámites universitarios", "Asesoría legal y traductores", etc.).
+4. 'providerModalities' (Acompañamiento y soporte):
+- Si tiene sede física y/o atención remota, selecciona ["Atención presencial", "Atención online"].
 
 5. OFERENTE Y AÑO DE INICIO ('publisherName', 'providerStartYear', 'providerInfoI18n'):
-- 'publisherName': Nombre institucional completo y prestigioso de la entidad (ej: "Facultad de Derecho - Universidad de Buenos Aires").
+- 'publisherName': Nombre institucional completo y prestigioso (ej: "Facultad de Derecho - Universidad de Buenos Aires").
 - 'providerStartYear': Año real y fáctico de fundación o creación (ej: "1821" para UBA / Facultad de Derecho).
 - 'providerInfoI18n': Descripción institucional breve y seria traducida a los 4 idiomas ({ es, en, pt, it }).
 
@@ -539,7 +546,7 @@ async function processWithOpenAI(
     : "Sin categorías";
 
   const prompt = `
-Analiza la web "${extractedData.url}" y mapea exhaustivamente la publicación para Travelgrin con máxima coherencia semántica.
+Analiza la web "${extractedData.url}" y clasifica con precisión en la taxonomía de Travelgrin.
 
 DATOS WEB:
 - URL: ${extractedData.url}
@@ -550,15 +557,18 @@ ${extractedData.detectedFoundingYear ? `- AÑO FUNDACIÓN DETECTADO: ${extracted
 
 CATÁLOGO REAL POR BLOQUES:
 ${categoryTreeFormat}
-- Actividades: ${taxonomies.activities.join(", ")}
-- Tipos: ${taxonomies.types.join(", ")}
-- Modalidades: ${taxonomies.modalities.join(", ")}
+- Sector de quien ofrece (Actividades): ${taxonomies.activities.join(", ")}
+- Quién lo ofrece (Tipos): ${taxonomies.types.join(", ")}
+- Acompañamiento y soporte (Modalidades): ${taxonomies.modalities.join(", ")}
 
-REGLAS DE ALTA INTELIGENCIA:
-- Para universidades (ej: UBA / derecho.uba.ar), selecciona tipos universitarios (Universidad), año real de fundación (ej: 1821), y categorías académicas/universitarias. No selecciones agricultura ni agencias.
-- providerStartYear: Año real de fundación extraído del sitio o ${extractedData.detectedFoundingYear || "año real"}.
-- categorySelections y subcategorySelections: Selecciona todas las que correspondan entre todos los bloques (Servicio, Duración estimada, Etapa).
-- providerModalities, providerTypes, providerActivities: Coherentes con la entidad.
+REGLAS DE CLASIFICACIÓN:
+- Para universidades (ej: UBA / derecho.uba.ar):
+  * providerTypes: ["Organismo público"] o ["Institución privada"].
+  * providerActivities: ["Educación y formación"].
+  * providerStartYear: "1821" (año real de UBA).
+  * categorySelections: Selecciona opciones de cada bloque (Servicio, Etapa de mi plan, Mi perfil, Tipo de solución, Requisitos, Duración estimada).
+  * subcategorySelections: Subcategorías correspondientes.
+  * providerModalities: ["Atención presencial", "Atención online"].
 - description: HTML estructurado con Vigencia, Propuesta, ¿Para quién?, Documentación, Permanencia, Diferencial, Exclusiones.
 - extraDescriptions: Bloque 1 "Score Scout 78/100" con desglose HTML y visibleInCard: true.
 
@@ -615,10 +625,23 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
   const isLegal = /abogado|juridico|legal|ley|visa|migra|residencia|ciudadania/i.test(allText);
   const isHealth = /hospital|clinica|salud|medico|doctor|sanatorio/i.test(allText);
 
-  let keywords = ["general"];
-  if (isEdu) keywords = ["universidad", "estudios", "carrera", "grado", "educacion", "derecho", "institución"];
-  else if (isLegal) keywords = ["legal", "abogado", "migra", "residencia", "visa", "asesor"];
-  else if (isHealth) keywords = ["salud", "hospital", "clinica", "bienestar"];
+  let categoryKeywords = ["gestiones migratorias y visas"];
+  let activityKeywords = ["servicios profesionales y técnicos"];
+  let typeKeywords = ["institución privada"];
+
+  if (isEdu) {
+    categoryKeywords = ["educación", "estudios universitarios", "grado", "carrera", "curso o formación", "estudiante", "más de 1 año", "explorando opciones"];
+    activityKeywords = ["educación y formación"];
+    typeKeywords = ["organismo público", "institución privada"];
+  } else if (isLegal) {
+    categoryKeywords = ["gestiones migratorias y visas", "asesoría legal", "residencia y ciudadanía", "profesional", "1 - 4 semanas", "preparando el viaje"];
+    activityKeywords = ["servicios profesionales y técnicos"];
+    typeKeywords = ["profesional independiente", "institución privada"];
+  } else if (isHealth) {
+    categoryKeywords = ["salud", "asistencia"];
+    activityKeywords = ["salud y asistencia social"];
+    typeKeywords = ["institución privada", "organismo público"];
+  }
 
   const validCats = taxonomies?.categories || [];
   const validSubcats = taxonomies?.subcategories || [];
@@ -626,13 +649,13 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
   const validTypes = taxonomies?.types || [];
   const validMods = taxonomies?.modalities || [];
 
-  const matchedCats = findBestTaxonomyMatch(validCats, keywords);
-  const matchedSubcats = findBestTaxonomyMatch(validSubcats, keywords);
-  const matchedTypes = findBestTaxonomyMatch(validTypes, keywords);
-  const matchedActs = findBestTaxonomyMatch(validActs, keywords);
-  const matchedMods = findBestTaxonomyMatch(validMods, ["presencial", "online", "virtual"]);
+  const matchedCats = findBestTaxonomyMatch(validCats, categoryKeywords);
+  const matchedSubcats = findBestTaxonomyMatch(validSubcats, categoryKeywords);
+  const matchedTypes = findBestTaxonomyMatch(validTypes, typeKeywords);
+  const matchedActs = findBestTaxonomyMatch(validActs, activityKeywords);
+  const matchedMods = findBestTaxonomyMatch(validMods, ["atención online", "atención presencial"]);
 
-  const chosenCat = matchedCats[0] || validCats[0] || "General";
+  const chosenCat = matchedCats[0] || validCats[0] || "Gestiones migratorias y visas";
   const chosenSubcat = matchedSubcats[0] || validSubcats[0] || "";
 
   const descHtml = `
@@ -714,9 +737,9 @@ Madurez: Experimentado - Vínculo: Directo</p>
     subcategory: chosenSubcat,
     categorySelections: matchedCats.length ? matchedCats : [chosenCat],
     subcategorySelections: matchedSubcats.length ? matchedSubcats : (chosenSubcat ? [chosenSubcat] : []),
-    providerActivities: matchedActs,
-    providerTypes: matchedTypes.length ? matchedTypes : (isEdu ? ["Universidad"] : []),
-    providerModalities: matchedMods.length ? matchedMods : ["Presencial"],
+    providerActivities: matchedActs.length ? matchedActs : ["Servicios profesionales y técnicos"],
+    providerTypes: matchedTypes.length ? matchedTypes : ["Institución privada"],
+    providerModalities: matchedMods.length ? matchedMods : ["Atención presencial"],
   };
 }
 
