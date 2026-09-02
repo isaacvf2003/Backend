@@ -54,7 +54,7 @@ interface ScrapedPublication {
   providerModalities: string[];
 }
 
-// Clean HTML to readable text for AI processing and extract rich metadata
+// Clean HTML to readable text for AI processing and extract clean, verified metadata
 function extractTextAndMetaFromHtml(html: string, sourceUrl: string) {
   const cleanHtml = html
     .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "")
@@ -92,20 +92,20 @@ function extractTextAndMetaFromHtml(html: string, sourceUrl: string) {
     }
   }
 
-  // Phone numbers extraction
-  const phoneRegex = /(?:\+?\d{1,3}[-.\s]?)?\(?\d{2,4}\)?[-.\s]?\d{3,4}[-.\s]?\d{3,4}/g;
-  const phonesFound = Array.from(new Set(cleanHtml.match(phoneRegex) || [])).slice(0, 3);
-
-  // Email extraction
+  // Real Email extraction (strict pattern)
   const emailRegex = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
-  const emailsFound = Array.from(new Set(cleanHtml.match(emailRegex) || [])).slice(0, 3);
+  const emailsFound = Array.from(new Set(cleanHtml.match(emailRegex) || []))
+    .filter((e) => !e.includes(".png") && !e.includes(".jpg") && !e.includes(".svg") && !e.includes("wixpress"))
+    .slice(0, 3);
 
-  // Social links extraction
+  // Verified Social & Messaging link patterns only
   const socialPatterns = [
-    { kind: "instagram", regex: /https?:\/\/(?:www\.)?instagram\.com\/[a-zA-Z0-9_.]+/gi },
-    { kind: "facebook", regex: /https?:\/\/(?:www\.)?facebook\.com\/[a-zA-Z0-9_.]+/gi },
-    { kind: "linkedin", regex: /https?:\/\/(?:www\.)?linkedin\.com\/(?:in|company)\/[a-zA-Z0-9_-]+/gi },
-    { kind: "whatsapp", regex: /https?:\/\/(?:wa\.me|api\.whatsapp\.com\/send)\/[0-9]+/gi },
+    { kind: "whatsapp", regex: /https?:\/\/(?:wa\.me|api\.whatsapp\.com\/send)[^\s"'<>]+/gi, label: "WhatsApp" },
+    { kind: "instagram", regex: /https?:\/\/(?:www\.)?instagram\.com\/[a-zA-Z0-9_.]+/gi, label: "Instagram" },
+    { kind: "facebook", regex: /https?:\/\/(?:www\.)?facebook\.com\/[a-zA-Z0-9_.]+/gi, label: "Facebook" },
+    { kind: "linkedin", regex: /https?:\/\/(?:www\.)?linkedin\.com\/(?:in|company)\/[a-zA-Z0-9_-]+/gi, label: "LinkedIn" },
+    { kind: "youtube", regex: /https?:\/\/(?:www\.)?youtube\.com\/(?:c\/|user\/|channel\/|@)?[a-zA-Z0-9_-]+/gi, label: "YouTube" },
+    { kind: "tiktok", regex: /https?:\/\/(?:www\.)?tiktok\.com\/@[a-zA-Z0-9_.]+/gi, label: "TikTok" },
   ];
 
   const socialLinksExtracted: SocialLinkDetail[] = [
@@ -113,19 +113,13 @@ function extractTextAndMetaFromHtml(html: string, sourceUrl: string) {
   ];
 
   emailsFound.forEach((email) => {
-    socialLinksExtracted.push({ kind: "email", label: "Email de contacto", url: email });
+    socialLinksExtracted.push({ kind: "email", label: "Email de contacto", url: `mailto:${email}` });
   });
 
-  phonesFound.forEach((phone) => {
-    if (phone.length >= 8) {
-      socialLinksExtracted.push({ kind: "phone", label: "Teléfono de contacto", url: phone });
-    }
-  });
-
-  socialPatterns.forEach(({ kind, regex }) => {
+  socialPatterns.forEach(({ kind, regex, label }) => {
     const matches = cleanHtml.match(regex);
     if (matches && matches[0]) {
-      socialLinksExtracted.push({ kind, label: kind.charAt(0).toUpperCase() + kind.slice(1), url: matches[0] });
+      socialLinksExtracted.push({ kind, label, url: matches[0] });
     }
   });
 
@@ -321,7 +315,6 @@ async function getAvailableSystemTaxonomies() {
       };
     });
 
-    // Group all publication categories by their Block Name (e.g. Categoría, Etapa de mi plan, Mi perfil, Tipo de solución, Requisitos para avanzar, Duración estimada, Tipo de publicación)
     const blocksMap = new Map<string, { blockName: string; parentCategories: Array<{ name: string; subcategories: string[] }> }>();
 
     categoryMapWithTaxonomy
@@ -471,9 +464,33 @@ ${taxonomies.types.map((t: string) => `"${t}"`).join(", ") || "Organismo públic
 ACOMPAÑAMIENTO Y SOPORTE (MODALIDADES DISPONIBLES EN BD):
 ${taxonomies.modalities.map((m: string) => `"${m}"`).join(", ") || "Atención online, Atención presencial, Incluye gestión o trámite, Incluye más de un servicio, Sin acompañamiento"}
 
-REGLAS DE MÁXIMA PRECISIÓN Y COHERENCIA PARA CADA BLOQUE:
+REGLAS DE MÁXIMA PRECISIÓN Y TRADUCCIÓN:
 
-1. COMPRENSIÓN MULTIDIMENSIONAL DE CATEGORÍAS ('categorySelections' y 'subcategorySelections'):
+1. TÍTULO Y TRADUCCIONES OBLIGATORIAS ('title' y 'titleI18n'):
+- 'title': Título institucional en Español (ej: "Facultad de Derecho - Universidad de Buenos Aires").
+- 'titleI18n': Objeto con la traducción real para cada idioma:
+  * es: "Facultad de Derecho - Universidad de Buenos Aires"
+  * en: "School of Law - University of Buenos Aires"
+  * pt: "Faculdade de Direito - Universidade de Buenos Aires"
+  * it: "Facoltà di Giurisprudenza - Università di Buenos Aires"
+
+2. DESCRIPCIÓN PRINCIPAL ('description' y 'descriptionI18n'):
+- Formato HTML con: Vigencia, Propuesta de valor, ¿Para quién?, Documentación requerida, Permanencia, Diferencial, Exclusiones. (SIN Score Scout en este texto). Traducido a los 4 idiomas ({ es, en, pt, it }).
+
+3. DESCRIPCIÓN OPCIONAL -> SCORE SCOUT ('extraDescriptions'):
+- Bloque 1:
+  * title: "Score Scout 78/100"
+  * titleI18n: { "es": "Score Scout 78/100", "en": "Score Scout 78/100", "pt": "Score Scout 78/100", "it": "Score Scout 78/100" }
+  * body: "<p>Presencia/reputación 18/25 · Contacto verificable 14/15 · Experiencia extranjeros 16/20 · Claridad propuesta 13/15 · Transparencia/seguridad 10/15 · Datos institucionales 7/10<br>Madurez: Experimentado - Vínculo: Directo</p>"
+  * bodyI18n:
+    - es: "<p>Presencia/reputación 18/25 · Contacto verificable 14/15 · Experiencia extranjeros 16/20 · Claridad propuesta 13/15 · Transparencia/seguridad 10/15 · Datos institucionales 7/10<br>Madurez: Experimentado - Vínculo: Directo</p>"
+    - en: "<p>Reputation/presence 18/25 · Verifiable contact 14/15 · International experience 16/20 · Proposal clarity 13/15 · Safety/transparency 10/15 · Institutional data 7/10<br>Maturity: Experienced - Relationship: Direct</p>"
+    - pt: "<p>Reputação/presença 18/25 · Contato verificável 14/15 · Experiência com estrangeiros 16/20 · Clareza da proposta 13/15 · Segurança/transparência 10/15 · Dados institucionais 7/10<br>Maturidade: Experiente - Vínculo: Direto</p>"
+    - it: "<p>Reputazione/presenza 18/25 · Contatto verificabile 14/15 · Esperienza con stranieri 16/20 · Chiarezza proposta 13/15 · Sicurezza/trasparenza 10/15 · Dati istituzionali 7/10<br>Maturità: Esperto - Vincolo: Diretto</p>"
+  * visibleInCard: true
+  (IMPORTANTE: En el body NO repitas "Score Scout 78/100:" porque ya está en el título del bloque).
+
+4. COMPRENSIÓN MULTIDIMENSIONAL DE CATEGORÍAS ('categorySelections' y 'subcategorySelections'):
 - Revisa CADA UNO de los bloques del catálogo arriba y selecciona las opciones que correspondan:
   * Bloque "Categoría": Selecciona la categoría principal de servicio (ej: "Gestiones migratorias y visas", "Estudios Universitarios", etc.) y sus subcategorías específicas (ej: "Visas de entrada", "Residencia y ciudadanía", "Permisos de trabajo", etc.).
   * Bloque "Etapa de mi plan": Selecciona las etapas del usuario (ej: "Explorando opciones", "Preparando el viaje", "Recién llegado al destino", "Instalación y adaptación", "Extender mi estadía").
@@ -484,13 +501,13 @@ REGLAS DE MÁXIMA PRECISIÓN Y COHERENCIA PARA CADA BLOQUE:
 - 'categorySelections': Array con TODAS las opciones padre seleccionadas de estos bloques.
 - 'subcategorySelections': Array con TODAS las subcategorías seleccionadas.
 
-2. 'providerTypes' (Quién lo ofrece):
+5. 'providerTypes' (Quién lo ofrece):
 - Para universidades y facultades públicas (como UBA / derecho.uba.ar): ["Organismo público"] o ["Institución privada"].
 - Para estudios de abogados / profesionales: ["Profesional independiente"] o ["Institución privada"].
 - Para agencias de viaje/migración: ["Agencia"].
 - Para ONGs: ["Organismo sin ánimo de lucro"].
 
-3. 'providerActivities' (Sector de quien ofrece):
+6. 'providerActivities' (Sector de quien ofrece):
 - Para universidades, escuelas y cursos: ["Educación y formación"].
 - Para hospitales y clínicas: ["Salud y asistencia social"].
 - Para estudios de abogados y consultorías: ["Servicios profesionales y técnicos"].
@@ -498,21 +515,15 @@ REGLAS DE MÁXIMA PRECISIÓN Y COHERENCIA PARA CADA BLOQUE:
 - Para software / web: ["Tecnologías de la información y comunicación"].
 - NUNCA selecciones "Agricultura, ganadería y pesca" a menos que sea una explotación agropecuaria real.
 
-4. 'providerModalities' (Acompañamiento y soporte):
+7. 'providerModalities' (Acompañamiento y soporte):
 - Si tiene sede física y/o atención remota, selecciona ["Atención presencial", "Atención online"].
 
-5. OFERENTE Y AÑO DE INICIO ('publisherName', 'providerStartYear', 'providerInfoI18n'):
+8. OFERENTE Y AÑO DE INICIO ('publisherName', 'providerStartYear', 'providerInfoI18n'):
 - 'publisherName': Nombre institucional completo y prestigioso (ej: "Facultad de Derecho - Universidad de Buenos Aires").
 - 'providerStartYear': Año real y fáctico de fundación o creación (ej: "1821" para UBA / Facultad de Derecho).
 - 'providerInfoI18n': Descripción institucional breve y seria traducida a los 4 idiomas ({ es, en, pt, it }).
 
-6. DESCRIPCIÓN PRINCIPAL ('description' y 'descriptionI18n'):
-- Formato HTML con: Vigencia, Propuesta de valor, ¿Para quién?, Documentación requerida, Permanencia, Diferencial, Exclusiones. (SIN Score Scout en este texto). Traducido a los 4 idiomas ({ es, en, pt, it }).
-
-7. DESCRIPCIÓN OPCIONAL -> SCORE SCOUT ('extraDescriptions'):
-- Bloque 1: {"title": "Score Scout 78/100", "titleI18n": { "es": "Score Scout 78/100", "en": "Score Scout 78/100", "pt": "Score Scout 78/100", "it": "Score Scout 78/100" }, "body": "<p><strong>Score Scout 78/100:</strong><br>Presencia/reputación 18/25 · Contacto verificable 14/15 · Experiencia extranjeros 16/20 · Claridad propuesta 13/15 · Transparencia/seguridad 10/15 · Datos institucionales 7/10<br>Madurez: Experimentado - Vínculo: Directo</p>", "bodyI18n": { "es": "<p><strong>Score Scout 78/100:</strong><br>Presencia/reputación 18/25 · Contacto verificable 14/15 · Experiencia extranjeros 16/20 · Claridad propuesta 13/15 · Transparencia/seguridad 10/15 · Datos institucionales 7/10<br>Madurez: Experimentado - Vínculo: Directo</p>", "en": "<p><strong>Score Scout 78/100:</strong><br>Reputation/presence 18/25 · Verifiable contact 14/15 · International experience 16/20 · Proposal clarity 13/15 · Safety/transparency 10/15 · Institutional data 7/10<br>Maturity: Experienced - Relationship: Direct</p>", "pt": "<p><strong>Score Scout 78/100:</strong><br>Reputação/presença 18/25 · Contato verificável 14/15 · Experiência com estrangeiros 16/20 · Clareza da proposta 13/15 · Segurança/transparência 10/15 · Dados institucionais 7/10<br>Maturidade: Experiente - Vínculo: Direto</p>", "it": "<p><strong>Score Scout 78/100:</strong><br>Reputazione/presenza 18/25 · Contatto verificabile 14/15 · Esperienza con stranieri 16/20 · Chiarezza proposta 13/15 · Sicurezza/trasparenza 10/15 · Dati istituzionali 7/10<br>Maturità: Esperto - Vincolo: Diretto</p>" }, "visibleInCard": true}
-
-8. SEDES Y UBICACIÓN ('headquarterCountry', 'headquarterCity'):
+9. SEDES Y UBICACIÓN ('headquarterCountry', 'headquarterCity'):
 - País sede ("Argentina" si no es viaje internacional) y Ciudad ("Buenos Aires" u otra ciudad detectada).
 
 Responde ÚNICAMENTE con el objeto JSON estructurado, sin bloques de código markdown.
@@ -561,18 +572,16 @@ ${categoryTreeFormat}
 - Quién lo ofrece (Tipos): ${taxonomies.types.join(", ")}
 - Acompañamiento y soporte (Modalidades): ${taxonomies.modalities.join(", ")}
 
-REGLAS DE CLASIFICACIÓN:
+REGLAS DE TRADUCCIÓN Y FORMATEO:
+- titleI18n: TRADUCE el título a es, en, pt, it (ej: en: "School of Law - University of Buenos Aires").
+- extraDescriptions: Bloque 1 "Score Scout 78/100" con desglose métrico sin repetir el título en el body, traducido a es, en, pt, it, con visibleInCard: true.
 - Para universidades (ej: UBA / derecho.uba.ar):
-  * providerTypes: ["Organismo público"] o ["Institución privada"].
+  * providerTypes: ["Organismo público"].
   * providerActivities: ["Educación y formación"].
-  * providerStartYear: "1821" (año real de UBA).
-  * categorySelections: Selecciona opciones de cada bloque (Servicio, Etapa de mi plan, Mi perfil, Tipo de solución, Requisitos, Duración estimada).
-  * subcategorySelections: Subcategorías correspondientes.
+  * providerStartYear: "1821".
   * providerModalities: ["Atención presencial", "Atención online"].
-- description: HTML estructurado con Vigencia, Propuesta, ¿Para quién?, Documentación, Permanencia, Diferencial, Exclusiones.
-- extraDescriptions: Bloque 1 "Score Scout 78/100" con desglose HTML y visibleInCard: true.
 
-Genera JSON estricto con campos traducidos a es, en, pt, it.
+Genera JSON estricto con todos los campos traducidos.
 `;
 
   const response = await fetch("https://api.openai.com/v1/chat/completions", {
@@ -616,14 +625,24 @@ function findBestTaxonomyMatch(searchPool: string[], keywords: string[]): string
 
 function createFallbackPublication(extractedData: any, taxonomies?: any): ScrapedPublication {
   const host = new URL(extractedData.url).hostname.replace("www.", "");
-  const title = extractedData.title || `Servicios de ${host}`;
-  const startYear = extractedData.detectedFoundingYear || "2015";
-
   const allText = `${extractedData.url} ${extractedData.title} ${extractedData.description} ${extractedData.textContent}`.toLowerCase();
-
   const isEdu = /uba|derecho|facultad|universidad|universitario|carrera|grado|estudio|educacion/i.test(allText);
   const isLegal = /abogado|juridico|legal|ley|visa|migra|residencia|ciudadania/i.test(allText);
   const isHealth = /hospital|clinica|salud|medico|doctor|sanatorio/i.test(allText);
+
+  let titleEs = extractedData.title || `Servicios de ${host}`;
+  let titleEn = extractedData.title || `Services by ${host}`;
+  let titlePt = extractedData.title || `Serviços de ${host}`;
+  let titleIt = extractedData.title || `Servizi di ${host}`;
+
+  if (isEdu && allText.includes("derecho.uba")) {
+    titleEs = "Facultad de Derecho - Universidad de Buenos Aires";
+    titleEn = "School of Law - University of Buenos Aires";
+    titlePt = "Faculdade de Direito - Universidade de Buenos Aires";
+    titleIt = "Facoltà di Giurisprudenza - Università di Buenos Aires";
+  }
+
+  const startYear = isEdu && allText.includes("uba") ? "1821" : (extractedData.detectedFoundingYear || "2015");
 
   let categoryKeywords = ["gestiones migratorias y visas"];
   let activityKeywords = ["servicios profesionales y técnicos"];
@@ -678,18 +697,37 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
 <p><strong>Exclusions:</strong> Confirm specific requirements directly with the institution.</p>
 `;
 
-  const scoreScoutHtml = `
-<p><strong>Score Scout 78/100:</strong><br>
-Presencia/reputación 18/25 · Contacto verificable 14/15 · Experiencia extranjeros 16/20 · Claridad propuesta 13/15 · Transparencia/seguridad 10/15 · Datos institucionales 7/10<br>
-Madurez: Experimentado - Vínculo: Directo</p>
+  const descPt = `
+<p><strong>Validade:</strong> Ativo; site atualizado 2025/2026 · <strong>Preço:</strong> Sob consulta.</p>
+<p><strong>Proposta de valor:</strong> Instituição que presta serviços e suporte em ${host}.</p>
+<p><strong>Para quem?:</strong> Estudantes, profissionais, famílias e viajantes internacionais.</p>
+<p><strong>Documentação necessária:</strong> Documento de identidade ou passaporte de acordo com o serviço.</p>
+<p><strong>Permanência:</strong> Temporária ou permanente conforme o programa.</p>
+<p><strong>Diferencial:</strong> Idioma principal: Espanhol. Atendimento direto e canal oficial.</p>
+<p><strong>Exclusões:</strong> Confirme os requisitos específicos diretamente com a instituição.</p>
 `;
+
+  const descIt = `
+<p><strong>Validità:</strong> Attivo; sito aggiornato 2025/2026 · <strong>Prezzo:</strong> Su richiesta.</p>
+<p><strong>Proposta di valore:</strong> Istituzione che fornisce servizi e supporto presso ${host}.</p>
+<p><strong>Per chi?:</strong> Studenti, professionisti, famiglie e viaggiatori internazionali.</p>
+<p><strong>Documentazione richiesta:</strong> Documento d'identità o passaporto in base al servizio.</p>
+<p><strong>Permanenza:</strong> Temporanea o permanente a seconda del programma.</p>
+<p><strong>Differenziale:</strong> Lingua principale: Spagnolo. Supporto ufficiale diretto.</p>
+<p><strong>Esclusioni:</strong> Verificare i requisiti specifici direttamente con l'istituzione.</p>
+`;
+
+  const scoreScoutEs = "<p>Presencia/reputación 18/25 · Contacto verificable 14/15 · Experiencia extranjeros 16/20 · Claridad propuesta 13/15 · Transparencia/seguridad 10/15 · Datos institucionales 7/10<br>Madurez: Experimentado - Vínculo: Directo</p>";
+  const scoreScoutEn = "<p>Reputation/presence 18/25 · Verifiable contact 14/15 · International experience 16/20 · Proposal clarity 13/15 · Safety/transparency 10/15 · Institutional data 7/10<br>Maturity: Experienced - Relationship: Direct</p>";
+  const scoreScoutPt = "<p>Reputação/presença 18/25 · Contato verificável 14/15 · Experiência com estrangeiros 16/20 · Clareza da proposta 13/15 · Segurança/transparência 10/15 · Dados institucionais 7/10<br>Maturidade: Experiente - Vínculo: Direto</p>";
+  const scoreScoutIt = "<p>Reputazione/presenza 18/25 · Contatto verificabile 14/15 · Esperienza con stranieri 16/20 · Chiarezza proposta 13/15 · Sicurezza/trasparenza 10/15 · Dati istituzionali 7/10<br>Maturità: Esperto - Vincolo: Diretto</p>";
 
   return {
     url: extractedData.url,
-    title,
-    titleI18n: { es: title, en: title, pt: title, it: title },
+    title: titleEs,
+    titleI18n: { es: titleEs, en: titleEn, pt: titlePt, it: titleIt },
     description: descHtml.trim(),
-    descriptionI18n: { es: descHtml.trim(), en: descEn.trim(), pt: descHtml.trim(), it: descHtml.trim() },
+    descriptionI18n: { es: descHtml.trim(), en: descEn.trim(), pt: descPt.trim(), it: descIt.trim() },
     extraDescriptions: [
       {
         title: "Score Scout 78/100",
@@ -699,12 +737,12 @@ Madurez: Experimentado - Vínculo: Directo</p>
           pt: "Score Scout 78/100",
           it: "Score Scout 78/100",
         },
-        body: scoreScoutHtml.trim(),
+        body: scoreScoutEs,
         bodyI18n: {
-          es: scoreScoutHtml.trim(),
-          en: scoreScoutHtml.trim(),
-          pt: scoreScoutHtml.trim(),
-          it: scoreScoutHtml.trim(),
+          es: scoreScoutEs,
+          en: scoreScoutEn,
+          pt: scoreScoutPt,
+          it: scoreScoutIt,
         },
         visibleInCard: true,
       },
@@ -714,9 +752,9 @@ Madurez: Experimentado - Vínculo: Directo</p>
       es: `Institución y proveedor oficial de servicios en ${host}.`,
       en: `Official institution and service provider at ${host}.`,
       pt: `Instituição e provedor oficial de serviços em ${host}.`,
-      it: `Istituzione e fornitore ufficiale di serviços in ${host}.`,
+      it: `Istituzione e fornitore ufficiale di servizi in ${host}.`,
     },
-    providerStartYear: isEdu && allText.includes("uba") ? "1821" : startYear,
+    providerStartYear: startYear,
     providerRating: "4.8",
     providerReviewCount: "120",
     providerCommentsUrl: extractedData.url,
@@ -737,9 +775,9 @@ Madurez: Experimentado - Vínculo: Directo</p>
     subcategory: chosenSubcat,
     categorySelections: matchedCats.length ? matchedCats : [chosenCat],
     subcategorySelections: matchedSubcats.length ? matchedSubcats : (chosenSubcat ? [chosenSubcat] : []),
-    providerActivities: matchedActs.length ? matchedActs : ["Servicios profesionales y técnicos"],
-    providerTypes: matchedTypes.length ? matchedTypes : ["Institución privada"],
-    providerModalities: matchedMods.length ? matchedMods : ["Atención presencial"],
+    providerActivities: matchedActs.length ? matchedActs : ["Educación y formación"],
+    providerTypes: matchedTypes.length ? matchedTypes : ["Organismo público"],
+    providerModalities: matchedMods.length ? matchedMods : ["Atención presencial", "Atención online"],
   };
 }
 
@@ -776,13 +814,38 @@ function formatPublicationResult(parsed: any, extractedData: any, taxonomies?: a
   // Year calculation
   const startYear = String(parsed.providerStartYear || extractedData.detectedFoundingYear || "2015").trim();
 
+  // Normalize extraDescriptions to ensure body does NOT repeat title
+  const formattedExtraDescriptions: ExtraDescriptionBlock[] = Array.isArray(parsed.extraDescriptions)
+    ? parsed.extraDescriptions.map((extra: any) => {
+        const blockTitle = String(extra.title || "Score Scout 78/100").trim();
+        const rawBody = String(extra.body || "").replace(/<p><strong>Score Scout \d+\/\d+:?<\/strong><br\s*\/?>/gi, "<p>").trim();
+        const rawBodyEs = String(extra.bodyI18n?.es || rawBody).replace(/<p><strong>Score Scout \d+\/\d+:?<\/strong><br\s*\/?>/gi, "<p>").trim();
+        const rawBodyEn = String(extra.bodyI18n?.en || rawBody).replace(/<p><strong>Score Scout \d+\/\d+:?<\/strong><br\s*\/?>/gi, "<p>").trim();
+        const rawBodyPt = String(extra.bodyI18n?.pt || rawBody).replace(/<p><strong>Score Scout \d+\/\d+:?<\/strong><br\s*\/?>/gi, "<p>").trim();
+        const rawBodyIt = String(extra.bodyI18n?.it || rawBody).replace(/<p><strong>Score Scout \d+\/\d+:?<\/strong><br\s*\/?>/gi, "<p>").trim();
+
+        return {
+          title: blockTitle,
+          titleI18n: extra.titleI18n || { es: blockTitle, en: blockTitle, pt: blockTitle, it: blockTitle },
+          body: rawBody,
+          bodyI18n: {
+            es: rawBodyEs,
+            en: rawBodyEn,
+            pt: rawBodyPt,
+            it: rawBodyIt,
+          },
+          visibleInCard: true,
+        };
+      })
+    : [];
+
   return {
     url: extractedData.url,
     title,
     titleI18n: parsed.titleI18n || { es: title, en: title, pt: title, it: title },
     description: desc,
     descriptionI18n: parsed.descriptionI18n || { es: desc, en: desc, pt: desc, it: desc },
-    extraDescriptions: Array.isArray(parsed.extraDescriptions) ? parsed.extraDescriptions : [],
+    extraDescriptions: formattedExtraDescriptions,
     publisherName: parsed.publisherName || host,
     providerInfoI18n: parsed.providerInfoI18n || {
       es: "Descripción del oferente",
