@@ -204,37 +204,121 @@ async function fetchPageContent(url: string) {
 
 async function getAvailableSystemTaxonomies() {
   try {
-    const dbCategories = await prisma.category.findMany({
-      where: { isPublicVisible: true },
-      select: { id: true, description: true, taxonomyType: true, parentId: true },
-    });
+    const [dbCategories, dbFilterGroups] = await Promise.all([
+      prisma.category.findMany({
+        select: { id: true, description: true, taxonomyType: true, blockId: true, parentId: true, isPublicVisible: true },
+      }),
+      prisma.filterGroup.findMany({
+        include: { options: true },
+      }),
+    ]);
 
-    const normalizeType = (t: string | null | undefined) => {
-      const clean = String(t ?? "").toLowerCase().trim();
-      if (["tipo", "tipos"].includes(clean)) return "tipo";
-      if (["prestacion", "prestaciones"].includes(clean)) return "prestacion";
-      if (["idioma", "idiomas"].includes(clean)) return "idioma";
-      if (clean === "actividad") return "actividad";
-      if (clean === "modalidad") return "modalidad";
+    const filterGroupById = new Map<string, any>(dbFilterGroups.map((g) => [g.id, g]));
+    const categoryById = new Map<string, any>(dbCategories.map((c) => [c.id, c]));
+
+    const normalizeType = (input: string | null | undefined) => {
+      const raw = String(input ?? "").trim().toLowerCase();
+      if (["", "default", "inherit", "predeterminado"].includes(raw)) return "";
+      if (["tipo", "tipos"].includes(raw)) return "tipo";
+      if (["prestacion", "prestaciones"].includes(raw)) return "prestacion";
+      if (["idioma", "idiomas"].includes(raw)) return "idiomas";
+      if (raw === "actividad") return "actividad";
+      if (raw === "modalidad") return "modalidad";
+      if (["voluntariado", "voluntario", "voluntariados", "destino", "destinos", "categoria"].includes(raw)) return "categoria";
+      return raw;
+    };
+
+    const resolveCategoryBlockId = (category: any, seen = new Set<string>()): string | null => {
+      if (seen.has(category.id)) return null;
+      seen.add(category.id);
+      if (category.blockId && filterGroupById.has(category.blockId)) return category.blockId;
+      if (category.parentId) {
+        const parent = categoryById.get(category.parentId);
+        if (!parent) return null;
+        return resolveCategoryBlockId(parent, seen);
+      }
+      return null;
+    };
+
+    const resolveCategoryTaxonomyType = (category: any, seen = new Set<string>()): string => {
+      if (seen.has(category.id)) return "categoria";
+      seen.add(category.id);
+      const ownType = normalizeType(category.taxonomyType);
+      if (ownType) return ownType;
+      if (category.parentId) {
+        const parent = categoryById.get(category.parentId);
+        if (parent) return resolveCategoryTaxonomyType(parent, seen);
+      }
+      const blockId = resolveCategoryBlockId(category);
+      if (blockId) {
+        const block = filterGroupById.get(blockId);
+        const blockType = normalizeType(block?.taxonomyType);
+        if (blockType) return blockType;
+      }
       return "categoria";
     };
 
-    const mainCats = dbCategories.filter((c) => normalizeType(c.taxonomyType) === "categoria" && !c.parentId).map((c) => c.description).filter(Boolean);
-    const subCats = dbCategories.filter((c) => normalizeType(c.taxonomyType) === "categoria" && c.parentId).map((c) => c.description).filter(Boolean);
-    const activities = dbCategories.filter((c) => normalizeType(c.taxonomyType) === "actividad").map((c) => c.description).filter(Boolean);
-    const types = dbCategories.filter((c) => normalizeType(c.taxonomyType) === "tipo").map((c) => c.description).filter(Boolean);
-    const modalities = dbCategories.filter((c) => normalizeType(c.taxonomyType) === "modalidad").map((c) => c.description).filter(Boolean);
+    const categoryMapWithTaxonomy = dbCategories.map((cat) => {
+      const taxonomyType = resolveCategoryTaxonomyType(cat);
+      const blockId = resolveCategoryBlockId(cat);
+      const block = blockId ? filterGroupById.get(blockId) : null;
+      return {
+        ...cat,
+        resolvedTaxonomyType: taxonomyType,
+        blockName: block?.label || "General",
+      };
+    });
+
+    // Parent and child publication categories
+    const mainCategories = categoryMapWithTaxonomy
+      .filter((c) => c.resolvedTaxonomyType === "categoria" && !c.parentId)
+      .map((c) => ({
+        name: c.description,
+        block: c.blockName,
+        subcategories: categoryMapWithTaxonomy
+          .filter((sub) => sub.parentId === c.id)
+          .map((sub) => sub.description),
+      }));
+
+    const activities = categoryMapWithTaxonomy
+      .filter((c) => c.resolvedTaxonomyType === "actividad")
+      .map((c) => c.description);
+
+    const types = categoryMapWithTaxonomy
+      .filter((c) => c.resolvedTaxonomyType === "tipo")
+      .map((c) => c.description);
+
+    const modalities = categoryMapWithTaxonomy
+      .filter((c) => c.resolvedTaxonomyType === "modalidad")
+      .map((c) => c.description);
+
+    // Also include filter options from filter groups if any
+    dbFilterGroups.forEach((group) => {
+      const gType = normalizeType(group.taxonomyType);
+      if (gType === "actividad") {
+        group.options?.forEach((opt) => activities.push(opt.label || opt.value));
+      } else if (gType === "tipo") {
+        group.options?.forEach((opt) => types.push(opt.label || opt.value));
+      } else if (gType === "modalidad") {
+        group.options?.forEach((opt) => modalities.push(opt.label || opt.value));
+      }
+    });
+
+    const allMainCatNames = mainCategories.map((c) => c.name).filter(Boolean);
+    const allSubCatNames = mainCategories.flatMap((c) => c.subcategories).filter(Boolean);
 
     return {
-      categories: Array.from(new Set(mainCats)),
-      subcategories: Array.from(new Set(subCats)),
-      activities: Array.from(new Set(activities)),
-      types: Array.from(new Set(types)),
-      modalities: Array.from(new Set(modalities)),
+      categoryTree: mainCategories,
+      categories: Array.from(new Set(allMainCatNames)),
+      subcategories: Array.from(new Set(allSubCatNames)),
+      activities: Array.from(new Set(activities.filter(Boolean))),
+      types: Array.from(new Set(types.filter(Boolean))),
+      modalities: Array.from(new Set(modalities.filter(Boolean))),
     };
   } catch (e) {
     console.error("Error fetching system taxonomies from DB:", e);
     return {
+      categoryTree: [],
       categories: [],
       subcategories: [],
       activities: [],
@@ -249,8 +333,21 @@ async function processWithGemini(
   taxonomies: any,
   geminiApiKey: string
 ): Promise<ScrapedPublication> {
+  const categoryTreeFormat = taxonomies.categoryTree.length
+    ? taxonomies.categoryTree
+        .map(
+          (cat: any) =>
+            `* Categoría Padre: "${cat.name}" (Bloque: ${cat.block})\n  Subcategorías asociadas: ${
+              cat.subcategories.length
+                ? cat.subcategories.map((s: string) => `"${s}"`).join(", ")
+                : "Sin subcategorías directas"
+            }`
+        )
+        .join("\n\n")
+    : "Sin categorías cargadas";
+
   const prompt = `
-Eres el Copywriter Principal y Lead Auditor de Travelgrin. Tu trabajo es analizar la información extraída de la web "${extractedData.url}" y construir una publicación profesional con la estructura exacta de la plataforma.
+Eres el Lead Classifier y Copywriter de Travelgrin. Tu objetivo es comprender a fondo el sitio web "${extractedData.url}" y mapearlo con máxima precisión a la estructura del sistema.
 
 DATOS EXTRAÍDOS DE LA WEB:
 - URL: ${extractedData.url}
@@ -258,50 +355,34 @@ DATOS EXTRAÍDOS DE LA WEB:
 - Meta Descripción: ${extractedData.description}
 - Texto Completo: ${extractedData.textContent}
 
-OPCIONES DE TAXONOMÍAS EXISTENTES EN LA BASE DE DATOS DEL ADMINISTRADOR (IMPORTANTE: SOLO PUEDES ELEGIR VALORES DE ESTAS LISTAS):
-- Categorías permitidas: ${taxonomies.categories.length ? taxonomies.categories.map((c: string) => `"${c}"`).join(", ") : "Ninguna (dejar array vacío)"}
-- Subcategorías permitidas: ${taxonomies.subcategories.length ? taxonomies.subcategories.map((c: string) => `"${c}"`).join(", ") : "Ninguna (dejar array vacío)"}
-- Actividades permitidas: ${taxonomies.activities.length ? taxonomies.activities.map((c: string) => `"${c}"`).join(", ") : "Ninguna (dejar array vacío)"}
-- Tipos de perfil permitidos: ${taxonomies.types.length ? taxonomies.types.map((c: string) => `"${c}"`).join(", ") : "Ninguna (dejar array vacío)"}
-- Modalidades permitidas: ${taxonomies.modalities.length ? taxonomies.modalities.map((c: string) => `"${c}"`).join(", ") : "Ninguna (dejar array vacío)"}
+CATÁLOGO REAL Y EXCLUSIVO DE CATEGORÍAS EN LA BASE DE DATOS:
+${categoryTreeFormat}
 
-REGLAS ESTRUCTURALES OBLIGATORIAS:
+ACTIVIDADES DISPONIBLES EN LA BASE DE DATOS:
+${taxonomies.activities.map((a: string) => `"${a}"`).join(", ") || "Ninguna"}
 
-1. 'description' y 'descriptionI18n' (es, en, pt, it):
-La descripción principal DEBE SEGUIR ESTA ESTRUCTURA HTML EXACTA (SIN EL SCORE SCOUT AQUÍ):
+TIPOS DE PERFIL DISPONIBLES EN LA BASE DE DATOS:
+${taxonomies.types.map((t: string) => `"${t}"`).join(", ") || "Ninguna"}
 
-<p><strong>Vigencia:</strong> Activo; sitio actualizado con contenidos 2025/2026 · <strong>Precio:</strong> {Precio o A consultar}.</p>
+MODALIDADES DISPONIBLES EN LA BASE DE DATOS:
+${taxonomies.modalities.map((m: string) => `"${m}"`).join(", ") || "Ninguna"}
 
-<p><strong>Propuesta de valor:</strong> {Resumen ejecutivo claro de la propuesta y cómo ayuda a resolver esta institución a extranjeros o viajeros}.</p>
+REGLAS DE CLASIFICACIÓN INTELIGENTE:
+1. 'categorySelections': Array con TODAS las Categorías Padre aplicables a los servicios del sitio (ej. si aplica más de una, selecciona todas las que correspondan).
+2. 'subcategorySelections': Array con TODAS las Subcategorías que coincidan con la oferta del sitio.
+3. 'providerActivities': Array de Actividades que realiza el oferente (seleccionadas SOLO de la lista de actividades entregada).
+4. 'providerTypes': Array de Tipos de perfil que correspondan a la entidad (ej. Universidad, Hospital, Estudio de abogados, etc., seleccionados SOLO de la lista).
+5. 'providerModalities': Array con las modalidades de atención que ofrece (ej. Presencial, Virtual/Online si ambas aplican).
+6. Si para alguna lista ninguna opción coincide con la web, devuelve array vacío []. NO inventes nombres que no estén en las listas.
 
-<p><strong>¿Para quién?:</strong> {Audiencia objetivo: estudiantes, familias, profesionales, inversores, pacientes}.</p>
+REGLAS DE FORMATO:
+- 'description' y 'descriptionI18n' (es, en, pt, it): HTML con Vigencia, Propuesta de valor, ¿Para quién?, Documentación requerida, Permanencia, Diferencial, Exclusiones. (SIN Score Scout en este texto).
+- 'extraDescriptions': El Bloque 1 DEBE SER "Score Scout 78/100" con su desglose HTML completo, visibleInCard: true y traducido a es, en, pt, it.
+- 'publisherName': Nombre real de la entidad.
+- 'headquarterCountry': País sede (por defecto "Argentina" si no es viaje internacional).
+- 'headquarterCity': Ciudad sede (ej. "Buenos Aires").
 
-<p><strong>Documentación requerida:</strong> {Documentos o requisitos necesarios para acceder al servicio o carrera}.</p>
-
-<p><strong>Permanencia:</strong> {Temporal, permanente, universitaria o según trámite}.</p>
-
-<p><strong>Diferencial:</strong> {Idiomas de atención, experiencia con extranjeros, soporte directo y ventajas competitivas}.</p>
-
-<p><strong>Exclusiones:</strong> {Aclaraciones o advertencias importantes, ej: No es organismo público / Conviene verificar requisitos previos}.</p>
-
-2. 'extraDescriptions': El PRIMER BLOQUE del array DEBE SER EL "Score Scout" (ej. "Score Scout 78/100") y su contenido:
-{
-  "title": "Score Scout 78/100",
-  "titleI18n": { "es": "Score Scout 78/100", "en": "Score Scout 78/100", "pt": "Score Scout 78/100", "it": "Score Scout 78/100" },
-  "body": "<p><strong>Score Scout 78/100:</strong><br>Presencia/reputación 18/25 · Contacto verificable 14/15 · Experiencia extranjeros 16/20 · Claridad propuesta 13/15 · Transparencia/seguridad 10/15 · Datos institucionales 7/10<br>Madurez: Experimentado - Vínculo: Directo</p>",
-  "bodyI18n": { ... traducido a los 4 idiomas (es, en, pt, it) },
-  "visibleInCard": true
-}
-Adicionalmente puedes agregar 1 o 2 bloques extra (ej. "Requisitos y Admisión", "Programas y Servicios").
-
-3. 'publisherName': Nombre de la institución u oferente (ej: "Universidad de Buenos Aires", "Hospital Italiano", "Immi Legal").
-
-4. 'headquarterCountry': Si no es viaje internacional, el país por defecto es "Argentina".
-5. 'headquarterCity': Ciudad principal (ej: "Buenos Aires").
-
-6. 'categorySelections', 'subcategorySelections', 'providerActivities', 'providerTypes', 'providerModalities': Arrays de strings seleccionados ÚNICAMENTE de las listas de taxonomías entregadas arriba. Si ninguna lista aplica o está vacía, devuelve array vacío [].
-
-Responde ÚNICAMENTE con el objeto JSON estructurado, sin markdown de bloques de código.
+Responde ÚNICAMENTE con el objeto JSON estructurado, sin bloques de código markdown.
 `;
 
   const response = await fetch(
@@ -312,7 +393,7 @@ Responde ÚNICAMENTE con el objeto JSON estructurado, sin markdown de bloques de
       body: JSON.stringify({
         contents: [{ parts: [{ text: prompt }] }],
         generationConfig: {
-          temperature: 0.2,
+          temperature: 0.1,
           responseMimeType: "application/json",
         },
       }),
@@ -336,8 +417,21 @@ async function processWithOpenAI(
   taxonomies: any,
   openaiApiKey: string
 ): Promise<ScrapedPublication> {
+  const categoryTreeFormat = taxonomies.categoryTree.length
+    ? taxonomies.categoryTree
+        .map(
+          (cat: any) =>
+            `* Categoría: "${cat.name}"\n  Subcategorías: ${
+              cat.subcategories.length
+                ? cat.subcategories.map((s: string) => `"${s}"`).join(", ")
+                : "Sin subcategorías"
+            }`
+        )
+        .join("\n\n")
+    : "Sin categorías";
+
   const prompt = `
-Analiza la web "${extractedData.url}" y genera un JSON para Travelgrin con el esquema de una publicación.
+Analiza la web "${extractedData.url}" y mapea con precisión a las taxonomías del sistema.
 
 DATOS WEB:
 - URL: ${extractedData.url}
@@ -345,21 +439,21 @@ DATOS WEB:
 - Meta Descripción: ${extractedData.description}
 - Texto: ${extractedData.textContent}
 
-OPCIONES TAXONOMÍAS EXISTENTES EN LA BASE DE DATOS (SOLO SELECCIONA VALORES QUE EXISTAN EN ESTAS LISTAS):
-- Categorías: ${taxonomies.categories.join(", ")}
-- Subcategorías: ${taxonomies.subcategories.join(", ")}
+TAXONOMÍAS DISPONIBLES EN BASE DE DATOS:
+${categoryTreeFormat}
 - Actividades: ${taxonomies.activities.join(", ")}
 - Tipos: ${taxonomies.types.join(", ")}
 - Modalidades: ${taxonomies.modalities.join(", ")}
 
-ESTRUCTURA OBLIGATORIA:
-- description (HTML): Vigencia, Propuesta de valor, ¿Para quién?, Documentación requerida, Permanencia, Diferencial, Exclusiones.
+REGLAS:
+- Selecciona múltiples categorySelections y subcategorySelections si corresponden.
+- Selecciona providerActivities, providerTypes, providerModalities estrictamente de las listas.
+- description: HTML con Vigencia, Propuesta, ¿Para quién?, Documentación, Permanencia, Diferencial, Exclusiones.
 - extraDescriptions: Bloque 1 "Score Scout 78/100" con desglose HTML y visibleInCard: true.
 - headquarterCountry: "Argentina" (default)
 - headquarterCity: "Buenos Aires" (o ciudad detectada)
-- categorySelections, subcategorySelections, providerActivities, providerTypes, providerModalities.
 
-Genera JSON estricto con los campos correspondientes traducidos a es, en, pt, it.
+Genera JSON estricto con campos traducidos a es, en, pt, it.
 `;
 
   const response = await fetch("https://api.openai.com/v1/chat/completions", {
@@ -371,11 +465,11 @@ Genera JSON estricto con los campos correspondientes traducidos a es, en, pt, it
     body: JSON.stringify({
       model: "gpt-4o-mini",
       messages: [
-        { role: "system", content: "Responde strictly JSON." },
+        { role: "system", content: "Responde estrictamente en JSON." },
         { role: "user", content: prompt },
       ],
       response_format: { type: "json_object" },
-      temperature: 0.2,
+      temperature: 0.1,
     }),
   });
 
