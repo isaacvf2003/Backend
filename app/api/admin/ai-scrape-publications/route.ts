@@ -450,7 +450,7 @@ async function processWithGemini(
     : "Sin categorías cargadas";
 
   const prompt = `
-Eres el Lead AI Auditor y Clasificador Experto de Travelgrin. Tu misión es analizar con MÁXIMA INTELIGENCIA, EXACTITUD SEMÁNTICA Y COHERENCIA el sitio web "${extractedData.url}".
+Eres el Lead AI Auditor y Clasificador Experto de Travelgrin. Tu misión es analizar con MÁXIMA INTELIGENCIA Y COMPRENSIÓN SEMÁNTICA el sitio web "${extractedData.url}" y mapear la publicación a la taxonomía oficial de la plataforma.
 
 DATOS EXTRAÍDOS DE LA WEB:
 - URL: ${extractedData.url}
@@ -459,52 +459,56 @@ DATOS EXTRAÍDOS DE LA WEB:
 ${extractedData.detectedFoundingYear ? `- AÑO HISTÓRICO / FUNDACIÓN DETECTADO EN CÓDIGO/TEXTO: ${extractedData.detectedFoundingYear}` : ""}
 - Texto Completo del Sitio: ${extractedData.textContent}
 
-CATÁLOGO OFICIAL DE LA BASE DE DATOS (ORGANIZADO POR BLOQUES):
+CATÁLOGO OFICIAL DE BLOQUES, CATEGORÍAS Y SUBCATEGORÍAS DISPONIBLES EN LA BASE DE DATOS:
 ${categoryTreeFormat}
 
 ACTIVIDADES DISPONIBLES EN LA BASE DE DATOS:
 ${taxonomies.activities.map((a: string) => `"${a}"`).join(", ") || "Ninguna"}
 
-TIPOS DE PERFIL DISPONIBLES EN LA BASE DE DATOS:
+TIPOS DE PERFIL / OFERENTE EN LA BASE DE DATOS:
 ${taxonomies.types.map((t: string) => `"${t}"`).join(", ") || "Ninguna"}
 
 MODALIDADES DISPONIBLES EN LA BASE DE DATOS:
 ${taxonomies.modalities.map((m: string) => `"${m}"`).join(", ") || "Ninguna"}
 
-REGLAS DE MÁXIMA INTELIGENCIA Y COHERENCIA:
+COMPRENSIÓN PROFUNDA DE CADA BLOQUE DEL SISTEMA TRAVELGRIN:
 
-1. COMPRENSIÓN SEMÁNTICA DEL SITIO:
-- Si el sitio es de una Universidad o Facultad (como derecho.uba.ar, UBA, etc.):
-  * 'categorySelections': Selecciona categorías de educación universitaria o carreras, más la duración estimada y la etapa. NUNCA selecciones agricultura, pesca ni asesoría fiscal si no corresponde.
-  * 'providerTypes': Debe ser ["Universidad"] o similar institucional. NUNCA "Agencia".
-  * 'providerActivities': Actividades académicas o universitarias si existen.
-  * 'providerStartYear': Año real de fundación (ej: "1821" para UBA / Facultad de Derecho).
-- Si el sitio es de un Estudio Jurídico / Abogados:
-  * 'categorySelections': Asesoría legal, gestiones migratorias, residencia.
-  * 'providerTypes': ["Estudio de abogados"].
-- Si el sitio es un Hospital / Clínica:
-  * 'categorySelections': Salud y Bienestar.
-  * 'providerTypes': ["Hospital / Clínica"].
+1. COMPRENSIÓN DE CATEGORÍAS Y SUBCATEGORÍAS ('categorySelections' y 'subcategorySelections'):
+- Travelgrin tiene categorías distribuidas en bloques según su función:
+  * Bloque de SERVICIOS / ÁREAS (ej: "Estudios Universitarios", "Gestiones migratorias y visas", "Salud y Bienestar", "Asesoría Legal y Abogados"):
+    Selecciona la categoría padre que define el rubro del oferente y sus subcategorías específicas (ej: "Grado y Posgrado", "Visas de entrada", "Residencia y ciudadanía", etc.).
+  * Bloque de DURACIÓN ESTIMADA (ej: "1 - 4 semanas", "1 - 3 meses", "3 - 6 meses", "6 - 12 meses", "más de 1 año", "Indistinto"):
+    Selecciona la duración estimada que toma este tipo de carrera, servicio o trámite. Si es una carrera universitaria (como Derecho, Medicina, Ingeniería), selecciona "más de 1 año". Si es un trámite migratorio, selecciona "1 - 4 semanas" o "1 - 3 meses".
+  * Bloque de ETAPA DEL VIAJERO (ej: "Explorando opciones", "Preparando el viaje", "Instalación y adaptación", "Extender mi estadía"):
+    Selecciona las etapas en las que el usuario necesita a este oferente. Para universidades aplica "Explorando opciones" y "Preparando el viaje". Para visas y residencias aplica "Preparando el viaje" e "Instalación y adaptación".
+- OBLIGATORIO: 'categorySelections' DEBE ser un array con TODAS las categorías padre seleccionadas entre los diferentes bloques.
+- OBLIGATORIO: 'subcategorySelections' DEBE ser un array con TODAS las subcategorías seleccionadas.
 
-2. 'categorySelections' y 'subcategorySelections':
-- Selecciona de los bloques anteriores todas las categorías padre y subcategorías que describan fielmente la oferta real del sitio.
+2. COMPRENSIÓN DE MODALIDAD ('providerModalities'):
+- Si el oferente atiende en un campus/oficina física y también ofrece aulas virtuales, trámites web o consultas online, selecciona AMBAS modalidades (ej: ["Presencial", "Atención online"]).
 
-3. 'providerModalities':
-- Selecciona las modalidades de atención aplicables (ej: "Presencial" y/o "Virtual / Remoto" / "Atención online").
+3. COMPRENSIÓN DEL TIPO DE PERFIL ('providerTypes'):
+- ¿Qué tipo de entidad es? (ej: ["Universidad"], ["Estudio de abogados"], ["Hospital / Clínica"], ["Instituto de idiomas"], ["Agencia"]).
+- IMPORTANTE: Para entidades académicas como universidades o facultades (como derecho.uba.ar), el tipo SIEMPRE es "Universidad" o "Institución", NUNCA "Agencia".
 
-4. 'description' y 'descriptionI18n' (es, en, pt, it):
-HTML estructurado con: Vigencia, Propuesta de valor, ¿Para quién?, Documentación requerida, Permanencia, Diferencial, Exclusiones. (SIN Score Scout en este texto).
+4. COMPRENSIÓN DE ACTIVIDAD ('providerActivities'):
+- Selecciona de la lista de actividades la que mejor describa las tareas del oferente (ej: "Trámites universitarios", "Asesoría legal y traductores", etc.).
 
-5. 'extraDescriptions':
-El Bloque 1 DEBE SER "Score Scout 78/100" con desglose HTML detallado y visibleInCard: true, traducido a los 4 idiomas.
+5. OFERENTE Y AÑO DE INICIO ('publisherName', 'providerStartYear', 'providerInfoI18n'):
+- 'publisherName': Nombre institucional completo y prestigioso de la entidad (ej: "Facultad de Derecho - Universidad de Buenos Aires").
+- 'providerStartYear': Año real y fáctico de fundación o creación (ej: "1821" para UBA / Facultad de Derecho).
+- 'providerInfoI18n': Descripción institucional breve y seria traducida a los 4 idiomas ({ es, en, pt, it }).
 
-6. 'publisherName':
-Nombre oficial institucional de la entidad (ej: "Facultad de Derecho - Universidad de Buenos Aires").
+6. DESCRIPCIÓN PRINCIPAL ('description' y 'descriptionI18n'):
+- Formato HTML con: Vigencia, Propuesta de valor, ¿Para quién?, Documentación requerida, Permanencia, Diferencial, Exclusiones. (SIN Score Scout en este texto). Traducido a los 4 idiomas ({ es, en, pt, it }).
 
-7. 'headquarterCountry':
-"Argentina" (si no es viaje internacional) y 'headquarterCity' (ej: "Buenos Aires").
+7. DESCRIPCIÓN OPCIONAL -> SCORE SCOUT ('extraDescriptions'):
+- Bloque 1: {"title": "Score Scout 78/100", "titleI18n": { "es": "Score Scout 78/100", "en": "Score Scout 78/100", "pt": "Score Scout 78/100", "it": "Score Scout 78/100" }, "body": "<p><strong>Score Scout 78/100:</strong><br>Presencia/reputación 18/25 · Contacto verificable 14/15 · Experiencia extranjeros 16/20 · Claridad propuesta 13/15 · Transparencia/seguridad 10/15 · Datos institucionales 7/10<br>Madurez: Experimentado - Vínculo: Directo</p>", "bodyI18n": { "es": "<p><strong>Score Scout 78/100:</strong><br>Presencia/reputación 18/25 · Contacto verificable 14/15 · Experiencia extranjeros 16/20 · Claridad propuesta 13/15 · Transparencia/seguridad 10/15 · Datos institucionales 7/10<br>Madurez: Experimentado - Vínculo: Directo</p>", "en": "<p><strong>Score Scout 78/100:</strong><br>Reputation/presence 18/25 · Verifiable contact 14/15 · International experience 16/20 · Proposal clarity 13/15 · Safety/transparency 10/15 · Institutional data 7/10<br>Maturity: Experienced - Relationship: Direct</p>", "pt": "<p><strong>Score Scout 78/100:</strong><br>Reputação/presença 18/25 · Contato verificável 14/15 · Experiência com estrangeiros 16/20 · Clareza da proposta 13/15 · Segurança/transparência 10/15 · Dados institucionais 7/10<br>Maturidade: Experiente - Vínculo: Direto</p>", "it": "<p><strong>Score Scout 78/100:</strong><br>Reputazione/presenza 18/25 · Contatto verificabile 14/15 · Esperienza con stranieri 16/20 · Chiarezza proposta 13/15 · Sicurezza/trasparenza 10/15 · Dati istituzionali 7/10<br>Maturità: Esperto - Vincolo: Diretto</p>" }, "visibleInCard": true}
 
-Responde ÚNICAMENTE con el objeto JSON estructurado, sin markdown.
+8. SEDES Y UBICACIÓN ('headquarterCountry', 'headquarterCity'):
+- País sede ("Argentina" si no es viaje internacional) y Ciudad ("Buenos Aires" u otra ciudad detectada).
+
+Responde ÚNICAMENTE con el objeto JSON estructurado, sin bloques de código markdown.
 `;
 
   const parsed = await callGeminiApi(prompt, geminiApiKey);
@@ -553,7 +557,7 @@ ${categoryTreeFormat}
 REGLAS DE ALTA INTELIGENCIA:
 - Para universidades (ej: UBA / derecho.uba.ar), selecciona tipos universitarios (Universidad), año real de fundación (ej: 1821), y categorías académicas/universitarias. No selecciones agricultura ni agencias.
 - providerStartYear: Año real de fundación extraído del sitio o ${extractedData.detectedFoundingYear || "año real"}.
-- categorySelections y subcategorySelections: Selecciona todas las que correspondan.
+- categorySelections y subcategorySelections: Selecciona todas las que correspondan entre todos los bloques (Servicio, Duración estimada, Etapa).
 - providerModalities, providerTypes, providerActivities: Coherentes con la entidad.
 - description: HTML estructurado con Vigencia, Propuesta, ¿Para quién?, Documentación, Permanencia, Diferencial, Exclusiones.
 - extraDescriptions: Bloque 1 "Score Scout 78/100" con desglose HTML y visibleInCard: true.
