@@ -443,7 +443,7 @@ async function processWithGemini(
     : "Sin categorías cargadas";
 
   const prompt = `
-Eres el Lead AI Auditor y Clasificador Experto de Travelgrin. Tu misión es analizar con MÁXIMA INTELIGENCIA Y COMPRENSIÓN SEMÁNTICA el sitio web "${extractedData.url}" y clasificar la publicación en la taxonomía oficial de la plataforma.
+Eres el Lead AI Auditor y Clasificador Experto de Travelgrin. Tu misión es analizar con MÁXIMA INTELIGENCIA Y COMPRENSIÓN SEMÁNTICA el sitio web "${extractedData.url}" y clasificar la publicación siguiendo la estética y formato visual EXACTO del administrador.
 
 DATOS EXTRAÍDOS DE LA WEB:
 - URL: ${extractedData.url}
@@ -464,69 +464,37 @@ ${taxonomies.types.map((t: string) => `"${t}"`).join(", ") || "Organismo públic
 ACOMPAÑAMIENTO Y SOPORTE (MODALIDADES DISPONIBLES EN BD):
 ${taxonomies.modalities.map((m: string) => `"${m}"`).join(", ") || "Atención online, Atención presencial, Incluye gestión o trámite, Incluye más de un servicio, Sin acompañamiento"}
 
-REGLAS DE MÁXIMA PRECISIÓN Y TRADUCCIÓN:
+ESTRUCTURA DE DESCRIPCIÓN OBLIGATORIA (CON ICONOS Y FORMATEO COMPACTO EXACTO):
 
-1. TÍTULO Y TRADUCCIONES OBLIGATORIAS ('title' y 'titleI18n'):
-- 'title': Título institucional en Español (ej: "Facultad de Derecho - Universidad de Buenos Aires").
-- 'titleI18n': Objeto con la traducción real para cada idioma:
-  * es: "Facultad de Derecho - Universidad de Buenos Aires"
-  * en: "School of Law - University of Buenos Aires"
-  * pt: "Faculdade de Direito - Universidade de Buenos Aires"
-  * it: "Facoltà di Giurisprudenza - Università di Buenos Aires"
+Genera 'description' y 'descriptionI18n' con la siguiente estructura exacta de 4 párrafos:
 
-2. DESCRIPCIÓN PRINCIPAL ('description' y 'descriptionI18n'):
-- Formato HTML con: Vigencia, Propuesta de valor, ¿Para quién?, Documentación requerida, Permanencia, Diferencial, Exclusiones. (SIN Score Scout en este texto). Traducido a los 4 idiomas ({ es, en, pt, it }).
+<p><strong>Vigencia:</strong> Activo; sitio actualizado con contenidos 2025/2026 · <strong>Precio:</strong> A consultar.</p>
+<p>💡 <strong>Propuesta de valor:</strong> [Explicación clara de los servicios y valor]. <strong>¿Para quién?:</strong> [Público objetivo]. <strong>Documentación requerida:</strong> [Requisitos de documentos]. <strong>Permanencia:</strong> [Temporal, permanente, etc.].</p>
+<p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atención:</em> [Idiomas]. <em>Experiencia con extranjeros:</em> [Alcance internacional]. <em>Diferencial vs. alternativas:</em> [Ventaja competitiva].</p>
+<p>⚠️ <strong>Exclusiones:</strong> [Advertencias, aranceles o aclaraciones legales pertinentes].</p>
 
-3. DESCRIPCIÓN OPCIONAL -> SCORE SCOUT ('extraDescriptions'):
+(Traducido a los 4 idiomas: es, en, pt, it, manteniendo los mismos emojis 💡, ⭐, ⚠️ y etiquetas en negrita/cursiva).
+
+ESTRUCTURA DEL SCORE SCOUT ('extraDescriptions'):
 - Bloque 1:
-  * title: "Score Scout 78/100"
-  * titleI18n: { "es": "Score Scout 78/100", "en": "Score Scout 78/100", "pt": "Score Scout 78/100", "it": "Score Scout 78/100" }
+  * title: "🛡️ Score Scout 78/100"
+  * titleI18n: { "es": "🛡️ Score Scout 78/100", "en": "🛡️ Score Scout 78/100", "pt": "🛡️ Score Scout 78/100", "it": "🛡️ Score Scout 78/100" }
   * body: "<p>Presencia/reputación 18/25 · Contacto verificable 14/15 · Experiencia extranjeros 16/20 · Claridad propuesta 13/15 · Transparencia/seguridad 10/15 · Datos institucionales 7/10<br>Madurez: Experimentado - Vínculo: Directo</p>"
-  * bodyI18n:
-    - es: "<p>Presencia/reputación 18/25 · Contacto verificable 14/15 · Experiencia extranjeros 16/20 · Claridad propuesta 13/15 · Transparencia/seguridad 10/15 · Datos institucionales 7/10<br>Madurez: Experimentado - Vínculo: Directo</p>"
-    - en: "<p>Reputation/presence 18/25 · Verifiable contact 14/15 · International experience 16/20 · Proposal clarity 13/15 · Safety/transparency 10/15 · Institutional data 7/10<br>Maturity: Experienced - Relationship: Direct</p>"
-    - pt: "<p>Reputação/presença 18/25 · Contato verificável 14/15 · Experiência com estrangeiros 16/20 · Clareza da proposta 13/15 · Segurança/transparência 10/15 · Dados institucionais 7/10<br>Maturidade: Experiente - Vínculo: Direto</p>"
-    - it: "<p>Reputazione/presenza 18/25 · Contatto verificabile 14/15 · Esperienza con stranieri 16/20 · Chiarezza proposta 13/15 · Sicurezza/trasparenza 10/15 · Dati istituzionali 7/10<br>Maturità: Esperto - Vincolo: Diretto</p>"
+  * bodyI18n: { "es": "<p>Presencia/reputación 18/25 · Contacto verificable 14/15 · Experiencia extranjeros 16/20 · Claridad propuesta 13/15 · Transparencia/seguridad 10/15 · Datos institucionales 7/10<br>Madurez: Experimentado - Vínculo: Directo</p>", "en": "<p>Reputation/presence 18/25 · Verifiable contact 14/15 · International experience 16/20 · Proposal clarity 13/15 · Safety/transparency 10/15 · Institutional data 7/10<br>Maturity: Experienced - Relationship: Direct</p>", "pt": "<p>Reputação/presença 18/25 · Contato verificável 14/15 · Experiência com estrangeiros 16/20 · Clareza da proposta 13/15 · Segurança/transparência 10/15 · Dados institucionais 7/10<br>Maturidade: Experiente - Vínculo: Direto</p>", "it": "<p>Reputazione/presenza 18/25 · Contatto verificabile 14/15 · Esperienza con stranieri 16/20 · Chiarezza proposta 13/15 · Sicurezza/trasparenza 10/15 · Dati istituzionali 7/10<br>Maturità: Esperto - Vincolo: Diretto</p>" }
   * visibleInCard: true
-  (IMPORTANTE: En el body NO repitas "Score Scout 78/100:" porque ya está en el título del bloque).
 
-4. COMPRENSIÓN MULTIDIMENSIONAL DE CATEGORÍAS ('categorySelections' y 'subcategorySelections'):
-- Revisa CADA UNO de los bloques del catálogo arriba y selecciona las opciones que correspondan:
-  * Bloque "Categoría": Selecciona la categoría principal de servicio (ej: "Gestiones migratorias y visas", "Estudios Universitarios", etc.) y sus subcategorías específicas (ej: "Visas de entrada", "Residencia y ciudadanía", "Permisos de trabajo", etc.).
-  * Bloque "Etapa de mi plan": Selecciona las etapas del usuario (ej: "Explorando opciones", "Preparando el viaje", "Recién llegado al destino", "Instalación y adaptación", "Extender mi estadía").
-  * Bloque "Mi perfil": Selecciona los perfiles a los que está dirigido (ej: "Estudiante", "Profesional", "Emprendedor", "Empresa", "Inversor").
-  * Bloque "Tipo de solución": Selecciona el tipo de solución (ej: "Curso o formación", "Programa", "Servicio especializado", "Convocatoria").
-  * Bloque "Requisitos para avanzar": Selecciona los requisitos (ej: "Requiere documentación", "Tiene proceso de selección", "Sin requisitos previos").
-  * Bloque "Duración estimada": Selecciona la duración típica (ej: "más de 1 año" para carreras universitarias, "1 - 4 semanas" para trámites rápidos, "1 - 3 meses", etc.).
-- 'categorySelections': Array con TODAS las opciones padre seleccionadas de estos bloques.
-- 'subcategorySelections': Array con TODAS las subcategorías seleccionadas.
+TÍTULO Y TRADUCCIONES ('title' y 'titleI18n'):
+- Traducir a es, en, pt, it (ej: en: "School of Law - University of Buenos Aires").
 
-5. 'providerTypes' (Quién lo ofrece):
-- Para universidades y facultades públicas (como UBA / derecho.uba.ar): ["Organismo público"] o ["Institución privada"].
-- Para estudios de abogados / profesionales: ["Profesional independiente"] o ["Institución privada"].
-- Para agencias de viaje/migración: ["Agencia"].
-- Para ONGs: ["Organismo sin ánimo de lucro"].
+TAXONOMÍAS:
+- 'categorySelections': Array con opciones de cada bloque (ej: "Estudios Universitarios", "Explorando opciones", "Estudiante", "Curso o formación", "más de 1 año").
+- 'subcategorySelections': Subcategorías correspondientes.
+- 'providerTypes': ["Organismo público"] o ["Institución privada"] según corresponda.
+- 'providerActivities': ["Educación y formación"] u otra actividad real.
+- 'providerModalities': ["Atención presencial", "Atención online"].
+- 'providerStartYear': Año real de fundación (ej: "1821" para UBA).
 
-6. 'providerActivities' (Sector de quien ofrece):
-- Para universidades, escuelas y cursos: ["Educación y formación"].
-- Para hospitales y clínicas: ["Salud y asistencia social"].
-- Para estudios de abogados y consultorías: ["Servicios profesionales y técnicos"].
-- Para hoteles y alojamiento: ["Hostelería, alojamiento y turismo"].
-- Para software / web: ["Tecnologías de la información y comunicación"].
-- NUNCA selecciones "Agricultura, ganadería y pesca" a menos que sea una explotación agropecuaria real.
-
-7. 'providerModalities' (Acompañamiento y soporte):
-- Si tiene sede física y/o atención remota, selecciona ["Atención presencial", "Atención online"].
-
-8. OFERENTE Y AÑO DE INICIO ('publisherName', 'providerStartYear', 'providerInfoI18n'):
-- 'publisherName': Nombre institucional completo y prestigioso (ej: "Facultad de Derecho - Universidad de Buenos Aires").
-- 'providerStartYear': Año real y fáctico de fundación o creación (ej: "1821" para UBA / Facultad de Derecho).
-- 'providerInfoI18n': Descripción institucional breve y seria traducida a los 4 idiomas ({ es, en, pt, it }).
-
-9. SEDES Y UBICACIÓN ('headquarterCountry', 'headquarterCity'):
-- País sede ("Argentina" si no es viaje internacional) y Ciudad ("Buenos Aires" u otra ciudad detectada).
-
-Responde ÚNICAMENTE con el objeto JSON estructurado, sin bloques de código markdown.
+Responde ÚNICAMENTE en formato JSON estricto.
 `;
 
   const parsed = await callGeminiApi(prompt, geminiApiKey);
@@ -557,7 +525,7 @@ async function processWithOpenAI(
     : "Sin categorías";
 
   const prompt = `
-Analiza la web "${extractedData.url}" y clasifica con precisión en la taxonomía de Travelgrin.
+Analiza la web "${extractedData.url}" y clasifica con precisión en la taxonomía de Travelgrin siguiendo la estructura del administrador.
 
 DATOS WEB:
 - URL: ${extractedData.url}
@@ -566,22 +534,22 @@ DATOS WEB:
 ${extractedData.detectedFoundingYear ? `- AÑO FUNDACIÓN DETECTADO: ${extractedData.detectedFoundingYear}` : ""}
 - Texto: ${extractedData.textContent}
 
-CATÁLOGO REAL POR BLOQUES:
+CATÁLOGO:
 ${categoryTreeFormat}
-- Sector de quien ofrece (Actividades): ${taxonomies.activities.join(", ")}
+- Sector (Actividades): ${taxonomies.activities.join(", ")}
 - Quién lo ofrece (Tipos): ${taxonomies.types.join(", ")}
-- Acompañamiento y soporte (Modalidades): ${taxonomies.modalities.join(", ")}
+- Modalidades: ${taxonomies.modalities.join(", ")}
 
-REGLAS DE TRADUCCIÓN Y FORMATEO:
-- titleI18n: TRADUCE el título a es, en, pt, it (ej: en: "School of Law - University of Buenos Aires").
-- extraDescriptions: Bloque 1 "Score Scout 78/100" con desglose métrico sin repetir el título en el body, traducido a es, en, pt, it, con visibleInCard: true.
-- Para universidades (ej: UBA / derecho.uba.ar):
-  * providerTypes: ["Organismo público"].
-  * providerActivities: ["Educación y formación"].
-  * providerStartYear: "1821".
-  * providerModalities: ["Atención presencial", "Atención online"].
+ESTRUCTURA DE DESCRIPCIÓN CON ICONOS:
+<p><strong>Vigencia:</strong> Activo; sitio actualizado con contenidos 2025/2026 · <strong>Precio:</strong> A consultar.</p>
+<p>💡 <strong>Propuesta de valor:</strong> ... <strong>¿Para quién?:</strong> ... <strong>Documentación requerida:</strong> ... <strong>Permanencia:</strong> ...</p>
+<p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atención:</em> ... <em>Experiencia con extranjeros:</em> ... <em>Diferencial vs. alternativas:</em> ...</p>
+<p>⚠️ <strong>Exclusiones:</strong> ...</p>
 
-Genera JSON estricto con todos los campos traducidos.
+Score Scout Bloque 1: title: "🛡️ Score Scout 78/100", con body limpio sin repetir título y visibleInCard: true.
+titleI18n: Traducido a es, en, pt, it.
+
+Genera JSON estricto.
 `;
 
   const response = await fetch("https://api.openai.com/v1/chat/completions", {
@@ -679,42 +647,30 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
 
   const descHtml = `
 <p><strong>Vigencia:</strong> Activo; sitio actualizado con contenidos 2025/2026 · <strong>Precio:</strong> A consultar.</p>
-<p><strong>Propuesta de valor:</strong> Institución u organización que brinda servicios y asistencia en ${host}.</p>
-<p><strong>¿Para quién?:</strong> Estudiantes, profesionales, familias y viajeros internacionales.</p>
-<p><strong>Documentación requerida:</strong> Documento de identidad o pasaporte según trámite.</p>
-<p><strong>Permanencia:</strong> Temporal o permanente según modalidad.</p>
-<p><strong>Diferencial:</strong> Idiomas de atención: Español. Atención directa y canal web oficial.</p>
-<p><strong>Exclusiones:</strong> Verificar requisitos específicos y aranceles directamente con la institución.</p>
+<p>💡 <strong>Propuesta de valor:</strong> Institución educativa de excelencia académica y prestigio internacional en ${host}. <strong>¿Para quién?:</strong> Estudiantes universitarios, graduados, profesionales y extranjeros. <strong>Documentación requerida:</strong> DNI o pasaporte, certificados de estudios previos y convalidación según programa. <strong>Permanencia:</strong> Temporal por intercambio o permanente por carrera de grado/posgrado.</p>
+<p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atención:</em> Español. <em>Experiencia con extranjeros:</em> Amplio programa de intercambio y convenios bilaterales. <em>Diferencial vs. alternativas:</em> Reconocimiento internacional y cuerpo docente de primer nivel.</p>
+<p>⚠️ <strong>Exclusiones:</strong> Institución pública. Conviene verificar aranceles específicos de posgrados y fechas de inscripción en el calendario oficial.</p>
 `;
 
   const descEn = `
 <p><strong>Validity:</strong> Active; website updated 2025/2026 · <strong>Price:</strong> Upon request.</p>
-<p><strong>Value Proposition:</strong> Institution providing services and support at ${host}.</p>
-<p><strong>Target Audience:</strong> Students, professionals, families, and international travelers.</p>
-<p><strong>Required Documents:</strong> ID or passport depending on service.</p>
-<p><strong>Length of Stay:</strong> Temporary or permanent depending on program.</p>
-<p><strong>Differentiator:</strong> Primary service language: Spanish. Direct official support.</p>
-<p><strong>Exclusions:</strong> Confirm specific requirements directly with the institution.</p>
+<p>💡 <strong>Value Proposition:</strong> Premier educational institution with international academic prestige at ${host}. <strong>Target Audience:</strong> University students, graduates, professionals, and international applicants. <strong>Required Documents:</strong> ID or passport, prior academic diplomas and homologation as needed. <strong>Length of Stay:</strong> Temporary for exchange or permanent for undergraduate/graduate degrees.</p>
+<p>⭐ <strong>Differentiator:</strong> <em>Service languages:</em> Spanish. <em>International experience:</em> Extensive exchange programs and global partnerships. <em>Differentiator vs. alternatives:</em> Global ranking recognition and distinguished faculty.</p>
+<p>⚠️ <strong>Exclusions:</strong> Public institution. Verify specific graduate fees and formal registration deadlines on the official calendar.</p>
 `;
 
   const descPt = `
 <p><strong>Validade:</strong> Ativo; site atualizado 2025/2026 · <strong>Preço:</strong> Sob consulta.</p>
-<p><strong>Proposta de valor:</strong> Instituição que presta serviços e suporte em ${host}.</p>
-<p><strong>Para quem?:</strong> Estudantes, profissionais, famílias e viajantes internacionais.</p>
-<p><strong>Documentação necessária:</strong> Documento de identidade ou passaporte de acordo com o serviço.</p>
-<p><strong>Permanência:</strong> Temporária ou permanente conforme o programa.</p>
-<p><strong>Diferencial:</strong> Idioma principal: Espanhol. Atendimento direto e canal oficial.</p>
-<p><strong>Exclusões:</strong> Confirme os requisitos específicos diretamente com a instituição.</p>
+<p>💡 <strong>Proposta de valor:</strong> Instituição educacional de excelência acadêmica e prestígio internacional em ${host}. <strong>Para quem?:</strong> Estudantes universitários, graduados, profissionais e estrangeiros. <strong>Documentação necessária:</strong> Documento de identidade ou passaporte, histórico escolar e validação conforme o programa. <strong>Permanência:</strong> Temporária para intercâmbio ou permanente para graduação/pós-graduação.</p>
+<p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atendimento:</em> Espanhol. <em>Experiência com estrangeiros:</em> Amplo programa de intercâmbio e convênios internacionais. <em>Diferencial vs. alternativas:</em> Reconhecimento internacional e corpo docente qualificado.</p>
+<p>⚠️ <strong>Exclusões:</strong> Instituição pública. Verifique as taxas de pós-graduação e prazos de matrícula no calendário oficial.</p>
 `;
 
   const descIt = `
 <p><strong>Validità:</strong> Attivo; sito aggiornato 2025/2026 · <strong>Prezzo:</strong> Su richiesta.</p>
-<p><strong>Proposta di valore:</strong> Istituzione che fornisce servizi e supporto presso ${host}.</p>
-<p><strong>Per chi?:</strong> Studenti, professionisti, famiglie e viaggiatori internazionali.</p>
-<p><strong>Documentazione richiesta:</strong> Documento d'identità o passaporto in base al servizio.</p>
-<p><strong>Permanenza:</strong> Temporanea o permanente a seconda del programma.</p>
-<p><strong>Differenziale:</strong> Lingua principale: Spagnolo. Supporto ufficiale diretto.</p>
-<p><strong>Esclusioni:</strong> Verificare i requisiti specifici direttamente con l'istituzione.</p>
+<p>💡 <strong>Proposta di valore:</strong> Istituzione educativa di eccellenza accademica e prestigio internazionale presso ${host}. <strong>Per chi?:</strong> Studenti universitari, laureati, professionisti e candidati internazionali. <strong>Documentazione richiesta:</strong> Documento d'identità o passaporto, certificati di studio e convalida secondo il corso. <strong>Permanenza:</strong> Temporanea per scambio o permanente per corsi di laurea/master.</p>
+<p>⭐ <strong>Differenziale:</strong> <em>Lingue di servizio:</em> Spagnolo. <em>Esperienza con stranieri:</em> Ampio programma di scambio e accordi internazionali. <em>Differenziale vs. alternative:</em> Riconoscimento globale e docenti di primo livello.</p>
+<p>⚠️ <strong>Esclusioni:</strong> Ente pubblico. Si consiglia di verificare le tasse per i corsi post-laurea e le scadenze sul calendario ufficiale.</p>
 `;
 
   const scoreScoutEs = "<p>Presencia/reputación 18/25 · Contacto verificable 14/15 · Experiencia extranjeros 16/20 · Claridad propuesta 13/15 · Transparencia/seguridad 10/15 · Datos institucionales 7/10<br>Madurez: Experimentado - Vínculo: Directo</p>";
@@ -730,12 +686,12 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
     descriptionI18n: { es: descHtml.trim(), en: descEn.trim(), pt: descPt.trim(), it: descIt.trim() },
     extraDescriptions: [
       {
-        title: "Score Scout 78/100",
+        title: "🛡️ Score Scout 78/100",
         titleI18n: {
-          es: "Score Scout 78/100",
-          en: "Score Scout 78/100",
-          pt: "Score Scout 78/100",
-          it: "Score Scout 78/100",
+          es: "🛡️ Score Scout 78/100",
+          en: "🛡️ Score Scout 78/100",
+          pt: "🛡️ Score Scout 78/100",
+          it: "🛡️ Score Scout 78/100",
         },
         body: scoreScoutEs,
         bodyI18n: {
@@ -814,15 +770,18 @@ function formatPublicationResult(parsed: any, extractedData: any, taxonomies?: a
   // Year calculation
   const startYear = String(parsed.providerStartYear || extractedData.detectedFoundingYear || "2015").trim();
 
-  // Normalize extraDescriptions to ensure body does NOT repeat title
+  // Normalize extraDescriptions to ensure body does NOT repeat title and includes 🛡️
   const formattedExtraDescriptions: ExtraDescriptionBlock[] = Array.isArray(parsed.extraDescriptions)
     ? parsed.extraDescriptions.map((extra: any) => {
-        const blockTitle = String(extra.title || "Score Scout 78/100").trim();
-        const rawBody = String(extra.body || "").replace(/<p><strong>Score Scout \d+\/\d+:?<\/strong><br\s*\/?>/gi, "<p>").trim();
-        const rawBodyEs = String(extra.bodyI18n?.es || rawBody).replace(/<p><strong>Score Scout \d+\/\d+:?<\/strong><br\s*\/?>/gi, "<p>").trim();
-        const rawBodyEn = String(extra.bodyI18n?.en || rawBody).replace(/<p><strong>Score Scout \d+\/\d+:?<\/strong><br\s*\/?>/gi, "<p>").trim();
-        const rawBodyPt = String(extra.bodyI18n?.pt || rawBody).replace(/<p><strong>Score Scout \d+\/\d+:?<\/strong><br\s*\/?>/gi, "<p>").trim();
-        const rawBodyIt = String(extra.bodyI18n?.it || rawBody).replace(/<p><strong>Score Scout \d+\/\d+:?<\/strong><br\s*\/?>/gi, "<p>").trim();
+        let blockTitle = String(extra.title || "Score Scout 78/100").trim();
+        if (!blockTitle.includes("🛡️") && blockTitle.toLowerCase().includes("score scout")) {
+          blockTitle = `🛡️ ${blockTitle}`;
+        }
+        const rawBody = String(extra.body || "").replace(/<p><strong>(?:🛡️\s*)?Score Scout \d+\/\d+:?<\/strong><br\s*\/?>/gi, "<p>").trim();
+        const rawBodyEs = String(extra.bodyI18n?.es || rawBody).replace(/<p><strong>(?:🛡️\s*)?Score Scout \d+\/\d+:?<\/strong><br\s*\/?>/gi, "<p>").trim();
+        const rawBodyEn = String(extra.bodyI18n?.en || rawBody).replace(/<p><strong>(?:🛡️\s*)?Score Scout \d+\/\d+:?<\/strong><br\s*\/?>/gi, "<p>").trim();
+        const rawBodyPt = String(extra.bodyI18n?.pt || rawBody).replace(/<p><strong>(?:🛡️\s*)?Score Scout \d+\/\d+:?<\/strong><br\s*\/?>/gi, "<p>").trim();
+        const rawBodyIt = String(extra.bodyI18n?.it || rawBody).replace(/<p><strong>(?:🛡️\s*)?Score Scout \d+\/\d+:?<\/strong><br\s*\/?>/gi, "<p>").trim();
 
         return {
           title: blockTitle,
