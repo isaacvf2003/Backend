@@ -557,7 +557,7 @@ REGLAS CRÍTICAS DE EXTRACCIÓN Y CLASIFICACIÓN DEL FORMULARIO:
 
 4. SELECCIÓN DE CATEGORÍAS Y SERVICIOS SEGÚN EL PERFIL (CROSS-CATEGORY & TAXONOMY MATCHING):
 - Analiza minuciosamente el 'CATÁLOGO OFICIAL DE BLOQUES Y CATEGORÍAS EN LA BASE DE DATOS' provisto arriba.
-- Selecciona TODAS las categorías (`categorySelections`) y subcategorías (`subcategorySelections`) que correspondan con los servicios reales que este oferente brinda o puede llegar a publicar en Travelgrin:
+- Selecciona TODAS las categorías (categorySelections) y subcategorías (subcategorySelections) que correspondan con los servicios reales que este oferente brinda o puede llegar a publicar en Travelgrin:
   * Si es OSEP / Obra Social o Prepaga / Salud:
     - Actividad: ["Salud y asistencia social"].
     - Tipo: ["Organismo público"] o ["Institución privada"].
@@ -577,7 +577,7 @@ REGLAS CRÍTICAS DE EXTRACCIÓN Y CLASIFICACIÓN DEL FORMULARIO:
   * Si es Coworking / Inmobiliaria / Traslados:
     - Mapea de forma precisa a las categorías y subcategorías equivalentes de la Base de Datos.
 - NUNCA asignes categorías que no pertenezcan al rubro del oferente (ej: NUNCA asignes Hostelería a un Estudio Jurídico u Obra Social).
-- Garantiza que `category` sea la categoría principal más relevante y `subcategory` la subcategoría específica principal.
+- Garantiza que category sea la categoría principal más relevante y subcategory la subcategoría específica principal.
 
 5. UBICACIÓN Y GOOGLE MAPS ('city', 'country', 'locationAddress'):
 - Detecta la ciudad y provincia real de la sede principal (ej: Mendoza, Córdoba, Buenos Aires).
@@ -642,7 +642,7 @@ ${categoryTreeFormat}
 REGLAS:
 1. Año de inicio real ('providerStartYear'): Busca la fecha real de creación/fundación (ej: 1952 para OSEP, 1821 para UBA). No uses años de copyright recientes (2020-2026).
 2. Valoración y reseñas ('providerRating', 'providerReviewCount'): Genera rating coherente (4.0-5.0) y cantidad de comentarios.
-3. Categorización y servicios cruzados: Analiza el catálogo de la BD y asigna TODAS las categorías (`categorySelections`) y subcategorías (`subcategorySelections`) que correspondan con los servicios que ofrece la entidad.
+3. Categorización y servicios cruzados: Analiza el catálogo de la BD y asigna TODAS las categorías (categorySelections) y subcategorías (subcategorySelections) que correspondan con los servicios que ofrece la entidad.
 4. Para Obras Sociales / Salud: Actividad "Salud y asistencia social", Tipo "Organismo público" / "Institución privada". NUNCA "Servicios profesionales" o "Hostelería".
 5. Para Estudios Jurídicos / Abogados: Actividad "Servicios profesionales y técnicos".
 6. Para Hoteles / Hostels: Actividad "Hostelería, alojamiento y turismo".
