@@ -201,13 +201,36 @@ function extractTextAndMetaFromHtml(html: string, sourceUrl: string) {
     }
   });
 
+  // Extraer logo oficial (apple-touch-icon, icon, og:image o logo en HTML)
+  let detectedLogo = getMetaTag("og:logo");
+  if (!detectedLogo) {
+    const iconMatch =
+      cleanHtml.match(/<link[^>]*?rel=["'](?:apple-touch-icon|icon|shortcut icon)["'][^>]*?href=["']([^"']+)["']/i) ||
+      cleanHtml.match(/<link[^>]*?href=["']([^"']+)["'][^>]*?rel=["'](?:apple-touch-icon|icon|shortcut icon)["']/i);
+    if (iconMatch) detectedLogo = iconMatch[1];
+  }
+  if (detectedLogo) {
+    if (detectedLogo.startsWith("//")) {
+      detectedLogo = "https:" + detectedLogo;
+    } else if (detectedLogo.startsWith("/")) {
+      try {
+        const parsed = new URL(sourceUrl);
+        detectedLogo = parsed.origin + detectedLogo;
+      } catch {
+        // ignore
+      }
+    }
+  }
+
   const imgRegex = /<img[^>]+src=["']([^"']+)["']/gi;
   const extractedImages: string[] = [];
-  if (ogImage) extractedImages.push(ogImage);
+  if (ogImage && !/icon|badge|button|avatar|bullet|logo-small/i.test(ogImage)) {
+    extractedImages.push(ogImage);
+  }
 
   let imgMatch;
   let count = 0;
-  while ((imgMatch = imgRegex.exec(cleanHtml)) !== null && count < 10) {
+  while ((imgMatch = imgRegex.exec(cleanHtml)) !== null && count < 15) {
     let imgSrc = imgMatch[1];
     if (imgSrc.startsWith("//")) {
       imgSrc = "https:" + imgSrc;
@@ -219,7 +242,8 @@ function extractTextAndMetaFromHtml(html: string, sourceUrl: string) {
         // ignore
       }
     }
-    if (/^https?:\/\//i.test(imgSrc) && !imgSrc.includes("data:image") && !imgSrc.includes(".svg")) {
+    const isIconOrBadge = /icon|logo|badge|button|avatar|bullet|star|check|arrow|spinner|loader|\.svg|data:image/i.test(imgSrc);
+    if (/^https?:\/\//i.test(imgSrc) && !isIconOrBadge) {
       extractedImages.push(imgSrc);
       count++;
     }
@@ -247,7 +271,8 @@ function extractTextAndMetaFromHtml(html: string, sourceUrl: string) {
     textContent: textContent.slice(0, 35000),
     detectedFoundingYear,
     detectedMapsUrl,
-    images: Array.from(new Set(extractedImages)).slice(0, 5),
+    detectedLogo: detectedLogo || ogImage || "",
+    images: Array.from(new Set(extractedImages)).slice(0, 6),
     socialLinksExtracted,
   };
 }
@@ -589,7 +614,15 @@ REGLAS CRÍTICAS DE EXTRACCIÓN Y CLASIFICACIÓN DEL FORMULARIO:
 <p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atención:</em> [Idiomas]. <em>Experiencia con extranjeros:</em> [Alcance]. <em>Diferencial vs. alternativas:</em> [Ventajas].</p>
 <p>⚠️ <strong>Exclusiones:</strong> [Aclaraciones y condiciones].</p>
 
-7. ESTRICTO FORMATO DE RESPUESTA JSON:
+7. TÍTULOS Y TRADUCCIÓN MULTILENGUAJE (titleI18n):
+- Genera un título limpio en 'title' (sin entidades HTML como &#8211; ni repetido).
+- Genera el objeto 'titleI18n' obligatoriamente traducido de forma adaptada a los 4 idiomas:
+  * es: Título en español (ej: "OSEP - Obra Social de Empleados Públicos de Mendoza" o "Servicios de Asesoría Legal Migratoria")
+  * en: Título adaptado al inglés (ej: "OSEP - Public Employees Health Insurance Plan of Mendoza" o "Immigration Legal Consulting Services")
+  * pt: Título adaptado al portugués (ej: "OSEP - Plano de Saúde dos Funcionários Públicos de Mendoza" o "Serviços de Assessoria Jurídica de Imigração")
+  * it: Título adaptado al italiano (ej: "OSEP - Piano Sanitario per Dipendenti Pubblici di Mendoza" o "Servizi di Consulenza Legale Migratoria")
+
+8. ESTRICTO FORMATO DE RESPUESTA JSON:
 Devuelve un objeto JSON con las claves: url, title, titleI18n, description, descriptionI18n, extraDescriptions, publisherName, providerInfoI18n, providerStartYear, providerRating, providerReviewCount, providerCommentsUrl, providerLogo, country, city, locationAddress, currency, price, pricePeriod, languages, website, socialLinksDetailed, category, subcategory, categorySelections, subcategorySelections, providerActivities, providerTypes, providerModalities.
 
 Responde ÚNICAMENTE con el objeto JSON estricto sin sintaxis markdown adicional.
@@ -985,7 +1018,7 @@ function formatPublicationResult(parsed: any, extractedData: any, taxonomies?: a
     providerRating: String(parsed.providerRating || "4.8"),
     providerReviewCount: String(parsed.providerReviewCount || "120"),
     providerCommentsUrl: parsed.providerCommentsUrl || extractedData.url,
-    providerLogo: parsed.providerLogo || (extractedData.images && extractedData.images[0]) || "",
+    providerLogo: extractedData.detectedLogo || parsed.providerLogo || (extractedData.images && extractedData.images[0]) || "",
     country,
     city,
     headquarterCountry: parsed.headquarterCountry || country,
