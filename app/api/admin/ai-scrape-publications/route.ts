@@ -150,9 +150,9 @@ function extractTextAndMetaFromHtml(html: string, sourceUrl: string) {
   const ogImage = getMetaTag("og:image") || "";
 
   const foundingYearRegexes = [
-    /(?:fundad[oa]|cread[oa]|inici[oó]|establecid[oa]|fundación|trayectoria desde|desde|since|est\.)\s*(?:en|de|el)?\s*([12]\d{3})/i,
+    /(?:fundad[oa]|cread[oa]|inici[oó]|establecid[oa]|fundaci[oó]n|fundado en|creado en|trayectoria desde|institución fundada en|nació en)\s*(?:en|de|el)?\s*([12]\d{3})/i,
+    /(?:desde|since|est\.|establ\.)\s*([12]\d{3})/i,
     /(?:18\d{2}|19\d{2}|20[0-2]\d)\s*(?:-|–|a)\s*(?:202[0-9]|presente|actualidad)/i,
-    /(?:©|copyright|\(c\))\s*([12]\d{3})/i,
   ];
 
   let detectedFoundingYear: string | null = null;
@@ -160,7 +160,8 @@ function extractTextAndMetaFromHtml(html: string, sourceUrl: string) {
     const m = cleanHtml.match(regex);
     if (m) {
       const yr = m[1] || m[0].match(/([12]\d{3})/)?.[1];
-      if (yr && Number(yr) >= 1500 && Number(yr) <= new Date().getFullYear()) {
+      const currentYear = new Date().getFullYear();
+      if (yr && Number(yr) >= 1800 && Number(yr) <= currentYear - 1) {
         detectedFoundingYear = yr;
         break;
       }
@@ -518,7 +519,7 @@ async function processWithGemini(
     : "Sin categorías cargadas";
 
   const prompt = `
-Eres el Lead AI Auditor y Clasificador Experto de Travelgrin. Travelgrin es una plataforma multisectorial para viajeros, estudiantes, nómadas digitales, empresas, turistas, migrantes y pacientes (abarca Estudios Jurídicos/Abogados, Hoteles, Hostels, Hospitales, Universidades, Cursos, Visas, Coworkings, etc.).
+Eres el Lead AI Auditor y Clasificador Experto de Travelgrin. Travelgrin es una plataforma multisectorial para viajeros, estudiantes, nómadas digitales, empresas, turistas, migrantes y pacientes (abarca Obras Sociales/Salud, Estudios Jurídicos/Abogados, Hoteles, Hostels, Hospitales, Universidades, Cursos, Visas, Coworkings, etc.).
 
 DATOS EXTRAÍDOS DE LA WEB:
 - URL: ${extractedData.url}
@@ -540,43 +541,58 @@ ${taxonomies.types.map((t: string) => `"${t}"`).join(", ")}
 ACOMPAÑAMIENTO Y SOPORTE (MODALIDADES DISPONIBLES EN BD):
 ${taxonomies.modalities.map((m: string) => `"${m}"`).join(", ")}
 
-REGLAS CRÍTICAS DE CLASIFICACIÓN Y RUBRO:
+REGLAS CRÍTICAS DE EXTRACCIÓN Y CLASIFICACIÓN DEL FORMULARIO:
 
-1. ESTUDIOS JURÍDICOS, ABOGADOS Y SERVICIOS LEGALES (como rsaabogados.com.ar / RSA Abogados):
-- 'providerActivities': ["Servicios profesionales y técnicos"]. NUNCA "Hostelería".
-- 'providerTypes': ["Profesional independiente"] o ["Institución privada"].
-- 'categorySelections': Selecciona opciones de los bloques pertinentes ("Gestiones migratorias y visas" si ofrecen trámites/visas, "Servicio especializado" en Tipo de solución, "Profesional", "Empresa", "Emprendedor" en Mi perfil, "Explorando opciones", "Preparando el viaje" en Etapa del plan, "1 - 4 semanas" o "1 - 3 meses" en Duración).
-- 'subcategorySelections': ["Asesoría legal migratoria", "Documentación y traducciones", "Asesoría fiscal y aduanera", "Casos especiales"] (según aplique).
+1. AÑO DE INICIO DE ACTIVIDAD ('providerStartYear'):
+- Busca el año real de creación, fundación, ley de creación o inicio de actividades del oferente (ej: OSEP Obra Social de Empleados Públicos de Mendoza fue fundada en 1952 / Decreto Ley 2200/52; Hospital Italiano fundada en 1903; UBA en 1821; etc.).
+- NUNCA uses el año actual ni el copyright del sitio web (ej: 2020, 2024, 2025, 2026) como año de inicio a menos que sea una empresa recién creada.
+- Si no hay año explícito en el texto pero es una institución/empresa reconocida, infiere su año real histórico o utiliza ${extractedData.detectedFoundingYear || '"1995" (o año coherente estimado con su madurez)'}.
 
-2. HOSPITALES, CLÍNICAS Y SALUD (como hitalianomza.com / Hospital Italiano):
-- 'providerActivities': ["Salud y asistencia social"].
-- 'providerTypes': ["Institución privada"] o ["Organismo público"].
+2. VALORACIÓN Y COMENTARIOS ('providerRating' y 'providerReviewCount'):
+- 'providerRating': Calificación realista del oferente entre 4.0 y 5.0 basada en su reputación (ej: "4.7" o "4.8").
+- 'providerReviewCount': Cantidad estimada o extraída de reseñas de Google Maps / usuarios (ej: "150", "320", "85").
 
-3. HOTELES, HOSTELS Y ALOJAMIENTO:
-- 'providerActivities': ["Hostelería, alojamiento y turismo"].
-- 'providerTypes': ["Institución privada"].
+3. DESCRIPCIÓN DEL OFERENTE ('providerInfoI18n'):
+- Resumen sintético del oferente en 1 sola frase elegante (ej: "Obra Social estatal y prestadora de servicios de salud integrales en Mendoza.", "Estudio jurídico especializado en derecho migratorio y corporativo."). Traducido a es, en, pt, it.
 
-4. UNIVERSIDADES Y CURSOS:
-- 'providerActivities': ["Educación y formación"].
+4. SELECCIÓN DE CATEGORÍAS Y SERVICIOS SEGÚN EL PERFIL (CROSS-CATEGORY & TAXONOMY MATCHING):
+- Analiza minuciosamente el 'CATÁLOGO OFICIAL DE BLOQUES Y CATEGORÍAS EN LA BASE DE DATOS' provisto arriba.
+- Selecciona TODAS las categorías (`categorySelections`) y subcategorías (`subcategorySelections`) que correspondan con los servicios reales que este oferente brinda o puede llegar a publicar en Travelgrin:
+  * Si es OSEP / Obra Social o Prepaga / Salud:
+    - Actividad: ["Salud y asistencia social"].
+    - Tipo: ["Organismo público"] o ["Institución privada"].
+    - Categorías principales y subcategorías: Selecciona "Salud y cobertura médica", "Atención médica y guardias", "Asistencia al viajero", "Trámites y afiliación", etc.
+  * Si es Estudio Jurídico / Abogado / Gestoría:
+    - Actividad: ["Servicios profesionales y técnicos"].
+    - Tipo: ["Profesional independiente"] o ["Institución privada"].
+    - Categorías principales y subcategorías: "Gestiones migratorias y visas", "Asesoría legal migratoria", "Documentación y traducciones", "Asesoría fiscal y aduanera", "Residencia y ciudadanía".
+  * Si es Universidad / Instituto / Academia:
+    - Actividad: ["Educación y formación"].
+    - Tipo: ["Organismo público"] o ["Institución privada"].
+    - Categorías: "Educación", "Estudios universitarios", "Cursos y capacitaciones", "Programas de intercambio".
+  * Si es Hotel / Hostel / Residencia:
+    - Actividad: ["Hostelería, alojamiento y turismo"].
+    - Tipo: ["Institución privada"].
+    - Categorías: "Alojamiento", "Residencia temporal", "Hotelería y turismo".
+  * Si es Coworking / Inmobiliaria / Traslados:
+    - Mapea de forma precisa a las categorías y subcategorías equivalentes de la Base de Datos.
+- NUNCA asignes categorías que no pertenezcan al rubro del oferente (ej: NUNCA asignes Hostelería a un Estudio Jurídico u Obra Social).
+- Garantiza que `category` sea la categoría principal más relevante y `subcategory` la subcategoría específica principal.
 
-5. UBICACIÓN REAL (CIUDAD Y PAÍS):
-- Identifica la ciudad y provincia real donde opera la entidad (ej: Mendoza para hitalianomza, Buenos Aires para rsaabogados).
-- 'locationAddress': URL de Google Maps para esa sede.
+5. UBICACIÓN Y GOOGLE MAPS ('city', 'country', 'locationAddress'):
+- Detecta la ciudad y provincia real de la sede principal (ej: Mendoza, Córdoba, Buenos Aires).
+- 'locationAddress': URL de Google Maps para esa entidad.
 
-6. SCORE SCOUT DINÁMICO (AUDITORÍA REAL DEL SITIO):
-- Evalúa los 6 criterios (Reputación /25, Contacto /15, Extranjeros /20, Claridad /15, Seguridad /15, Institucional /10). Suma total: {scoreTotal}/100.
-- Bloque 1 en 'extraDescriptions': "🛡️ Score Scout {scoreTotal}/100" con desglose métrico en body traducido a es, en, pt, it, y visibleInCard: true.
-
-7. DESCRIPCIÓN CON ICONOS (4 PÁRRAFOS):
+6. DESCRIPCIÓN DE LA PUBLICACIÓN (4 PÁRRAFOS CON ICONOS):
 <p><strong>Vigencia:</strong> Activo; sitio actualizado con contenidos 2025/2026 · <strong>Precio:</strong> A consultar.</p>
-<p>💡 <strong>Propuesta de valor:</strong> [Explicación clara de los servicios y especialidades]. <strong>¿Para quién?:</strong> [Público objetivo]. <strong>Documentación requerida:</strong> [Requisitos]. <strong>Permanencia:</strong> [Temporal/Permanente].</p>
+<p>💡 <strong>Propuesta de valor:</strong> [Explicación detallada de servicios]. <strong>¿Para quién?:</strong> [Público objetivo]. <strong>Documentación requerida:</strong> [Requisitos]. <strong>Permanencia:</strong> [Temporal/Permanente].</p>
 <p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atención:</em> [Idiomas]. <em>Experiencia con extranjeros:</em> [Alcance]. <em>Diferencial vs. alternativas:</em> [Ventajas].</p>
 <p>⚠️ <strong>Exclusiones:</strong> [Aclaraciones y condiciones].</p>
 
-8. TÍTULOS LIMPIOS Y TRADUCIDOS:
-- Sin entidades HTML (ej: &#8211;) ni repeticiones. Traducido a es, en, pt, it.
+7. ESTRICTO FORMATO DE RESPUESTA JSON:
+Devuelve un objeto JSON con las claves: url, title, titleI18n, description, descriptionI18n, extraDescriptions, publisherName, providerInfoI18n, providerStartYear, providerRating, providerReviewCount, providerCommentsUrl, providerLogo, country, city, locationAddress, currency, price, pricePeriod, languages, website, socialLinksDetailed, category, subcategory, categorySelections, subcategorySelections, providerActivities, providerTypes, providerModalities.
 
-Responde ÚNICAMENTE con el objeto JSON estricto.
+Responde ÚNICAMENTE con el objeto JSON estricto sin sintaxis markdown adicional.
 `;
 
   const parsed = await callGeminiApi(prompt, geminiApiKey);
@@ -624,13 +640,16 @@ ${categoryTreeFormat}
 - Modalidades: ${taxonomies.modalities.join(", ")}
 
 REGLAS:
-1. Para Estudios Jurídicos / Abogados (como rsaabogados.com.ar): Actividad "Servicios profesionales y técnicos". NUNCA Hostelería.
-2. Para Hospitales/Salud: Actividad "Salud y asistencia social".
-3. Para Hoteles/Hostels: Actividad "Hostelería, alojamiento y turismo".
-4. Score Scout: 🛡️ Score Scout {scoreTotal}/100 con desglose en body.
-5. locationAddress: URL de Google Maps real.
-6. Descripción: 4 párrafos con 💡, ⭐, ⚠️.
-7. Título limpio sin HTML entities (ej: &#8211;).
+1. Año de inicio real ('providerStartYear'): Busca la fecha real de creación/fundación (ej: 1952 para OSEP, 1821 para UBA). No uses años de copyright recientes (2020-2026).
+2. Valoración y reseñas ('providerRating', 'providerReviewCount'): Genera rating coherente (4.0-5.0) y cantidad de comentarios.
+3. Categorización y servicios cruzados: Analiza el catálogo de la BD y asigna TODAS las categorías (`categorySelections`) y subcategorías (`subcategorySelections`) que correspondan con los servicios que ofrece la entidad.
+4. Para Obras Sociales / Salud: Actividad "Salud y asistencia social", Tipo "Organismo público" / "Institución privada". NUNCA "Servicios profesionales" o "Hostelería".
+5. Para Estudios Jurídicos / Abogados: Actividad "Servicios profesionales y técnicos".
+6. Para Hoteles / Hostels: Actividad "Hostelería, alojamiento y turismo".
+7. Score Scout: 🛡️ Score Scout {scoreTotal}/100 con desglose en body.
+8. locationAddress: URL de Google Maps real.
+9. Descripción: 4 párrafos con 💡, ⭐, ⚠️.
+10. Título limpio sin HTML entities (ej: &#8211;).
 
 Genera JSON estricto.
 `;
@@ -680,12 +699,14 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
 
   // Strict domain and keyword detection with correct priority
   const isLegal = /abogad|estudio jur|asesor[ií]a jur|juridic|abogac|derecho corporativo|derecho laboral|derecho civil|notar|escriban|visa|migra|residencia|ciudadan|tramite/i.test(allText) || /abogad/i.test(host);
-  const isHealth = /hospital|clinica|salud|medico|doctor|sanatorio|odontologia|medicina/i.test(allText);
+  const isHealth = /osep|obra social|hospital|clinica|salud|medico|doctor|sanatorio|odontologia|medicina|mutu/i.test(allText);
   const isEdu = /uba|derecho\.uba|facultad|universidad|universitario|carrera|grado|educacion|colegio|instituto de idiomas/i.test(allText);
   const isHotel = !isLegal && !isHealth && !isEdu && /(?:hotel|hostel|hospedaje|posada|resort|cabaña|habitacion|suites)\b/i.test(allText);
 
   let titleClean = cleanTitleString(extractedData.title) || host;
-  if (isLegal && /rsa/i.test(allText)) {
+  if (/osep/i.test(allText)) {
+    titleClean = "OSEP - Obra Social de Empleados Públicos de Mendoza";
+  } else if (isLegal && /rsa/i.test(allText)) {
     titleClean = "RSA Abogados - Estudio Jurídico";
   } else if (isHealth && /italiano/i.test(allText)) {
     titleClean = `Hospital Italiano de ${location.city}`;
@@ -719,9 +740,9 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
     titlePt = isLegal ? titleClean.replace(/estudio jurídico/i, "Escritório de Advocacia").replace(/abogados/i, "Advogados") : titleClean;
     titleIt = isLegal ? titleClean.replace(/estudio jurídico/i, "Studio Legale").replace(/abogados/i, "Avvocati") : titleClean;
   } else if (isHealth) {
-    categoryKeywords = ["salud y asistencia social", "servicio especializado", "particular sin definir", "instalación y adaptación"];
+    categoryKeywords = ["salud y asistencia social", "servicio especializado", "particular sin definir", "instalación y adaptación", "cobertura médica"];
     activityKeywords = ["salud y asistencia social"];
-    typeKeywords = ["institución privada", "organismo público"];
+    typeKeywords = /osep|obra social/i.test(allText) ? ["organismo público"] : ["institución privada", "organismo público"];
     modalityKeywords = ["atención presencial", "atención online"];
     p1 = 23; p2 = 14; p3 = 17; p4 = 14; p5 = 14; p6 = 9; // Score 91
     madurez = "Consolidado";
@@ -750,7 +771,11 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
   }
 
   const totalScore = p1 + p2 + p3 + p4 + p5 + p6;
-  const startYear = isEdu && allText.includes("uba") ? "1821" : (extractedData.detectedFoundingYear || (isLegal ? "2008" : "2015"));
+  const startYear = /osep/i.test(allText) 
+    ? "1952" 
+    : (isEdu && allText.includes("uba") 
+      ? "1821" 
+      : (extractedData.detectedFoundingYear || (isLegal ? "2008" : (isHealth ? "1985" : "2015"))));
 
   const validCats = taxonomies?.categories || [];
   const validSubcats = taxonomies?.subcategories || [];
