@@ -131,7 +131,7 @@ function detectCityAndProvince(allText: string, url: string): { city: string; co
   return { city: "Buenos Aires", country: "Argentina" };
 }
 
-const BAD_IMAGE_PATTERN = /icon|logo|badge|button|avatar|bullet|star|check|arrow|spinner|loader|receipt|vector|illustration|placeholder|megaphone|default|widget|banner-icon|\brp\b|plane|flaticon|fontawesome|\.svg|data:image/i;
+const BAD_IMAGE_PATTERN = /icon|logo|badge|button|avatar|bullet|star|check|arrow|spinner|loader|receipt|vector|illustration|placeholder|megaphone|default|widget|banner|slider|\brp\b|plane|flaticon|fontawesome|tramite|afiliac|cartilla|turnos|servicio|menu|nav|footer|header|app-store|google-play|\.svg|data:image/i;
 
 function makeUrlAbsolute(urlStr: string, sourceUrl: string): string {
   if (!urlStr || typeof urlStr !== "string") return "";
@@ -206,28 +206,30 @@ function resolveOfficialLogo(html: string, sourceUrl: string, jsonLdLogos: strin
     hostname = new URL(sourceUrl).hostname.replace(/^www\./, "");
   } catch {}
 
-  // 1. JSON-LD logo
+  // 1. <img> tag with logo in class, id, alt, or src (e.g. sh-standard-logo, logo.svg)
+  const imgLogoMatch =
+    html.match(/<img[^>]+?(?:class|id|alt|src)=["'][^"']*(?:sh-standard-logo|header-logo|site-logo|navbar-logo|brand-logo|\blogo\b)[^"']*["'][^>]+?src=["']([^"']+)["']/i) ||
+    html.match(/<img[^>]+?src=["']([^"']+)["'][^>]+?(?:class|id|alt)=["'][^"']*(?:logo|brand)[^"']*["']/i) ||
+    html.match(/<img[^>]+?src=["']([^"']*logo[^"']*\.(?:svg|png|jpg|webp))["'][^>]*>/i);
+
+  if (imgLogoMatch && imgLogoMatch[1]) {
+    const valid = makeUrlAbsolute(imgLogoMatch[1], sourceUrl);
+    if (valid && /^https?:\/\//i.test(valid)) return valid;
+  }
+
+  // 2. JSON-LD logo
   for (const l of jsonLdLogos) {
     const valid = makeUrlAbsolute(l, sourceUrl);
     if (valid && /^https?:\/\//i.test(valid)) return valid;
   }
 
-  // 2. OpenGraph logo / meta logo
+  // 3. OpenGraph logo / meta logo
   const ogLogoMatch =
     html.match(/<meta[^>]*?(?:name|property)=["'](?:og:logo|logo)["'][^>]*?content=["']([^"']+)["']/i) ||
     html.match(/<meta[^>]*?content=["']([^"']+)["'][^>]*?(?:name|property)=["'](?:og:logo|logo)["']/i);
   if (ogLogoMatch && ogLogoMatch[1]) {
     const valid = makeUrlAbsolute(ogLogoMatch[1], sourceUrl);
     if (valid && /^https?:\/\//i.test(valid)) return valid;
-  }
-
-  // 3. <img> tag with logo in alt/class/id/src
-  const imgLogoMatch =
-    html.match(/<img[^>]+?(?:class|id|alt|src)=["'][^"']*(?:header-logo|site-logo|navbar-logo|brand-logo|logo)[^"']*["'][^>]+?src=["']([^"']+)["']/i) ||
-    html.match(/<img[^>]+?src=["']([^"']+)["'][^>]+?(?:class|id|alt)=["'][^"']*(?:logo|brand)[^"']*["']/i);
-  if (imgLogoMatch && imgLogoMatch[1]) {
-    const valid = makeUrlAbsolute(imgLogoMatch[1], sourceUrl);
-    if (valid && /^https?:\/\//i.test(valid) && !valid.endsWith(".svg")) return valid;
   }
 
   // 4. apple-touch-icon / high-res favicon from HTML
