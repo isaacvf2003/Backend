@@ -358,25 +358,29 @@ async function enrichPlacePhotosIfNecessary(
     }
   }
 
-  // Supplement with curated high-resolution category photos (hospital rooms, camillas, law offices, campus)
   const lower = `${category} ${title}`.toLowerCase();
-  let fallbackCategory = "general";
-  if (/salud|hospital|medica|clinica|osep|obra social|sanatorio|cobertura/i.test(lower)) {
-    fallbackCategory = "health";
-  } else if (/abogad|juridic|derecho|legal|visa|migra|estudio/i.test(lower)) {
-    fallbackCategory = "legal";
-  } else if (/universidad|facultad|educacion|colegio|instituto|estudio/i.test(lower)) {
-    fallbackCategory = "education";
-  } else if (/hotel|hostel|hospedaje|resort|alojamiento|turismo/i.test(lower)) {
-    fallbackCategory = "hotel";
-  }
+  const isSpecificEntity = /hospital italiano|osep|obra social|sanatorio|universidad|uba/i.test(lower);
 
-  const fallbackList = CATEGORY_REAL_PHOTOS[fallbackCategory] || CATEGORY_REAL_PHOTOS.general;
-  fallbackList.forEach((img) => {
-    if (realPhotos.length < 6 && !realPhotos.includes(img)) {
-      realPhotos.push(img);
+  // Supplement with curated category photos ONLY if it's not a strict specific entity or if we have fewer than 2 real photos
+  if (!isSpecificEntity || realPhotos.length < 2) {
+    let fallbackCategory = "general";
+    if (/salud|hospital|medica|clinica|osep|obra social|sanatorio|cobertura/i.test(lower)) {
+      fallbackCategory = "health";
+    } else if (/abogad|juridic|derecho|legal|visa|migra|estudio/i.test(lower)) {
+      fallbackCategory = "legal";
+    } else if (/universidad|facultad|educacion|colegio|instituto|estudio/i.test(lower)) {
+      fallbackCategory = "education";
+    } else if (/hotel|hostel|hospedaje|resort|alojamiento|turismo/i.test(lower)) {
+      fallbackCategory = "hotel";
     }
-  });
+
+    const fallbackList = CATEGORY_REAL_PHOTOS[fallbackCategory] || CATEGORY_REAL_PHOTOS.general;
+    fallbackList.forEach((img) => {
+      if (realPhotos.length < 6 && !realPhotos.includes(img)) {
+        realPhotos.push(img);
+      }
+    });
+  }
 
   return Array.from(new Set(realPhotos)).slice(0, 6);
 }
