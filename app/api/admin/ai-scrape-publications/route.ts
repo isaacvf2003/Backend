@@ -522,6 +522,7 @@ async function fetchPageContent(url: string) {
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
   ];
 
+  // Tier 1: Direct HTTP/HTTPS fetch with full browser headers
   try {
     const res = await fetch(formattedUrl, {
       headers: {
@@ -538,46 +539,120 @@ async function fetchPageContent(url: string) {
         "Upgrade-Insecure-Requests": "1",
       },
       redirect: "follow",
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(12000),
     });
 
     if (res.ok) {
       const html = await res.text();
-      if (html && html.length > 100) {
+      if (html && html.length > 200) {
         const extracted = extractTextAndMetaFromHtml(html, formattedUrl);
-        return { url: formattedUrl, ...extracted };
+        if (extracted.textContent && extracted.textContent.length > 80) {
+          return { url: formattedUrl, ...extracted };
+        }
       }
     }
   } catch (e: any) {
     console.warn(`Primary fetch failed for ${url}:`, e.message);
   }
 
-  if (formattedUrl.startsWith("https://")) {
-    try {
-      const httpUrl = formattedUrl.replace("https://", "http://");
-      const res = await fetch(httpUrl, {
-        headers: { "User-Agent": userAgents[1], Accept: "*/*" },
-        redirect: "follow",
-        signal: AbortSignal.timeout(10000),
-      });
-      if (res.ok) {
-        const html = await res.text();
-        if (html && html.length > 100) {
-          const extracted = extractTextAndMetaFromHtml(html, formattedUrl);
-          return { url: formattedUrl, ...extracted };
+  // Tier 2: Jina AI Web Reader (bypasses JS rendering & SSL certificate blocks)
+  try {
+    const jinaUrl = `https://r.jina.ai/${formattedUrl}`;
+    const res = await fetch(jinaUrl, {
+      headers: { "User-Agent": userAgents[1], Accept: "text/plain, text/html" },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (res.ok) {
+      const textContent = await res.text();
+      if (textContent && textContent.length > 200) {
+        const titleMatch = textContent.match(/^Title:\s*(.+)$/m) || textContent.match(/^#\s+(.+)$/m);
+        const title = cleanTitleString(titleMatch ? titleMatch[1] : "");
+        const descriptionMatch = textContent.match(/^Description:\s*(.+)$/m);
+        const description = descriptionMatch ? descriptionMatch[1].trim() : "";
+
+        const imgRegex = /!\[.*?\]\((https?:\/\/[^\s\)]+)\)/gi;
+        let imgMatch;
+        const jinaImages: string[] = [];
+        while ((imgMatch = imgRegex.exec(textContent)) !== null) {
+          if (isValidRealPhoto(imgMatch[1])) {
+            jinaImages.push(imgMatch[1]);
+          }
         }
+
+        let hostname = "";
+        try {
+          hostname = new URL(formattedUrl).hostname.replace(/^www\./, "");
+        } catch {}
+
+        const logo = hostname
+          ? `https://t2.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&url=https://${hostname}&size=256`
+          : "";
+
+        return {
+          url: formattedUrl,
+          title: title || hostname,
+          description: description || textContent.slice(0, 300),
+          textContent: textContent.slice(0, 35000),
+          detectedFoundingYear: null,
+          detectedMapsUrl: "",
+          detectedLogo: logo,
+          images: Array.from(new Set(jinaImages)).slice(0, 6),
+          socialLinksExtracted: [{ kind: "web", label: "Página Oficial", url: formattedUrl }],
+        };
       }
-    } catch {}
+    }
+  } catch (e: any) {
+    console.warn(`Jina AI Reader failed for ${url}:`, e.message);
   }
+
+  // Tier 3: Microlink Web Metadata API Fallback
+  try {
+    const microlinkUrl = `https://api.microlink.io/?url=${encodeURIComponent(formattedUrl)}`;
+    const res = await fetch(microlinkUrl, { signal: AbortSignal.timeout(10000) });
+    if (res.ok) {
+      const json = await res.json();
+      const data = json.data;
+      if (data) {
+        const title = cleanTitleString(data.title || "");
+        const description = data.description || "";
+        const logo = data.logo?.url || data.icon?.url || "";
+        const image = data.image?.url || "";
+        const images = image && isValidRealPhoto(image) ? [image] : [];
+
+        return {
+          url: formattedUrl,
+          title,
+          description,
+          textContent: `${title}. ${description}. Sitio web oficial: ${formattedUrl}`,
+          detectedFoundingYear: null,
+          detectedMapsUrl: "",
+          detectedLogo: logo,
+          images,
+          socialLinksExtracted: [{ kind: "web", label: "Página Oficial", url: formattedUrl }],
+        };
+      }
+    }
+  } catch (e: any) {
+    console.warn(`Microlink fetch failed for ${url}:`, e.message);
+  }
+
+  // Default fallback if all tiers fail
+  let host = "";
+  try {
+    host = new URL(formattedUrl).hostname.replace(/^www\./, "");
+  } catch {}
+  const fallbackLogo = host
+    ? `https://t2.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&url=https://${host}&size=256`
+    : "";
 
   return {
     url: formattedUrl,
-    title: "",
-    description: "",
+    title: host,
+    description: `Sitio web oficial de ${host}`,
     textContent: `Sitio web oficial: ${formattedUrl}`,
     detectedFoundingYear: null,
     detectedMapsUrl: "",
-    detectedLogo: "",
+    detectedLogo: fallbackLogo,
     images: [],
     socialLinksExtracted: [{ kind: "web", label: "Página Oficial", url: formattedUrl }],
   };
