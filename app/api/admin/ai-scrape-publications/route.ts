@@ -930,13 +930,14 @@ REGLAS CRÍTICAS DE EXTRACCIÓN Y CLASIFICACIÓN DEL FORMULARIO:
 <p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atención:</em> [Idiomas]. <em>Experiencia con extranjeros:</em> [Alcance]. <em>Diferencial vs. alternativas:</em> [Ventajas].</p>
 <p>⚠️ <strong>Exclusiones:</strong> [Aclaraciones y condiciones].</p>
 
-7. TÍTULOS Y TRADUCCIÓN MULTILENGUAJE (titleI18n):
-- Genera un título limpio en 'title' (sin entidades HTML como &#8211; ni repetido).
-- Genera el objeto 'titleI18n' obligatoriamente traducido de forma adaptada a los 4 idiomas:
-  * es: Título en español (ej: "OSEP - Obra Social de Empleados Públicos de Mendoza" o "Servicios de Asesoría Legal Migratoria")
-  * en: Título adaptado al inglés (ej: "OSEP - Public Employees Health Insurance Plan of Mendoza" o "Immigration Legal Consulting Services")
-  * pt: Título adaptado al portugués (ej: "OSEP - Plano de Saúde dos Funcionários Públicos de Mendoza" o "Serviços de Assessoria Jurídica de Imigração")
-  * it: Título adaptado al italiano (ej: "OSEP - Piano Sanitario per Dipendenti Pubblici di Mendoza" o "Servizi di Consulenza Legale Migratoria")
+7. TÍTULOS Y DESCRIPCIÓN MULTILENGUAJE (titleI18n, descriptionI18n):
+- Genera un título limpio en 'title'.
+- Genera el objeto 'titleI18n' obligatoriamente traducido a los 4 idiomas: es, en, pt, it.
+- Genera el objeto 'descriptionI18n' obligatoriamente traducido en los 4 idiomas (es, en, pt, it), manteniendo la misma estructura de 4 párrafos HTML (<p>, <strong>, 💡, ⭐, ⚠️) traducida al idioma respectivo:
+  * es: Descripción en español
+  * en: Full description translated to English (e.g., "Validity:", "Value Proposition:", "Differentiator:", "Exclusions:")
+  * pt: Full description translated to Portuguese (e.g., "Validade:", "Proposta de valor:", "Diferencial:", "Exclusões:")
+  * it: Full description translated to Italian (e.g., "Validità:", "Proposta di valore:", "Differenziale:", "Esclusioni:")
 
 8. ESTRICTO FORMATO DE RESPUESTA JSON:
 Devuelve un objeto JSON con las claves: url, title, titleI18n, description, descriptionI18n, extraDescriptions, publisherName, providerInfoI18n, providerStartYear, providerRating, providerReviewCount, providerCommentsUrl, providerLogo, country, city, locationAddress, currency, price, pricePeriod, languages, website, socialLinksDetailed, category, subcategory, categorySelections, subcategorySelections, providerActivities, providerTypes, providerModalities.
