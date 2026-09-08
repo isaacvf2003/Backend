@@ -1149,11 +1149,18 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
 <p>⚠️ <strong>Exclusiones:</strong> Consultar alcance de honorarios profesionales, aranceles administrativos y plazos judiciales o notariales antes de contratar.</p>
 `;
 
-  let descEn = `
-<p><strong>Validity:</strong> Active; website updated 2025/2026 · <strong>Price:</strong> Upon request.</p>
-<p>💡 <strong>Value Proposition:</strong> Professional legal consulting, corporate advisory, and technical representation in ${location.city}. <strong>Target Audience:</strong> Individuals, enterprises, professionals, investors, and international clients. <strong>Required Documents:</strong> ID, passport, or case background depending on inquiry. <strong>Length of Stay:</strong> Temporary or permanent depending on legal procedure.</p>
-<p>⭐ <strong>Differentiator:</strong> <em>Service languages:</em> Spanish, English. <em>International experience:</em> Comprehensive assistance for international clients and cross-border matters. <em>Differentiator vs. alternatives:</em> Personalized counseling, strict confidentiality, and tailored representation.</p>
-<p>⚠️ <strong>Exclusions:</strong> Confirm professional fees, administrative filing costs, and procedural timelines prior to engagement.</p>
+  let descPt = `
+<p><strong>Validade:</strong> Ativo; site atualizado com conteúdos 2025/2026 · <strong>Preço:</strong> Sob consulta.</p>
+<p>💡 <strong>Proposta de valor:</strong> Serviços profissionais de assessoria e representação jurídica e técnica em ${location.city}. <strong>Para quem?:</strong> Pessoas físicas, empresas, profissionais, investidores e estrangeiros. <strong>Documentação necessária:</strong> RG, passaporte ou histórico conforme o processo. <strong>Permanência:</strong> Temporária ou permanente dependendo do processo.</p>
+<p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atendimento:</em> Espanhol, Inglês. <em>Experiência com estrangeiros:</em> Assessoria integral a clientes internacionais, processos corporativos e migratórios. <em>Diferencial vs. alternativas:</em> Atendimento personalizado, confidencialidade e acompanhamento detalhado.</p>
+<p>⚠️ <strong>Exclusões:</strong> Consultar escopo de honorários profissionais, taxas administrativas e prazos judiciais antes da contratação.</p>
+`;
+
+  let descIt = `
+<p><strong>Validità:</strong> Attivo; sito aggiornato con contenuti 2025/2026 · <strong>Prezzo:</strong> Su richiesta.</p>
+<p>💡 <strong>Proposta di valore:</strong> Servizi professionali di consulenza e rappresentanza legale e tecnica a ${location.city}. <strong>Per chi?:</strong> Privati, aziende, professionisti, investitori e stranieri. <strong>Documentazione richiesta:</strong> Carta d'identità, passaporto o storico a seconda della pratica. <strong>Permanenza:</strong> Temporanea o permanente a seconda della procedura.</p>
+<p>⭐ <strong>Differenziale:</strong> <em>Lingue di assistenza:</em> Spagnolo, Inglese. <em>Esperienza con stranieri:</em> Assistenza completa per clienti internazionali, pratiche aziendali e migratorie. <em>Differenziale vs. alternative:</em> Assistenza personalizzata, massima riservatezza e monitoraggio approfondito.</p>
+<p>⚠️ <strong>Esclusioni:</strong> Verificare l'ambito degli onorari professionali, dei costi amministrativi e dei tempi giudiziari prima del contratto.</p>
 `;
 
   if (isHealth) {
@@ -1169,6 +1176,18 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
 <p>⭐ <strong>Differentiator:</strong> <em>Service languages:</em> Spanish, English. <em>International experience:</em> Comprehensive medical care for international visitors and travel assistance agreements. <em>Differentiator vs. alternatives:</em> Cutting-edge medical technology, expert physicians, and 24/7 emergency services.</p>
 <p>⚠️ <strong>Exclusions:</strong> Confirm coverage with specific health plans, international travel insurance, and private consultation fees.</p>
 `;
+    descPt = `
+<p><strong>Validade:</strong> Ativo; site atualizado com conteúdos 2025/2026 · <strong>Preço:</strong> Sob consulta.</p>
+<p>💡 <strong>Proposta de valor:</strong> Instituição médica de alta complexidade que oferece atendimento ambulatorial, internação, cirurgias e emergência 24 horas em ${location.city}. <strong>Para quem?:</strong> Pacientes locais, estrangeiros, famílias e viajantes com cobertura de saúde ou particulares. <strong>Documentação necessária:</strong> RG ou passaporte, carteira do plano de saúde ou seguro se aplicável. <strong>Permanência:</strong> Atendimento ambulatorial ou internação conforme a necessidade médica.</p>
+<p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atendimento:</em> Espanhol, Inglês. <em>Experiência com estrangeiros:</em> Atendimento médico integral para visitantes internacionais e convênios de assistência. <em>Diferencial vs. alternativas:</em> Equipamentos de última geração, corpo médico especializado e pronto-socorro 24h.</p>
+<p>⚠️ <strong>Exclusões:</strong> Consultar cobertura de planos de saúde específicos, seguros de viagem e tarifas particulares para consultas especializadas.</p>
+`;
+    descIt = `
+<p><strong>Validità:</strong> Attivo; sito aggiornato con contenuti 2025/2026 · <strong>Prezzo:</strong> Su richiesta.</p>
+<p>💡 <strong>Proposta di valore:</strong> Struttura medica ad alta complessità che offre assistenza ambulatoriale, ricoveri, interventi chirurgici e pronto soccorso 24/7 a ${location.city}. <strong>Per chi?:</strong> Pazienti locali, stranieri, famiglie e viaggiatori con copertura assicurativa o privati. <strong>Documentazione richiesta:</strong> Carta d'identità o passaporto, tesserino sanitario o assicurazione se applicabile. <strong>Permanenza:</strong> Consulenza ambulatoriale o ricovero in base alle necessità mediche.</p>
+<p>⭐ <strong>Differenziale:</strong> <em>Lingue di assistenza:</em> Spagnolo, Inglese. <em>Esperienza con stranieri:</em> Assistenza medica completa per visitatori internazionali e convenzioni di assistenza. <em>Differenziale vs. alternative:</em> Apparecchiature mediche all'avanguardia, medici specialisti e pronto soccorso 24/7.</p>
+<p>⚠️ <strong>Esclusioni:</strong> Verificare la copertura con piani sanitari specifici, assicurazioni di viaggio e tariffe private per visite specialistiche.</p>
+`;
   }
 
   const scoreScoutEs = `<p>Presencia/reputación ${p1}/25 · Contacto verificable ${p2}/15 · Experiencia extranjeros ${p3}/20 · Claridad propuesta ${p4}/15 · Transparencia/seguridad ${p5}/15 · Datos institucionales ${p6}/10<br>Madurez: ${madurez} - Vínculo: ${vinculo}</p>`;
@@ -1183,7 +1202,7 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
     title: titleEs,
     titleI18n: { es: titleEs, en: titleEn, pt: titlePt, it: titleIt },
     description: descHtml.trim(),
-    descriptionI18n: { es: descHtml.trim(), en: descEn.trim(), pt: descHtml.trim(), it: descHtml.trim() },
+    descriptionI18n: { es: descHtml.trim(), en: descEn.trim(), pt: descPt.trim(), it: descIt.trim() },
     extraDescriptions: [
       {
         title: `🛡️ Score Scout ${totalScore}/100`,
@@ -1317,12 +1336,20 @@ function formatPublicationResult(parsed: any, extractedData: any, taxonomies?: a
       }
     : { es: title, en: title, pt: title, it: title };
 
+  const rawDescI18n = parsed.descriptionI18n || {};
+  const descriptionI18n = {
+    es: rawDescI18n.es || desc,
+    en: rawDescI18n.en || desc,
+    pt: rawDescI18n.pt || descPt || desc,
+    it: rawDescI18n.it || descIt || desc,
+  };
+
   return {
     url: extractedData.url,
     title,
     titleI18n,
     description: desc,
-    descriptionI18n: parsed.descriptionI18n || { es: desc, en: desc, pt: desc, it: desc },
+    descriptionI18n,
     extraDescriptions: formattedExtraDescriptions,
     publisherName,
     providerInfoI18n: parsed.providerInfoI18n || {
