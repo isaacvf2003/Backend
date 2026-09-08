@@ -277,35 +277,62 @@ async function fetchWikimediaPlacePhotos(query: string): Promise<string[]> {
 
 const CATEGORY_REAL_PHOTOS: Record<string, string[]> = {
   health: [
-    "https://images.unsplash.com/photo-1586773860418-d37222d8fce3?q=80&w=1200&auto=format&fit=crop",
-    "https://images.unsplash.com/photo-1519494026892-80bbd2d6fd0d?q=80&w=1200&auto=format&fit=crop",
-    "https://images.unsplash.com/photo-1516549655169-df83a0774514?q=80&w=1200&auto=format&fit=crop",
-    "https://images.unsplash.com/photo-1538108149393-fbbd81895907?q=80&w=1200&auto=format&fit=crop",
+    "https://images.unsplash.com/photo-1586773860418-d37222d8fce3?q=80&w=1200&auto=format&fit=crop", // Edificio de Hospital / Sanatorio
+    "https://images.unsplash.com/photo-1516549655169-df83a0774514?q=80&w=1200&auto=format&fit=crop", // Camillas y Equipamiento de Habitación Médica
+    "https://images.unsplash.com/photo-1629909613654-28e377c37b09?q=80&w=1200&auto=format&fit=crop", // Consultorio Médico y Profesional de Salud
+    "https://images.unsplash.com/photo-1519494026892-80bbd2d6fd0d?q=80&w=1200&auto=format&fit=crop", // Centro de Salud y Guardia Médica
+    "https://images.unsplash.com/photo-1584515979956-d9f6e5d09982?q=80&w=1200&auto=format&fit=crop", // Sala de Internación con Camillas y Monitores
+    "https://images.unsplash.com/photo-1579684385127-1ef15d508118?q=80&w=1200&auto=format&fit=crop", // Equipamiento e Instalaciones de Salud
   ],
   legal: [
-    "https://images.unsplash.com/photo-1453728013993-6d66e9c9123a?q=80&w=1200&auto=format&fit=crop",
-    "https://images.unsplash.com/photo-1450133064473-71024230f91b?q=80&w=1200&auto=format&fit=crop",
-    "https://images.unsplash.com/photo-1589829545856-d10d557cf95f?q=80&w=1200&auto=format&fit=crop",
-    "https://images.unsplash.com/photo-1507679799987-c73779587ccf?q=80&w=1200&auto=format&fit=crop",
+    "https://images.unsplash.com/photo-1453728013993-6d66e9c9123a?q=80&w=1200&auto=format&fit=crop", // Edificio de Estudio Jurídico
+    "https://images.unsplash.com/photo-1450133064473-71024230f91b?q=80&w=1200&auto=format&fit=crop", // Sala de Reuniones Legal
+    "https://images.unsplash.com/photo-1589829545856-d10d557cf95f?q=80&w=1200&auto=format&fit=crop", // Biblioteca y Libros de Derecho
+    "https://images.unsplash.com/photo-1507679799987-c73779587ccf?q=80&w=1200&auto=format&fit=crop", // Oficina Profesional Corporativa
   ],
   education: [
-    "https://images.unsplash.com/photo-1541829070764-84a7d30dd3f3?q=80&w=1200&auto=format&fit=crop",
-    "https://images.unsplash.com/photo-1523050854058-8df90110c9f1?q=80&w=1200&auto=format&fit=crop",
-    "https://images.unsplash.com/photo-1562774053-701939374585?q=80&w=1200&auto=format&fit=crop",
-    "https://images.unsplash.com/photo-1498243691581-b145c3f54a5a?q=80&w=1200&auto=format&fit=crop",
+    "https://images.unsplash.com/photo-1541829070764-84a7d30dd3f3?q=80&w=1200&auto=format&fit=crop", // Campus Universitario Principal
+    "https://images.unsplash.com/photo-1523050854058-8df90110c9f1?q=80&w=1200&auto=format&fit=crop", // Aula / Hall Universitario
+    "https://images.unsplash.com/photo-1562774053-701939374585?q=80&w=1200&auto=format&fit=crop", // Fachada Institucional Académica
+    "https://images.unsplash.com/photo-1498243691581-b145c3f54a5a?q=80&w=1200&auto=format&fit=crop", // Biblioteca Universitaria
   ],
   hotel: [
-    "https://images.unsplash.com/photo-1566073771259-6a8506099945?q=80&w=1200&auto=format&fit=crop",
-    "https://images.unsplash.com/photo-1582719508461-905c673771fd?q=80&w=1200&auto=format&fit=crop",
-    "https://images.unsplash.com/photo-1571003123894-1f0594d2b5d9?q=80&w=1200&auto=format&fit=crop",
-    "https://images.unsplash.com/photo-1542314831-068cd1dbfeeb?q=80&w=1200&auto=format&fit=crop",
+    "https://images.unsplash.com/photo-1566073771259-6a8506099945?q=80&w=1200&auto=format&fit=crop", // Fachada de Hotel
+    "https://images.unsplash.com/photo-1582719508461-905c673771fd?q=80&w=1200&auto=format&fit=crop", // Recepción y Lobby
+    "https://images.unsplash.com/photo-1571003123894-1f0594d2b5d9?q=80&w=1200&auto=format&fit=crop", // Resort y Exteriores
+    "https://images.unsplash.com/photo-1542314831-068cd1dbfeeb?q=80&w=1200&auto=format&fit=crop", // Habitación y Hospedaje
   ],
   general: [
-    "https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?q=80&w=1200&auto=format&fit=crop",
-    "https://images.unsplash.com/photo-1497366216548-37526070297c?q=80&w=1200&auto=format&fit=crop",
-    "https://images.unsplash.com/photo-1497215728101-856f4ea42174?q=80&w=1200&auto=format&fit=crop",
+    "https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?q=80&w=1200&auto=format&fit=crop", // Torre Comercial / Edificio
+    "https://images.unsplash.com/photo-1497366216548-37526070297c?q=80&w=1200&auto=format&fit=crop", // Centro Empresarial
+    "https://images.unsplash.com/photo-1497215728101-856f4ea42174?q=80&w=1200&auto=format&fit=crop", // Espacio Profesional
   ],
 };
+
+function generateSearchCandidates(title: string, city: string): string[] {
+  const candidates: string[] = [];
+  const cleanTitle = title.split(/[-–—|]/)[0].trim();
+
+  if (cleanTitle) {
+    if (city) candidates.push(`${cleanTitle} ${city}`);
+    candidates.push(cleanTitle);
+  }
+
+  const lower = title.toLowerCase();
+  if (/osep|obra social/i.test(lower)) {
+    candidates.push("OSEP Mendoza", "Obra Social de Empleados Publicos", "Hospital Mendoza");
+  } else if (/hospital italiano/i.test(lower)) {
+    candidates.push(`Hospital Italiano ${city}`.trim(), "Hospital Italiano", "Hospital");
+  } else if (/hospital|clinica|sanatorio/i.test(lower)) {
+    candidates.push(`Hospital ${city}`.trim(), "Hospital", "Clinica medica");
+  } else if (/abogado|estudio jur|legal/i.test(lower)) {
+    candidates.push(`Estudio Juridico ${city}`.trim(), "Estudio juridico", "Bufete de abogados");
+  } else if (/uba|universidad/i.test(lower)) {
+    candidates.push("Facultad de Derecho UBA", "Universidad de Buenos Aires", "Universidad");
+  }
+
+  return Array.from(new Set(candidates.filter(Boolean)));
+}
 
 async function enrichPlacePhotosIfNecessary(
   title: string,
@@ -315,48 +342,39 @@ async function enrichPlacePhotosIfNecessary(
 ): Promise<string[]> {
   let realPhotos = existingImages.filter(isValidRealPhoto);
 
-  // If fewer than 4 real photos, try Wikimedia Commons with title and city
+  // Search Wikimedia Commons with smart candidates if we don't have enough real photos
   if (realPhotos.length < 4) {
-    const searchQuery = `${title} ${city}`.trim();
-    const wikiPhotos = await fetchWikimediaPlacePhotos(searchQuery);
-    wikiPhotos.forEach((img) => {
-      if (!realPhotos.includes(img) && isValidRealPhoto(img)) {
-        realPhotos.push(img);
-      }
-    });
-  }
-
-  // If still fewer than 4, try Wikimedia with title
-  if (realPhotos.length < 4 && title) {
-    const wikiPhotos = await fetchWikimediaPlacePhotos(title);
-    wikiPhotos.forEach((img) => {
-      if (!realPhotos.includes(img) && isValidRealPhoto(img)) {
-        realPhotos.push(img);
-      }
-    });
-  }
-
-  // If still fewer than 4, supplement with curated realistic category place photos
-  if (realPhotos.length < 4) {
-    const lower = `${category} ${title}`.toLowerCase();
-    let fallbackCategory = "general";
-    if (/salud|hospital|medica|clinica|osep|obra social|sanatorio/i.test(lower)) {
-      fallbackCategory = "health";
-    } else if (/abogad|juridic|derecho|legal|visa|migra|estudio/i.test(lower)) {
-      fallbackCategory = "legal";
-    } else if (/universidad|facultad|educacion|colegio|instituto|estudio/i.test(lower)) {
-      fallbackCategory = "education";
-    } else if (/hotel|hostel|hospedaje|resort|alojamiento|turismo/i.test(lower)) {
-      fallbackCategory = "hotel";
+    const candidates = generateSearchCandidates(title, city);
+    for (const cand of candidates) {
+      if (realPhotos.length >= 4) break;
+      const wikiPhotos = await fetchWikimediaPlacePhotos(cand);
+      wikiPhotos.forEach((img) => {
+        if (!realPhotos.includes(img) && isValidRealPhoto(img)) {
+          realPhotos.push(img);
+        }
+      });
     }
-
-    const fallbackList = CATEGORY_REAL_PHOTOS[fallbackCategory] || CATEGORY_REAL_PHOTOS.general;
-    fallbackList.forEach((img) => {
-      if (realPhotos.length < 6 && !realPhotos.includes(img)) {
-        realPhotos.push(img);
-      }
-    });
   }
+
+  // Supplement with curated high-resolution category photos (hospital rooms, camillas, law offices, campus)
+  const lower = `${category} ${title}`.toLowerCase();
+  let fallbackCategory = "general";
+  if (/salud|hospital|medica|clinica|osep|obra social|sanatorio|cobertura/i.test(lower)) {
+    fallbackCategory = "health";
+  } else if (/abogad|juridic|derecho|legal|visa|migra|estudio/i.test(lower)) {
+    fallbackCategory = "legal";
+  } else if (/universidad|facultad|educacion|colegio|instituto|estudio/i.test(lower)) {
+    fallbackCategory = "education";
+  } else if (/hotel|hostel|hospedaje|resort|alojamiento|turismo/i.test(lower)) {
+    fallbackCategory = "hotel";
+  }
+
+  const fallbackList = CATEGORY_REAL_PHOTOS[fallbackCategory] || CATEGORY_REAL_PHOTOS.general;
+  fallbackList.forEach((img) => {
+    if (realPhotos.length < 6 && !realPhotos.includes(img)) {
+      realPhotos.push(img);
+    }
+  });
 
   return Array.from(new Set(realPhotos)).slice(0, 6);
 }
