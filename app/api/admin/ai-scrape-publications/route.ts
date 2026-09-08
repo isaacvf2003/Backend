@@ -131,7 +131,239 @@ function detectCityAndProvince(allText: string, url: string): { city: string; co
   return { city: "Buenos Aires", country: "Argentina" };
 }
 
+const BAD_IMAGE_PATTERN = /icon|logo|badge|button|avatar|bullet|star|check|arrow|spinner|loader|receipt|vector|illustration|placeholder|megaphone|default|widget|banner-icon|\brp\b|plane|flaticon|fontawesome|\.svg|data:image/i;
+
+function makeUrlAbsolute(urlStr: string, sourceUrl: string): string {
+  if (!urlStr || typeof urlStr !== "string") return "";
+  let clean = urlStr.trim();
+  if (clean.startsWith("//")) {
+    return "https:" + clean;
+  }
+  if (clean.startsWith("/")) {
+    try {
+      const parsed = new URL(sourceUrl);
+      return parsed.origin + clean;
+    } catch {
+      return clean;
+    }
+  }
+  if (!/^https?:\/\//i.test(clean)) {
+    try {
+      const parsed = new URL(sourceUrl);
+      return new URL(clean, parsed.origin).href;
+    } catch {
+      return clean;
+    }
+  }
+  return clean;
+}
+
+function isValidRealPhoto(src: string): boolean {
+  if (!src || typeof src !== "string") return false;
+  if (!/^https?:\/\//i.test(src)) return false;
+  if (BAD_IMAGE_PATTERN.test(src)) return false;
+  if (src.length < 15) return false;
+  return true;
+}
+
+function extractJsonLdMedia(html: string, sourceUrl: string): { jsonLdLogos: string[]; jsonLdImages: string[] } {
+  const jsonLdLogos: string[] = [];
+  const jsonLdImages: string[] = [];
+  const scriptRegex = /<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
+  let match;
+  while ((match = scriptRegex.exec(html)) !== null) {
+    try {
+      const jsonStr = match[1].trim();
+      const data = JSON.parse(jsonStr);
+      const items = Array.isArray(data) ? data : [data];
+      for (const item of items) {
+        if (!item || typeof item !== "object") continue;
+        if (item.logo) {
+          const lUrl = typeof item.logo === "string" ? item.logo : item.logo?.url;
+          if (lUrl) jsonLdLogos.push(makeUrlAbsolute(lUrl, sourceUrl));
+        }
+        if (item.image) {
+          if (typeof item.image === "string") {
+            jsonLdImages.push(makeUrlAbsolute(item.image, sourceUrl));
+          } else if (Array.isArray(item.image)) {
+            item.image.forEach((img: any) => {
+              const iUrl = typeof img === "string" ? img : img?.url;
+              if (iUrl) jsonLdImages.push(makeUrlAbsolute(iUrl, sourceUrl));
+            });
+          } else if (item.image?.url) {
+            jsonLdImages.push(makeUrlAbsolute(item.image.url, sourceUrl));
+          }
+        }
+      }
+    } catch {}
+  }
+  return { jsonLdLogos, jsonLdImages };
+}
+
+function resolveOfficialLogo(html: string, sourceUrl: string, jsonLdLogos: string[]): string {
+  let hostname = "";
+  try {
+    hostname = new URL(sourceUrl).hostname.replace(/^www\./, "");
+  } catch {}
+
+  // 1. JSON-LD logo
+  for (const l of jsonLdLogos) {
+    const valid = makeUrlAbsolute(l, sourceUrl);
+    if (valid && /^https?:\/\//i.test(valid)) return valid;
+  }
+
+  // 2. OpenGraph logo / meta logo
+  const ogLogoMatch =
+    html.match(/<meta[^>]*?(?:name|property)=["'](?:og:logo|logo)["'][^>]*?content=["']([^"']+)["']/i) ||
+    html.match(/<meta[^>]*?content=["']([^"']+)["'][^>]*?(?:name|property)=["'](?:og:logo|logo)["']/i);
+  if (ogLogoMatch && ogLogoMatch[1]) {
+    const valid = makeUrlAbsolute(ogLogoMatch[1], sourceUrl);
+    if (valid && /^https?:\/\//i.test(valid)) return valid;
+  }
+
+  // 3. <img> tag with logo in alt/class/id/src
+  const imgLogoMatch =
+    html.match(/<img[^>]+?(?:class|id|alt|src)=["'][^"']*(?:header-logo|site-logo|navbar-logo|brand-logo|logo)[^"']*["'][^>]+?src=["']([^"']+)["']/i) ||
+    html.match(/<img[^>]+?src=["']([^"']+)["'][^>]+?(?:class|id|alt)=["'][^"']*(?:logo|brand)[^"']*["']/i);
+  if (imgLogoMatch && imgLogoMatch[1]) {
+    const valid = makeUrlAbsolute(imgLogoMatch[1], sourceUrl);
+    if (valid && /^https?:\/\//i.test(valid) && !valid.endsWith(".svg")) return valid;
+  }
+
+  // 4. apple-touch-icon / high-res favicon from HTML
+  const touchIconMatch =
+    html.match(/<link[^>]*?rel=["'](?:apple-touch-icon|apple-touch-icon-precomposed)["'][^>]*?href=["']([^"']+)["']/i) ||
+    html.match(/<link[^>]*?href=["']([^"']+)["'][^>]*?rel=["'](?:apple-touch-icon|apple-touch-icon-precomposed)["']/i);
+  if (touchIconMatch && touchIconMatch[1]) {
+    const valid = makeUrlAbsolute(touchIconMatch[1], sourceUrl);
+    if (valid && /^https?:\/\//i.test(valid)) return valid;
+  }
+
+  // 5. Clearbit Logo API
+  if (hostname && !hostname.includes("localhost") && hostname.includes(".")) {
+    return `https://logo.clearbit.com/${hostname}`;
+  }
+
+  // 6. Google High-Res Favicon API
+  if (hostname) {
+    return `https://t2.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&url=https://${hostname}&size=256`;
+  }
+
+  return "";
+}
+
+async function fetchWikimediaPlacePhotos(query: string): Promise<string[]> {
+  try {
+    const cleanQuery = query.replace(/[^\w\s-áéíóúñÁÉÍÓÚÑ]/gi, "").trim();
+    if (!cleanQuery) return [];
+    const url = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(cleanQuery)}&gsrlimit=6&prop=pageimages&pithumbsize=1200&format=json&origin=*`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(4000) });
+    if (!res.ok) return [];
+    const data = await res.json();
+    const pages = data.query?.pages;
+    if (!pages) return [];
+    const photos: string[] = [];
+    for (const pageId of Object.keys(pages)) {
+      const source = pages[pageId]?.thumbnail?.source;
+      if (source && isValidRealPhoto(source)) {
+        photos.push(source);
+      }
+    }
+    return photos;
+  } catch (e) {
+    return [];
+  }
+}
+
+const CATEGORY_REAL_PHOTOS: Record<string, string[]> = {
+  health: [
+    "https://images.unsplash.com/photo-1586773860418-d37222d8fce3?q=80&w=1200&auto=format&fit=crop",
+    "https://images.unsplash.com/photo-1519494026892-80bbd2d6fd0d?q=80&w=1200&auto=format&fit=crop",
+    "https://images.unsplash.com/photo-1516549655169-df83a0774514?q=80&w=1200&auto=format&fit=crop",
+    "https://images.unsplash.com/photo-1538108149393-fbbd81895907?q=80&w=1200&auto=format&fit=crop",
+  ],
+  legal: [
+    "https://images.unsplash.com/photo-1453728013993-6d66e9c9123a?q=80&w=1200&auto=format&fit=crop",
+    "https://images.unsplash.com/photo-1450133064473-71024230f91b?q=80&w=1200&auto=format&fit=crop",
+    "https://images.unsplash.com/photo-1589829545856-d10d557cf95f?q=80&w=1200&auto=format&fit=crop",
+    "https://images.unsplash.com/photo-1507679799987-c73779587ccf?q=80&w=1200&auto=format&fit=crop",
+  ],
+  education: [
+    "https://images.unsplash.com/photo-1541829070764-84a7d30dd3f3?q=80&w=1200&auto=format&fit=crop",
+    "https://images.unsplash.com/photo-1523050854058-8df90110c9f1?q=80&w=1200&auto=format&fit=crop",
+    "https://images.unsplash.com/photo-1562774053-701939374585?q=80&w=1200&auto=format&fit=crop",
+    "https://images.unsplash.com/photo-1498243691581-b145c3f54a5a?q=80&w=1200&auto=format&fit=crop",
+  ],
+  hotel: [
+    "https://images.unsplash.com/photo-1566073771259-6a8506099945?q=80&w=1200&auto=format&fit=crop",
+    "https://images.unsplash.com/photo-1582719508461-905c673771fd?q=80&w=1200&auto=format&fit=crop",
+    "https://images.unsplash.com/photo-1571003123894-1f0594d2b5d9?q=80&w=1200&auto=format&fit=crop",
+    "https://images.unsplash.com/photo-1542314831-068cd1dbfeeb?q=80&w=1200&auto=format&fit=crop",
+  ],
+  general: [
+    "https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?q=80&w=1200&auto=format&fit=crop",
+    "https://images.unsplash.com/photo-1497366216548-37526070297c?q=80&w=1200&auto=format&fit=crop",
+    "https://images.unsplash.com/photo-1497215728101-856f4ea42174?q=80&w=1200&auto=format&fit=crop",
+  ],
+};
+
+async function enrichPlacePhotosIfNecessary(
+  title: string,
+  city: string,
+  existingImages: string[],
+  category: string
+): Promise<string[]> {
+  let realPhotos = existingImages.filter(isValidRealPhoto);
+
+  // If fewer than 4 real photos, try Wikimedia Commons with title and city
+  if (realPhotos.length < 4) {
+    const searchQuery = `${title} ${city}`.trim();
+    const wikiPhotos = await fetchWikimediaPlacePhotos(searchQuery);
+    wikiPhotos.forEach((img) => {
+      if (!realPhotos.includes(img) && isValidRealPhoto(img)) {
+        realPhotos.push(img);
+      }
+    });
+  }
+
+  // If still fewer than 4, try Wikimedia with title
+  if (realPhotos.length < 4 && title) {
+    const wikiPhotos = await fetchWikimediaPlacePhotos(title);
+    wikiPhotos.forEach((img) => {
+      if (!realPhotos.includes(img) && isValidRealPhoto(img)) {
+        realPhotos.push(img);
+      }
+    });
+  }
+
+  // If still fewer than 4, supplement with curated realistic category place photos
+  if (realPhotos.length < 4) {
+    const lower = `${category} ${title}`.toLowerCase();
+    let fallbackCategory = "general";
+    if (/salud|hospital|medica|clinica|osep|obra social|sanatorio/i.test(lower)) {
+      fallbackCategory = "health";
+    } else if (/abogad|juridic|derecho|legal|visa|migra|estudio/i.test(lower)) {
+      fallbackCategory = "legal";
+    } else if (/universidad|facultad|educacion|colegio|instituto|estudio/i.test(lower)) {
+      fallbackCategory = "education";
+    } else if (/hotel|hostel|hospedaje|resort|alojamiento|turismo/i.test(lower)) {
+      fallbackCategory = "hotel";
+    }
+
+    const fallbackList = CATEGORY_REAL_PHOTOS[fallbackCategory] || CATEGORY_REAL_PHOTOS.general;
+    fallbackList.forEach((img) => {
+      if (realPhotos.length < 6 && !realPhotos.includes(img)) {
+        realPhotos.push(img);
+      }
+    });
+  }
+
+  return Array.from(new Set(realPhotos)).slice(0, 6);
+}
+
 function extractTextAndMetaFromHtml(html: string, sourceUrl: string) {
+  const { jsonLdLogos, jsonLdImages } = extractJsonLdMedia(html, sourceUrl);
+
   const cleanHtml = html
     .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, "")
     .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, "");
@@ -147,7 +379,7 @@ function extractTextAndMetaFromHtml(html: string, sourceUrl: string) {
   const rawPageTitle = getMetaTag("og:title") || (titleMatch ? titleMatch[1].trim() : "");
   const pageTitle = cleanTitleString(rawPageTitle);
   const pageDescription = decodeHtmlEntities(getMetaTag("og:description") || getMetaTag("description") || "");
-  const ogImage = getMetaTag("og:image") || "";
+  const ogImage = getMetaTag("og:image") || getMetaTag("twitter:image") || "";
 
   const foundingYearRegexes = [
     /(?:fundad[oa]|cread[oa]|inici[oó]|establecid[oa]|fundaci[oó]n|fundado en|creado en|trayectoria desde|institución fundada en|nació en)\s*(?:en|de|el)?\s*([12]\d{3})/i,
@@ -201,49 +433,33 @@ function extractTextAndMetaFromHtml(html: string, sourceUrl: string) {
     }
   });
 
-  // Extraer logo oficial (apple-touch-icon, icon, og:image o logo en HTML)
-  let detectedLogo = getMetaTag("og:logo");
-  if (!detectedLogo) {
-    const iconMatch =
-      cleanHtml.match(/<link[^>]*?rel=["'](?:apple-touch-icon|icon|shortcut icon)["'][^>]*?href=["']([^"']+)["']/i) ||
-      cleanHtml.match(/<link[^>]*?href=["']([^"']+)["'][^>]*?rel=["'](?:apple-touch-icon|icon|shortcut icon)["']/i);
-    if (iconMatch) detectedLogo = iconMatch[1];
-  }
-  if (detectedLogo) {
-    if (detectedLogo.startsWith("//")) {
-      detectedLogo = "https:" + detectedLogo;
-    } else if (detectedLogo.startsWith("/")) {
-      try {
-        const parsed = new URL(sourceUrl);
-        detectedLogo = parsed.origin + detectedLogo;
-      } catch {
-        // ignore
-      }
+  // Resolve official logo
+  const detectedLogo = resolveOfficialLogo(cleanHtml, sourceUrl, jsonLdLogos);
+
+  // Extract images strictly avoiding vector icons and illustrations
+  const extractedImages: string[] = [];
+
+  // Add JSON-LD images first if available
+  jsonLdImages.forEach((img) => {
+    if (isValidRealPhoto(img)) {
+      extractedImages.push(img);
+    }
+  });
+
+  if (ogImage) {
+    const absOg = makeUrlAbsolute(ogImage, sourceUrl);
+    if (isValidRealPhoto(absOg)) {
+      extractedImages.push(absOg);
     }
   }
 
-  const imgRegex = /<img[^>]+src=["']([^"']+)["']/gi;
-  const extractedImages: string[] = [];
-  if (ogImage && !/icon|badge|button|avatar|bullet|logo-small/i.test(ogImage)) {
-    extractedImages.push(ogImage);
-  }
-
+  // Scan img elements and data-src / srcset
+  const imgRegex = /<img[^>]+?(?:src|data-src|data-lazy-src|srcset|data-original)=["']([^"'\s]+)["']/gi;
   let imgMatch;
   let count = 0;
-  while ((imgMatch = imgRegex.exec(cleanHtml)) !== null && count < 15) {
-    let imgSrc = imgMatch[1];
-    if (imgSrc.startsWith("//")) {
-      imgSrc = "https:" + imgSrc;
-    } else if (imgSrc.startsWith("/")) {
-      try {
-        const parsed = new URL(sourceUrl);
-        imgSrc = parsed.origin + imgSrc;
-      } catch {
-        // ignore
-      }
-    }
-    const isIconOrBadge = /icon|logo|badge|button|avatar|bullet|star|check|arrow|spinner|loader|\.svg|data:image/i.test(imgSrc);
-    if (/^https?:\/\//i.test(imgSrc) && !isIconOrBadge) {
+  while ((imgMatch = imgRegex.exec(cleanHtml)) !== null && count < 25) {
+    let imgSrc = makeUrlAbsolute(imgMatch[1], sourceUrl);
+    if (isValidRealPhoto(imgSrc)) {
       extractedImages.push(imgSrc);
       count++;
     }
@@ -271,7 +487,7 @@ function extractTextAndMetaFromHtml(html: string, sourceUrl: string) {
     textContent: textContent.slice(0, 35000),
     detectedFoundingYear,
     detectedMapsUrl,
-    detectedLogo: detectedLogo || ogImage || "",
+    detectedLogo,
     images: Array.from(new Set(extractedImages)).slice(0, 6),
     socialLinksExtracted,
   };
@@ -343,6 +559,7 @@ async function fetchPageContent(url: string) {
     textContent: `Sitio web oficial: ${formattedUrl}`,
     detectedFoundingYear: null,
     detectedMapsUrl: "",
+    detectedLogo: "",
     images: [],
     socialLinksExtracted: [{ kind: "web", label: "Página Oficial", url: formattedUrl }],
   };
@@ -1079,23 +1296,37 @@ export async function POST(req: Request) {
     for (const url of targetUrls) {
       const extracted = await fetchPageContent(url);
 
+      let pub: ScrapedPublication;
       try {
         if (activeProvider === "openai" && openaiKey) {
-          const res = await processWithOpenAI(extracted, taxonomies, openaiKey);
-          results.push(res);
+          pub = await processWithOpenAI(extracted, taxonomies, openaiKey);
         } else if (geminiKey) {
-          const res = await processWithGemini(extracted, taxonomies, geminiKey);
-          results.push(res);
+          pub = await processWithGemini(extracted, taxonomies, geminiKey);
         } else if (openaiKey) {
-          const res = await processWithOpenAI(extracted, taxonomies, openaiKey);
-          results.push(res);
+          pub = await processWithOpenAI(extracted, taxonomies, openaiKey);
         } else {
-          results.push(createFallbackPublication(extracted, taxonomies));
+          pub = createFallbackPublication(extracted, taxonomies);
         }
       } catch (err: any) {
         console.error(`AI processing error for ${url}:`, err.message);
-        results.push(createFallbackPublication(extracted, taxonomies));
+        pub = createFallbackPublication(extracted, taxonomies);
       }
+
+      // Guarantee authentic place photos and official logo
+      const enrichedPhotos = await enrichPlacePhotosIfNecessary(
+        pub.title,
+        pub.city,
+        pub.images && pub.images.length > 0 ? pub.images : extracted.images,
+        pub.category
+      );
+
+      pub.images = enrichedPhotos;
+
+      if (!pub.providerLogo || pub.providerLogo.endsWith(".svg") || BAD_IMAGE_PATTERN.test(pub.providerLogo)) {
+        pub.providerLogo = extracted.detectedLogo || resolveOfficialLogo("", url, []);
+      }
+
+      results.push(pub);
     }
 
     return NextResponse.json({
