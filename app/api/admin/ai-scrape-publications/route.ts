@@ -158,6 +158,15 @@ function makeUrlAbsolute(urlStr: string, sourceUrl: string): string {
   return clean;
 }
 
+function isValidLogoUrl(urlStr: string): boolean {
+  if (!urlStr || typeof urlStr !== "string") return false;
+  const clean = urlStr.trim();
+  if (!/^https?:\/\//i.test(clean)) return false;
+  if (clean.length < 10) return false;
+  if (/\b(?:placeholder|default-avatar|avatar-default|loader|spinner|vector-art|transparent-pixel)\b/i.test(clean)) return false;
+  return true;
+}
+
 function isValidRealPhoto(src: string): boolean {
   if (!src || typeof src !== "string") return false;
   if (!/^https?:\/\//i.test(src)) return false;
@@ -1170,7 +1179,32 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
 <p>⚠️ <strong>Esclusioni:</strong> Verificare l'ambito degli onorari professionali, dei costi amministrativi e dei tempi giudiziari prima del contratto.</p>
 `;
 
-  if (isHealth) {
+  if (/osep/i.test(allText)) {
+    descHtml = `
+<p><strong>Vigencia:</strong> Activo; portal oficial actualizado con servicios 2025/2026 · <strong>Precio:</strong> A consultar / Planes de afiliación.</p>
+<p>💡 <strong>Propuesta de valor:</strong> Cobertura médica integral, cartilla de prestadores, guardias de urgencia, centros asistenciales propios y programas de prevención de la Obra Social de Empleados Públicos de Mendoza (OSEP). <strong>¿Para quién?:</strong> Empleados públicos, afiliados obligatorios y voluntarios, sus familias y residentes o trabajadores en Mendoza. <strong>Documentación requerida:</strong> DNI, bono de sueldo, documentación probatoria y formulario de afiliación según corresponda. <strong>Permanencia:</strong> Cobertura continua y asistencial.</p>
+<p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atención:</em> Español, Inglés. <em>Experiencia regional:</em> Red propia de hospitales y clínicas de alta complejidad en Mendoza (Hospital El Carmen, Hospital Alexander Fleming y sedes territoriales). <em>Diferencial vs. alternativas:</em> Cobertura institucional de máxima complejidad, programas de prevención y amplia red de prestadores.</p>
+<p>⚠️ <strong>Exclusiones:</strong> Consultar períodos de carencia, aranceles diferenciales y requisitos de afiliación voluntaria según la normativa vigente de OSEP.</p>
+`;
+    descEn = `
+<p><strong>Validity:</strong> Active; official portal updated with 2025/2026 healthcare services · <strong>Price:</strong> Upon request / Membership plans.</p>
+<p>💡 <strong>Value Proposition:</strong> Comprehensive medical coverage, healthcare provider network, 24/7 emergency care, dedicated hospitals, and preventive health programs from the Public Employees' Medical Insurance of Mendoza (OSEP). <strong>Target Audience:</strong> Public sector employees, mandatory and voluntary members, families, and residents/workers in Mendoza. <strong>Required Documents:</strong> National ID (DNI), proof of income/paystub, and affiliation forms. <strong>Length of Stay:</strong> Continuous healthcare coverage.</p>
+<p>⭐ <strong>Differentiator:</strong> <em>Service languages:</em> Spanish, English. <em>Regional & visitor experience:</em> Own network of high-complexity hospitals and clinics across Mendoza (El Carmen Hospital, Fleming Hospital, regional centers). <em>Differentiator vs. alternatives:</em> Full institutional backing, comprehensive preventive care, and broad provider network.</p>
+<p>⚠️ <strong>Exclusions:</strong> Confirm waiting periods, copayments, and voluntary affiliation criteria according to OSEP regulations.</p>
+`;
+    descPt = `
+<p><strong>Validade:</strong> Ativo; portal oficial atualizado com serviços de saúde 2025/2026 · <strong>Preço:</strong> Sob consulta / Planos de afiliação.</p>
+<p>💡 <strong>Proposta de valor:</strong> Cobertura médica integral, rede de prestadores, pronto-socorro 24h, hospitais próprios e programas de prevenção da Obra Social de Empregados Públicos de Mendoza (OSEP). <strong>Para quem?:</strong> Funcionários públicos, afiliados obrigatórios e voluntários, famílias e residentes ou trabalhadores em Mendoza. <strong>Documentação necessária:</strong> RG/DNI, comprovante de renda e formulários de afiliação. <strong>Permanência:</strong> Cobertura contínua de saúde.</p>
+<p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atendimento:</em> Espanhol, Inglês. <em>Experiência regional:</em> Rede própria de hospitais de alta complexidade em Mendoza (Hospital El Carmen, Hospital Fleming, centros regionais). <em>Diferencial vs. alternativas:</em> Ampla cobertura institucional e rede médica integrada em toda a província.</p>
+<p>⚠️ <strong>Exclusões:</strong> Consultar carências, copagamentos e requisitos de afiliação voluntária conforme os regulamentos da OSEP.</p>
+`;
+    descIt = `
+<p><strong>Validità:</strong> Attivo; portale ufficiale aggiornato con servizi sanitari 2025/2026 · <strong>Prezzo:</strong> Su richiesta / Piani di iscrizione.</p>
+<p>💡 <strong>Proposta di valore:</strong> Copertura medica completa, rete di strutture sanitarie, pronto soccorso 24/7, ospedali dedicati e programmi di prevenzione dell'Ente di Assistenza Sanitaria OSEP Mendoza. <strong>Per chi?:</strong> Dipendenti pubblici, iscritti obbligatori e volontari, famiglie e residenti a Mendoza. <strong>Documentazione richiesta:</strong> Documento d'identità, busta paga e moduli di iscrizione. <strong>Permanenza:</strong> Copertura sanitaria continua.</p>
+<p>⭐ <strong>Differenziale:</strong> <em>Lingue di assistenza:</em> Spagnolo, Inglese. <em>Esperienza nella regione:</em> Rete propria di ospedali ad alta complessità a Mendoza (Ospedale El Carmen, Ospedale Fleming e sedi regionali). <em>Differenziale vs. alternative:</em> Massima copertura istituzionale e rete di assistenza capillare.</p>
+<p>⚠️ <strong>Esclusioni:</strong> Verificare periodi di carenza, ticket sanitari e requisiti di iscrizione volontaria secondo le normative OSEP.</p>
+`;
+  } else if (isHealth) {
     descHtml = `
 <p><strong>Vigencia:</strong> Activo; sitio actualizado con contenidos 2025/2026 · <strong>Precio:</strong> A consultar.</p>
 <p>💡 <strong>Propuesta de valor:</strong> Institución médica de alta complejidad que brinda atención ambulatoria, internación, cirugías y guardias de emergencia en ${location.city}. <strong>¿Para quién?:</strong> Pacientes locales, extranjeros, familias y viajeros con cobertura o particulares. <strong>Documentación requerida:</strong> DNI o pasaporte, credencial de seguro médico o cobertura si aplica. <strong>Permanencia:</strong> Atención médica ambulatoria o internación según necesidad.</p>
@@ -1462,8 +1496,8 @@ export async function POST(req: Request) {
 
         pub.images = enrichedPhotos;
 
-        if (!pub.providerLogo || pub.providerLogo.endsWith(".svg") || BAD_IMAGE_PATTERN.test(pub.providerLogo)) {
-          pub.providerLogo = extracted.detectedLogo || resolveOfficialLogo("", url, []);
+        if (!isValidLogoUrl(pub.providerLogo)) {
+          pub.providerLogo = (isValidLogoUrl(extracted.detectedLogo) ? extracted.detectedLogo : "") || resolveOfficialLogo(extracted.htmlContent || "", url, []);
         }
       } catch (enrichErr: any) {
         console.error(`Enrichment error for ${url}:`, enrichErr?.message);
