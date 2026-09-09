@@ -382,7 +382,7 @@ async function enrichPlacePhotosIfNecessary(
   if (realPhotos.length < 4) {
     const candidates = generateSearchCandidates(title, city);
     for (const cand of candidates) {
-      if (realPhotos.length >= 4) break;
+      if (realPhotos.length >= 6) break;
       const wikiPhotos = await fetchWikimediaPlacePhotos(cand);
       wikiPhotos.forEach((img) => {
         if (!realPhotos.includes(img) && isValidRealPhoto(img)) {
@@ -393,28 +393,23 @@ async function enrichPlacePhotosIfNecessary(
   }
 
   const lower = `${category} ${title}`.toLowerCase();
-  const isSpecificEntity = /hospital italiano|osep|obra social|sanatorio|universidad|uba/i.test(lower);
-
-  // Supplement with curated category photos ONLY if it's not a strict specific entity or if we have fewer than 2 real photos
-  if (!isSpecificEntity || realPhotos.length < 2) {
-    let fallbackCategory = "general";
-    if (/salud|hospital|medica|clinica|osep|obra social|sanatorio|cobertura/i.test(lower)) {
-      fallbackCategory = "health";
-    } else if (/abogad|juridic|derecho|legal|visa|migra|estudio/i.test(lower)) {
-      fallbackCategory = "legal";
-    } else if (/universidad|facultad|educacion|colegio|instituto|estudio/i.test(lower)) {
-      fallbackCategory = "education";
-    } else if (/hotel|hostel|hospedaje|resort|alojamiento|turismo/i.test(lower)) {
-      fallbackCategory = "hotel";
-    }
-
-    const fallbackList = CATEGORY_REAL_PHOTOS[fallbackCategory] || CATEGORY_REAL_PHOTOS.general;
-    fallbackList.forEach((img) => {
-      if (realPhotos.length < 6 && !realPhotos.includes(img)) {
-        realPhotos.push(img);
-      }
-    });
+  let fallbackCategory = "general";
+  if (/salud|hospital|medica|clinica|osep|obra social|sanatorio|cobertura|doctor|salud/i.test(lower)) {
+    fallbackCategory = "health";
+  } else if (/abogad|juridic|derecho|legal|visa|migra|estudio|notar|escriban/i.test(lower)) {
+    fallbackCategory = "legal";
+  } else if (/universidad|facultad|educacion|colegio|instituto|estudio|carrera|curso/i.test(lower)) {
+    fallbackCategory = "education";
+  } else if (/hotel|hostel|hospedaje|resort|alojamiento|turismo|cabaña/i.test(lower)) {
+    fallbackCategory = "hotel";
   }
+
+  const fallbackList = CATEGORY_REAL_PHOTOS[fallbackCategory] || CATEGORY_REAL_PHOTOS.general;
+  fallbackList.forEach((img) => {
+    if (realPhotos.length < 6 && !realPhotos.includes(img)) {
+      realPhotos.push(img);
+    }
+  });
 
   return Array.from(new Set(realPhotos)).slice(0, 6);
 }
