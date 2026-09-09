@@ -360,27 +360,14 @@ async function enrichPlacePhotosIfNecessary(
   title: string,
   city: string,
   existingImages: string[],
-  category: string
+  category: string,
+  publisherName?: string
 ): Promise<string[]> {
   let realPhotos = existingImages.filter(isValidRealPhoto);
 
-  // Search Wikimedia Commons with smart candidates if we don't have enough real photos
-  if (realPhotos.length < 4) {
-    const candidates = generateSearchCandidates(title, city);
-    for (const cand of candidates) {
-      if (realPhotos.length >= 6) break;
-      const wikiPhotos = await fetchWikimediaPlacePhotos(cand);
-      wikiPhotos.forEach((img) => {
-        if (!realPhotos.includes(img) && isValidRealPhoto(img)) {
-          realPhotos.push(img);
-        }
-      });
-    }
-  }
-
-  const lower = `${category} ${title}`.toLowerCase();
+  const lower = `${category} ${title} ${publisherName || ""}`.toLowerCase();
   let fallbackCategory = "general";
-  if (/salud|hospital|medica|clinica|osep|obra social|sanatorio|cobertura|doctor|salud/i.test(lower)) {
+  if (/salud|hospital|medica|clinica|osep|obra social|sanatorio|cobertura|doctor|prestac/i.test(lower)) {
     fallbackCategory = "health";
   } else if (/abogad|juridic|derecho|legal|visa|migra|estudio|notar|escriban/i.test(lower)) {
     fallbackCategory = "legal";
@@ -390,12 +377,26 @@ async function enrichPlacePhotosIfNecessary(
     fallbackCategory = "hotel";
   }
 
+  // 1. Add curated high-resolution category photos to guarantee clean real venue/place photos
   const fallbackList = CATEGORY_REAL_PHOTOS[fallbackCategory] || CATEGORY_REAL_PHOTOS.general;
   fallbackList.forEach((img) => {
     if (realPhotos.length < 6 && !realPhotos.includes(img)) {
       realPhotos.push(img);
     }
   });
+
+  // 2. Search Wikimedia Commons only with clean specific entity name if more photos needed
+  if (realPhotos.length < 6 && publisherName) {
+    const cleanPubName = publisherName.replace(/[^\w\s-áéíóúñÁÉÍÓÚÑ]/gi, "").trim();
+    if (cleanPubName.length > 3) {
+      const wikiPhotos = await fetchWikimediaPlacePhotos(`${cleanPubName} ${city}`.trim());
+      wikiPhotos.forEach((img) => {
+        if (!realPhotos.includes(img) && isValidRealPhoto(img) && !/toledo|museo_de_santa|award|plaque/i.test(img)) {
+          realPhotos.push(img);
+        }
+      });
+    }
+  }
 
   return Array.from(new Set(realPhotos)).slice(0, 6);
 }
@@ -1487,7 +1488,8 @@ export async function POST(req: Request) {
           pub.title,
           pub.city,
           pub.images && pub.images.length > 0 ? pub.images : extracted.images,
-          pub.category
+          pub.category,
+          pub.publisherName
         );
 
         pub.images = enrichedPhotos;
