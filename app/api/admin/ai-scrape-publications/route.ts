@@ -124,6 +124,9 @@ function detectCityAndProvince(allText: string, url: string): { city: string; co
   if (/montevideo|punta del este/i.test(lower)) {
     return { city: "Montevideo", country: "Uruguay" };
   }
+  if (/madrid|barcelona|valencia|sevilla/i.test(lower)) {
+    return { city: "Madrid", country: "España" };
+  }
   if (/buenos aires|caba|palermo|recoleta|belgrano|puerto madero/i.test(lower)) {
     return { city: "Buenos Aires", country: "Argentina" };
   }
@@ -216,7 +219,6 @@ async function fetchWikimediaLogo(titleOrQuery: string): Promise<string> {
     let cleanQuery = titleOrQuery.replace(/UBA\s*/i, "Universidad de Buenos Aires ").replace(/[^\w\s-áéíóúñÁÉÍÓÚÑ]/gi, "").trim();
     if (!cleanQuery) return "";
 
-    // 1. Search Spanish Wikipedia API for official emblem/logo
     const esWikiUrl = `https://es.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(`${cleanQuery} logo`)}&gsrlimit=5&prop=pageimages&pithumbsize=500&format=json&origin=*`;
     const res = await fetch(esWikiUrl, { signal: AbortSignal.timeout(3000) });
     if (res.ok) {
@@ -232,7 +234,6 @@ async function fetchWikimediaLogo(titleOrQuery: string): Promise<string> {
       }
     }
 
-    // 2. Search Wikimedia Commons logo
     const commonsUrl = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(`${cleanQuery} logo`)}&gsrlimit=5&prop=pageimages&pithumbsize=500&format=json&origin=*`;
     const cRes = await fetch(commonsUrl, { signal: AbortSignal.timeout(3000) });
     if (cRes.ok) {
@@ -251,7 +252,7 @@ async function fetchWikimediaLogo(titleOrQuery: string): Promise<string> {
   return "";
 }
 
-function resolveOfficialLogo(html: string, sourceUrl: string, jsonLdLogos: string[]): string {
+function resolveOfficialLogo(html: string, sourceUrl: string, jsonLdLogos: string[] = []): string {
   let hostname = "";
   try {
     hostname = new URL(sourceUrl).hostname.replace(/^www\./, "");
@@ -286,11 +287,6 @@ function resolveOfficialLogo(html: string, sourceUrl: string, jsonLdLogos: strin
     return `https://www.google.com/s2/favicons?domain=${hostname}&sz=128`;
   }
 
-  // 5. Clearbit Logo API as secondary fallback
-  if (hostname && !hostname.includes("localhost") && hostname.includes(".")) {
-    return `https://logo.clearbit.com/${hostname}`;
-  }
-
   return "";
 }
 
@@ -323,7 +319,6 @@ async function fetchWikipediaEntityPhotos(publisherName: string, title: string, 
     for (const query of uniqueQueries) {
       if (photos.length >= 6) break;
 
-      // Search Spanish Wikipedia for lead building/entity photo
       const esWikiUrl = `https://es.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(query)}&gsrlimit=6&prop=pageimages&pithumbsize=1200&format=json&origin=*`;
       const res = await fetch(esWikiUrl, { signal: AbortSignal.timeout(3500) });
       if (res.ok) {
@@ -339,7 +334,6 @@ async function fetchWikipediaEntityPhotos(publisherName: string, title: string, 
         }
       }
 
-      // Search Wikimedia Commons for real entity photos
       if (photos.length < 6) {
         const commonsUrl = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(query)}&gsrlimit=6&prop=pageimages&pithumbsize=1200&format=json&origin=*`;
         const cRes = await fetch(commonsUrl, { signal: AbortSignal.timeout(3500) });
@@ -365,32 +359,43 @@ async function fetchWikipediaEntityPhotos(publisherName: string, title: string, 
 
 const CATEGORY_REAL_PHOTOS: Record<string, string[]> = {
   health: [
-    "https://upload.wikimedia.org/wikipedia/commons/thumb/5/5a/Hospital_Italiano_de_Buenos_Aires.jpg/1200px-Hospital_Italiano_de_Buenos_Aires.jpg", // Hospital Italiano BA
-    "https://images.unsplash.com/photo-1586773860418-d37222d8fce3?q=80&w=1200&auto=format&fit=crop", // Edificio Sanatorio
-    "https://images.unsplash.com/photo-1516549655169-df83a0774514?q=80&w=1200&auto=format&fit=crop", // Equipamiento Médico
-    "https://images.unsplash.com/photo-1629909613654-28e377c37b09?q=80&w=1200&auto=format&fit=crop", // Consultorio Médico
-    "https://images.unsplash.com/photo-1519494026892-80bbd2d6fd0d?q=80&w=1200&auto=format&fit=crop", // Centro de Salud
+    "https://upload.wikimedia.org/wikipedia/commons/thumb/5/5a/Hospital_Italiano_de_Buenos_Aires.jpg/1200px-Hospital_Italiano_de_Buenos_Aires.jpg",
+    "https://images.unsplash.com/photo-1586773860418-d37222d8fce3?q=80&w=1200&auto=format&fit=crop",
+    "https://images.unsplash.com/photo-1516549655169-df83a0774514?q=80&w=1200&auto=format&fit=crop",
+    "https://images.unsplash.com/photo-1629909613654-28e377c37b09?q=80&w=1200&auto=format&fit=crop",
   ],
   legal: [
-    "https://upload.wikimedia.org/wikipedia/commons/thumb/1/1b/Palacio_de_Justicia_de_la_Naci%C3%B3n_%28Buenos_Aires%29.jpg/1200px-Palacio_de_Justicia_de_la_Naci%C3%B3n_%28Buenos_Aires%29.jpg", // Tribunales BA
-    "https://images.unsplash.com/photo-1453728013993-6d66e9c9123a?q=80&w=1200&auto=format&fit=crop", // Edificio de Estudio Jurídico
-    "https://images.unsplash.com/photo-1450133064473-71024230f91b?q=80&w=1200&auto=format&fit=crop", // Sala de Reuniones Legal
-    "https://images.unsplash.com/photo-1589829545856-d10d557cf95f?q=80&w=1200&auto=format&fit=crop", // Libros de Derecho
+    "https://upload.wikimedia.org/wikipedia/commons/thumb/1/1b/Palacio_de_Justicia_de_la_Naci%C3%B3n_%28Buenos_Aires%29.jpg/1200px-Palacio_de_Justicia_de_la_Naci%C3%B3n_%28Buenos_Aires%29.jpg",
+    "https://images.unsplash.com/photo-1453728013993-6d66e9c9123a?q=80&w=1200&auto=format&fit=crop",
+    "https://images.unsplash.com/photo-1450133064473-71024230f91b?q=80&w=1200&auto=format&fit=crop",
+    "https://images.unsplash.com/photo-1589829545856-d10d557cf95f?q=80&w=1200&auto=format&fit=crop",
   ],
   education: [
-    "https://upload.wikimedia.org/wikipedia/commons/thumb/a/a1/Facultad_de_Derecho_%28UBA%29_-_Buenos_Aires%2C_Argentina.jpg/1200px-Facultad_de_Derecho_%28UBA%29_-_Buenos_Aires%2C_Argentina.jpg", // Facultad de Derecho UBA
-    "https://upload.wikimedia.org/wikipedia/commons/thumb/d/d7/Facultad_de_Medicina_%28UBA%29.jpg/1200px-Facultad_de_Medicina_%28UBA%29.jpg", // Facultad de Medicina UBA
-    "https://upload.wikimedia.org/wikipedia/commons/thumb/9/9c/Rectorado_UBA.jpg/1200px-Rectorado_UBA.jpg", // Rectorado UBA
-    "https://images.unsplash.com/photo-1523050854058-8df90110c9f1?q=80&w=1200&auto=format&fit=crop", // Hall Universitario
+    "https://upload.wikimedia.org/wikipedia/commons/thumb/a/a1/Facultad_de_Derecho_%28UBA%29_-_Buenos_Aires%2C_Argentina.jpg/1200px-Facultad_de_Derecho_%28UBA%29_-_Buenos_Aires%2C_Argentina.jpg",
+    "https://upload.wikimedia.org/wikipedia/commons/thumb/d/d7/Facultad_de_Medicina_%28UBA%29.jpg/1200px-Facultad_de_Medicina_%28UBA%29.jpg",
+    "https://upload.wikimedia.org/wikipedia/commons/thumb/9/9c/Rectorado_UBA.jpg/1200px-Rectorado_UBA.jpg",
+    "https://images.unsplash.com/photo-1523050854058-8df90110c9f1?q=80&w=1200&auto=format&fit=crop",
   ],
   hotel: [
-    "https://images.unsplash.com/photo-1566073771259-6a8506099945?q=80&w=1200&auto=format&fit=crop", // Fachada de Hotel
-    "https://images.unsplash.com/photo-1582719508461-905c673771fd?q=80&w=1200&auto=format&fit=crop", // Recepción y Lobby
-    "https://images.unsplash.com/photo-1571003123894-1f0594d2b5d9?q=80&w=1200&auto=format&fit=crop", // Resort y Exteriores
+    "https://images.unsplash.com/photo-1566073771259-6a8506099945?q=80&w=1200&auto=format&fit=crop",
+    "https://images.unsplash.com/photo-1582719508461-905c673771fd?q=80&w=1200&auto=format&fit=crop",
+    "https://images.unsplash.com/photo-1571003123894-1f0594d2b5d9?q=80&w=1200&auto=format&fit=crop",
+  ],
+  coworking: [
+    "https://images.unsplash.com/photo-1497366216548-37526070297c?q=80&w=1200&auto=format&fit=crop",
+    "https://images.unsplash.com/photo-1527192491265-7e15c55b1ed2?q=80&w=1200&auto=format&fit=crop",
+  ],
+  gastronomy: [
+    "https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?q=80&w=1200&auto=format&fit=crop",
+    "https://images.unsplash.com/photo-1555396273-367ea4eb4db5?q=80&w=1200&auto=format&fit=crop",
+  ],
+  tech: [
+    "https://images.unsplash.com/photo-1522071820081-009f0129c71c?q=80&w=1200&auto=format&fit=crop",
+    "https://images.unsplash.com/photo-1460925895917-afdab827c52f?q=80&w=1200&auto=format&fit=crop",
   ],
   general: [
-    "https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?q=80&w=1200&auto=format&fit=crop", // Torre Comercial / Edificio
-    "https://images.unsplash.com/photo-1497366216548-37526070297c?q=80&w=1200&auto=format&fit=crop", // Centro Empresarial
+    "https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?q=80&w=1200&auto=format&fit=crop",
+    "https://images.unsplash.com/photo-1497366216548-37526070297c?q=80&w=1200&auto=format&fit=crop",
   ],
 };
 
@@ -403,7 +408,6 @@ async function enrichPlacePhotosIfNecessary(
 ): Promise<string[]> {
   const realPhotos: string[] = [];
 
-  // 1. Search Wikipedia API FIRST for the exact real entity photos (e.g. UBA, Hospital Italiano, OSEP)
   const wikiEntityPhotos = await fetchWikipediaEntityPhotos(publisherName || "", title, city);
   wikiEntityPhotos.forEach((img) => {
     if (!realPhotos.includes(img) && isValidRealPhoto(img)) {
@@ -411,7 +415,6 @@ async function enrichPlacePhotosIfNecessary(
     }
   });
 
-  // 2. Include valid real photos scraped directly from the website
   const validScraped = existingImages.filter(isValidRealPhoto);
   validScraped.forEach((img) => {
     if (!realPhotos.includes(img) && realPhotos.length < 6) {
@@ -419,7 +422,6 @@ async function enrichPlacePhotosIfNecessary(
     }
   });
 
-  // 3. Only if we still have fewer than 4 real photos, fill remaining slots with category photos
   if (realPhotos.length < 4) {
     const lower = `${category} ${title} ${publisherName || ""}`.toLowerCase();
     let fallbackCategory = "general";
@@ -427,10 +429,16 @@ async function enrichPlacePhotosIfNecessary(
       fallbackCategory = "health";
     } else if (/abogad|juridic|derecho|legal|visa|migra|estudio|notar|escriban/i.test(lower)) {
       fallbackCategory = "legal";
-    } else if (/universidad|facultad|educacion|colegio|instituto|estudio|carrera|curso|uba/i.test(lower)) {
+    } else if (/universidad|facultad|educacion|colegio|instituto|estudio|carrera|curso|uba|licenciatura/i.test(lower)) {
       fallbackCategory = "education";
-    } else if (/hotel|hostel|hospedaje|resort|alojamiento|turismo|cabaña/i.test(lower)) {
+    } else if (/hotel|hostel|hospedaje|resort|alojamiento|turismo|cabaña|posada/i.test(lower)) {
       fallbackCategory = "hotel";
+    } else if (/coworking|oficina|inmobiliaria|inmueble/i.test(lower)) {
+      fallbackCategory = "coworking";
+    } else if (/restaurante|bar|cafe|gastronomia|comida/i.test(lower)) {
+      fallbackCategory = "gastronomy";
+    } else if (/software|tecnologia|desarrollo|it|consultoria/i.test(lower)) {
+      fallbackCategory = "tech";
     }
 
     const fallbackList = CATEGORY_REAL_PHOTOS[fallbackCategory] || CATEGORY_REAL_PHOTOS.general;
@@ -516,13 +524,10 @@ function extractTextAndMetaFromHtml(html: string, sourceUrl: string) {
     }
   });
 
-  // Resolve official logo
   const detectedLogo = resolveOfficialLogo(cleanHtml, sourceUrl, jsonLdLogos);
 
-  // Extract images strictly avoiding vector icons and illustrations
   const extractedImages: string[] = [];
 
-  // Add JSON-LD images first if available
   jsonLdImages.forEach((img) => {
     if (isValidRealPhoto(img)) {
       extractedImages.push(img);
@@ -535,8 +540,6 @@ function extractTextAndMetaFromHtml(html: string, sourceUrl: string) {
       extractedImages.push(absOg);
     }
   }
-
-
 
   const bodyMatch = cleanHtml.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
   const bodyHtml = bodyMatch ? bodyMatch[1] : cleanHtml;
@@ -558,6 +561,7 @@ function extractTextAndMetaFromHtml(html: string, sourceUrl: string) {
     title: pageTitle,
     description: pageDescription,
     textContent: textContent.slice(0, 35000),
+    htmlContent: cleanHtml.slice(0, 30000),
     detectedFoundingYear,
     detectedMapsUrl,
     detectedLogo,
@@ -577,7 +581,6 @@ async function fetchPageContent(url: string) {
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
   ];
 
-  // Tier 1: Direct HTTP/HTTPS fetch with full browser headers
   try {
     const res = await fetch(formattedUrl, {
       headers: {
@@ -610,7 +613,7 @@ async function fetchPageContent(url: string) {
     console.warn(`Primary fetch failed for ${url}:`, e.message);
   }
 
-  // Tier 2: Jina AI Web Reader (bypasses JS rendering & SSL certificate blocks)
+  // Tier 2: Jina AI Web Reader
   try {
     const jinaUrl = `https://r.jina.ai/${formattedUrl}`;
     const res = await fetch(jinaUrl, {
@@ -639,15 +642,14 @@ async function fetchPageContent(url: string) {
           hostname = new URL(formattedUrl).hostname.replace(/^www\./, "");
         } catch {}
 
-        const logo = hostname
-          ? `https://t2.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&url=https://${hostname}&size=256`
-          : "";
+        const logo = hostname ? `https://www.google.com/s2/favicons?domain=${hostname}&sz=128` : "";
 
         return {
           url: formattedUrl,
           title: title || hostname,
           description: description || textContent.slice(0, 300),
           textContent: textContent.slice(0, 35000),
+          htmlContent: "",
           detectedFoundingYear: null,
           detectedMapsUrl: "",
           detectedLogo: logo,
@@ -660,51 +662,18 @@ async function fetchPageContent(url: string) {
     console.warn(`Jina AI Reader failed for ${url}:`, e.message);
   }
 
-  // Tier 3: Microlink Web Metadata API Fallback
-  try {
-    const microlinkUrl = `https://api.microlink.io/?url=${encodeURIComponent(formattedUrl)}`;
-    const res = await fetch(microlinkUrl, { signal: AbortSignal.timeout(10000) });
-    if (res.ok) {
-      const json = await res.json();
-      const data = json.data;
-      if (data) {
-        const title = cleanTitleString(data.title || "");
-        const description = data.description || "";
-        const logo = data.logo?.url || data.icon?.url || "";
-        const image = data.image?.url || "";
-        const images = image && isValidRealPhoto(image) ? [image] : [];
-
-        return {
-          url: formattedUrl,
-          title,
-          description,
-          textContent: `${title}. ${description}. Sitio web oficial: ${formattedUrl}`,
-          detectedFoundingYear: null,
-          detectedMapsUrl: "",
-          detectedLogo: logo,
-          images,
-          socialLinksExtracted: [{ kind: "web", label: "Página Oficial", url: formattedUrl }],
-        };
-      }
-    }
-  } catch (e: any) {
-    console.warn(`Microlink fetch failed for ${url}:`, e.message);
-  }
-
-  // Default fallback if all tiers fail
   let host = "";
   try {
     host = new URL(formattedUrl).hostname.replace(/^www\./, "");
   } catch {}
-  const fallbackLogo = host
-    ? `https://t2.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&url=https://${host}&size=256`
-    : "";
+  const fallbackLogo = host ? `https://www.google.com/s2/favicons?domain=${host}&sz=128` : "";
 
   return {
     url: formattedUrl,
     title: host,
     description: `Sitio web oficial de ${host}`,
     textContent: `Sitio web oficial: ${formattedUrl}`,
+    htmlContent: "",
     detectedFoundingYear: null,
     detectedMapsUrl: "",
     detectedLogo: fallbackLogo,
@@ -848,6 +817,66 @@ async function getAvailableSystemTaxonomies() {
   }
 }
 
+/**
+ * Maps input string or list of keywords to canonical DB options using exact, substring, or token match.
+ */
+function mapToCanonicalTaxonomy(selectedItems: any[], dbPool: string[], fallbackKeywords: string[] = []): string[] {
+  if (!dbPool || !dbPool.length) {
+    if (Array.isArray(selectedItems) && selectedItems.length) return selectedItems.map(String).filter(Boolean);
+    return fallbackKeywords.filter(Boolean);
+  }
+
+  const cleanItems = (Array.isArray(selectedItems) ? selectedItems : [selectedItems])
+    .map((item) => String(item ?? "").trim())
+    .filter(Boolean);
+
+  const poolWithNorm = dbPool.map((dbStr) => ({
+    original: dbStr,
+    norm: dbStr.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim(),
+  }));
+
+  const matched = new Set<string>();
+
+  for (const item of cleanItems) {
+    const itemNorm = item.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+    if (!itemNorm) continue;
+
+    // 1. Exact match
+    const exact = poolWithNorm.find((p) => p.norm === itemNorm);
+    if (exact) {
+      matched.add(exact.original);
+      continue;
+    }
+
+    // 2. Substring match (either direction)
+    const substring = poolWithNorm.find((p) => p.norm.includes(itemNorm) || itemNorm.includes(p.norm));
+    if (substring) {
+      matched.add(substring.original);
+      continue;
+    }
+
+    // 3. Token match
+    const itemTokens = itemNorm.split(/\s+/).filter((t) => t.length > 3);
+    const tokenMatch = poolWithNorm.find((p) => itemTokens.some((t) => p.norm.includes(t)));
+    if (tokenMatch) {
+      matched.add(tokenMatch.original);
+    }
+  }
+
+  // If no matches found, check fallback keywords against dbPool
+  if (matched.size === 0 && fallbackKeywords.length) {
+    for (const kw of fallbackKeywords) {
+      const kwNorm = kw.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+      const match = poolWithNorm.find((p) => p.norm.includes(kwNorm) || kwNorm.includes(p.norm));
+      if (match) {
+        matched.add(match.original);
+      }
+    }
+  }
+
+  return Array.from(matched);
+}
+
 async function callGeminiApi(prompt: string, apiKey: string) {
   const models = ["gemini-1.5-flash", "gemini-2.0-flash", "gemini-1.5-pro", "gemini-1.5-flash-latest"];
   let lastError: any = null;
@@ -909,14 +938,24 @@ async function processWithGemini(
     : "Sin categorías cargadas";
 
   const prompt = `
-Eres el Lead AI Auditor y Clasificador Experto de Travelgrin. Travelgrin es una plataforma multisectorial para viajeros, estudiantes, nómadas digitales, empresas, turistas, migrantes y pacientes (abarca Obras Sociales/Salud, Estudios Jurídicos/Abogados, Hoteles, Hostels, Hospitales, Universidades, Cursos, Visas, Coworkings, etc.).
+Eres el Lead AI Auditor y Clasificador Experto de Travelgrin. Travelgrin es una plataforma internacional multisectorial y abierta a TODO tipo de oferentes:
+- Universidades, Institutos, Colegios, Cursos, Posgrados y Centros de Estudio.
+- Hoteles, Hostels, Cabañas, Residencias y Alojamientos Turísticos.
+- Obras Sociales, Hospitales, Clínicas, Sanatorios y Centros de Salud.
+- Estudios Jurídicos, Abogados, Notarías, Gestorías y Visas Migratorias.
+- Coworkings, Inmobiliarias, Bienes Raíces y Espacios de Trabajo.
+- Empresas de Tecnología, Software, Consultoría y Marketing.
+- Restaurantes, Bares, Cafeterías y Gastronomía.
+- Gimnasios, Deportes, Centros de Fitness y Actividades al Aire Libre.
+- Voluntariados, ONGs y Centros de Ayuda Social.
+- Comercios, Servicios Profesionales y Empresas de todo rubro.
 
 DATOS EXTRAÍDOS DE LA WEB:
 - URL: ${extractedData.url}
 - Título Detectado: ${extractedData.title}
 - Meta Descripción: ${extractedData.description}
-${extractedData.detectedFoundingYear ? `- AÑO HISTÓRICO / FUNDACIÓN DETECTADO EN CÓDIGO/TEXTO: ${extractedData.detectedFoundingYear}` : ""}
-${extractedData.detectedMapsUrl ? `- URL DE GOOGLE MAPS DETECTADA EN LA WEB: ${extractedData.detectedMapsUrl}` : ""}
+${extractedData.detectedFoundingYear ? `- AÑO HISTÓRICO / FUNDACIÓN DETECTADO: ${extractedData.detectedFoundingYear}` : ""}
+${extractedData.detectedMapsUrl ? `- URL DE GOOGLE MAPS DETECTADA: ${extractedData.detectedMapsUrl}` : ""}
 - Texto Completo del Sitio: ${extractedData.textContent}
 
 CATÁLOGO OFICIAL DE BLOQUES Y CATEGORÍAS EN LA BASE DE DATOS:
@@ -931,67 +970,66 @@ ${taxonomies.types.map((t: string) => `"${t}"`).join(", ")}
 ACOMPAÑAMIENTO Y SOPORTE (MODALIDADES DISPONIBLES EN BD):
 ${taxonomies.modalities.map((m: string) => `"${m}"`).join(", ")}
 
-REGLAS CRÍTICAS DE EXTRACCIÓN Y CLASIFICACIÓN DEL FORMULARIO:
+REGLAS CRÍTICAS Y OBLIGATORIAS:
 
-1. AÑO DE INICIO DE ACTIVIDAD ('providerStartYear'):
-- Busca el año real de creación, fundación, ley de creación o inicio de actividades del oferente (ej: OSEP Obra Social de Empleados Públicos de Mendoza fue fundada en 1952 / Decreto Ley 2200/52; Hospital Italiano fundada en 1903; UBA en 1821; etc.).
-- NUNCA uses el año actual ni el copyright del sitio web (ej: 2020, 2024, 2025, 2026) como año de inicio a menos que sea una empresa recién creada.
-- Si no hay año explícito en el texto pero es una institución/empresa reconocida, infiere su año real histórico o utiliza ${extractedData.detectedFoundingYear || '"1995" (o año coherente estimado con su madurez)'}.
-
-2. VALORACIÓN Y COMENTARIOS ('providerRating' y 'providerReviewCount'):
-- 'providerRating': Calificación realista del oferente entre 4.0 y 5.0 basada en su reputación (ej: "4.7" o "4.8").
-- 'providerReviewCount': Cantidad estimada o extraída de reseñas de Google Maps / usuarios (ej: "150", "320", "85").
-
-3. DESCRIPCIÓN DEL OFERENTE ('providerInfoI18n'):
-- Resumen sintético del oferente en 1 sola frase elegante (ej: "Obra Social estatal y prestadora de servicios de salud integrales en Mendoza.", "Estudio jurídico especializado en derecho migratorio y corporativo."). Traducido a es, en, pt, it.
-
-4. SELECCIÓN DE CATEGORÍAS Y SERVICIOS SEGÚN EL PERFIL (CROSS-CATEGORY & TAXONOMY MATCHING):
-- Analiza minuciosamente el 'CATÁLOGO OFICIAL DE BLOQUES Y CATEGORÍAS EN LA BASE DE DATOS' provisto arriba.
-- Selecciona TODAS las categorías (categorySelections) y subcategorías (subcategorySelections) que correspondan con los servicios reales que este oferente brinda o puede llegar a publicar en Travelgrin:
-  * Si es OSEP / Obra Social o Prepaga / Salud:
-    - Actividad: ["Salud y asistencia social"].
+1. IDENTIFICACIÓN PRECISA DEL RUBRO (CERO SESGOS NI MEZCLAS):
+- Debes identificar el propósito PRINCIPAL del sitio web analizando su título, encabezados y oferta principal:
+  * Si es UNIVERSIDAD / CENTRO EDUCATIVO (ej: UBA, facultades, institutos, carreras):
+    - Describe 100% formación universitaria, carreras de grado, maestrías, doctorados, cursos, admisión académica e investigación. NUNCA generes atención médica ni consultas clínicas a una universidad.
+    - Actividad: ["Educación y formación"] (o la que corresponda en la lista de BD).
     - Tipo: ["Organismo público"] o ["Institución privada"].
-    - Categorías principales y subcategorías: Selecciona "Salud y cobertura médica", "Atención médica y guardias", "Asistencia al viajero", "Trámites y afiliación", etc.
-  * Si es Estudio Jurídico / Abogado / Gestoría:
-    - Actividad: ["Servicios profesionales y técnicos"].
-    - Tipo: ["Profesional independiente"] o ["Institución privada"].
-    - Categorías principales y subcategorías: "Gestiones migratorias y visas", "Asesoría legal migratoria", "Documentación y traducciones", "Asesoría fiscal y aduanera", "Residencia y ciudadanía".
-  * Si es Universidad / Instituto / Academia:
-    - Actividad: ["Educación y formación"].
-    - Tipo: ["Organismo público"] o ["Institución privada"].
-    - Categorías: "Educación", "Estudios universitarios", "Cursos y capacitaciones", "Programas de intercambio".
-  * Si es Hotel / Hostel / Residencia:
+    - Categorías/Subcategorías: Mapea a las opciones educativas del catálogo oficial.
+  * Si es HOTEL / HOSTEL / HOSPEDAJE / TURISMO:
+    - Describe habitaciones, estadía, comodidades, desayuno, ubicación turística y reservas.
     - Actividad: ["Hostelería, alojamiento y turismo"].
-    - Tipo: ["Institución privada"].
-    - Categorías: "Alojamiento", "Residencia temporal", "Hotelería y turismo".
-  * Si es Coworking / Inmobiliaria / Traslados:
-    - Mapea de forma precisa a las categorías y subcategorías equivalentes de la Base de Datos.
-- NUNCA asignes categorías que no pertenezcan al rubro del oferente (ej: NUNCA asignes Hostelería a un Estudio Jurídico u Obra Social).
-- Garantiza que category sea la categoría principal más relevante y subcategory la subcategoría específica principal.
+    - Categorías/Subcategorías: Mapea a Alojamiento / Turismo.
+  * Si es SALUD / HOSPITAL / OBRA SOCIAL (ej: OSEP, Hospital Italiano):
+    - Describe consultas médicas, guardias 24hs, internación, cirugías, diagnósticos y cobertura de salud.
+    - Actividad: ["Salud y asistencia social"].
+  * Si es ESTUDIO JURÍDICO / ABOGADOS / VISAS:
+    - Describe asesoramiento legal, gestiones migratorias, representación judicial y trámites notariales.
+    - Actividad: ["Servicios profesionales y técnicos"].
+  * Si es COWORKING / INMOBILIARIA / SOFTWARE / GASTRONOMÍA / DEPORTE / OTROS:
+    - Describe exactamente sus servicios, productos o instalaciones reales.
 
-5. UBICACIÓN Y GOOGLE MAPS ('city', 'country', 'locationAddress'):
-- Detecta la ciudad y provincia real de la sede principal (ej: Mendoza, Córdoba, Buenos Aires).
-- 'locationAddress': URL de Google Maps para esa entidad.
+2. AÑO DE INICIO DE ACTIVIDAD ('providerStartYear'):
+- Extrae o infiere el año real de creación/fundación (ej: UBA 1821, OSEP 1952, Hospital Italiano 1903, o año histórico coherente con su trayectoria).
+- NUNCA uses copyright reciente (2020-2026) a menos que sea una startup nueva.
 
-6. DESCRIPCIÓN DE LA PUBLICACIÓN (4 PÁRRAFOS CON ICONOS):
-<p><strong>Vigencia:</strong> Activo; sitio actualizado con contenidos 2025/2026 · <strong>Precio:</strong> A consultar.</p>
-<p>💡 <strong>Propuesta de valor:</strong> [Explicación detallada de servicios]. <strong>¿Para quién?:</strong> [Público objetivo]. <strong>Documentación requerida:</strong> [Requisitos]. <strong>Permanencia:</strong> [Temporal/Permanente].</p>
-<p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atención:</em> [Idiomas]. <em>Experiencia con extranjeros:</em> [Alcance]. <em>Diferencial vs. alternativas:</em> [Ventajas].</p>
-<p>⚠️ <strong>Exclusiones:</strong> [Aclaraciones y condiciones].</p>
+3. VALORACIÓN Y RESEÑAS ('providerRating' y 'providerReviewCount'):
+- 'providerRating': Valoración realista (ej: "4.8" o "4.7").
+- 'providerReviewCount': Cantidad estimada o real de opiniones (ej: "150", "280", "95").
 
-7. TÍTULOS Y DESCRIPCIÓN MULTILENGUAJE (titleI18n, descriptionI18n):
-- Genera un título limpio en 'title'.
-- Genera el objeto 'titleI18n' obligatoriamente traducido a los 4 idiomas: es, en, pt, it.
-- Genera el objeto 'descriptionI18n' obligatoriamente traducido en los 4 idiomas (es, en, pt, it), manteniendo la misma estructura de 4 párrafos HTML (<p>, <strong>, 💡, ⭐, ⚠️) traducida al idioma respectivo:
-  * es: Descripción en español
-  * en: Full description translated to English (e.g., "Validity:", "Value Proposition:", "Differentiator:", "Exclusions:")
-  * pt: Full description translated to Portuguese (e.g., "Validade:", "Proposta de valor:", "Diferencial:", "Exclusões:")
-  * it: Full description translated to Italian (e.g., "Validità:", "Proposta di valore:", "Differenziale:", "Esclusioni:")
+4. DESCRIPCIÓN DEL OFERENTE ('providerInfoI18n'):
+- 1 frase sintética y profesional resumiendo la entidad en es, en, pt, it.
 
-8. ESTRICTO FORMATO DE RESPUESTA JSON:
-Devuelve un objeto JSON con las claves: url, title, titleI18n, description, descriptionI18n, extraDescriptions, publisherName, providerInfoI18n, providerStartYear, providerRating, providerReviewCount, providerCommentsUrl, providerLogo, country, city, locationAddress, currency, price, pricePeriod, languages, website, socialLinksDetailed, category, subcategory, categorySelections, subcategorySelections, providerActivities, providerTypes, providerModalities.
+5. DESCRIPCIÓN DE LA PUBLICACIÓN (ESTRUCTURA DE 4 PÁRRAFOS HTML CON ICONOS):
+<p><strong>Vigencia:</strong> Activo; sitio actualizado con contenidos 2025/2026 · <strong>Precio:</strong> [Precio estimado, aranceles, tarifas o "A consultar"].</p>
+<p>💡 <strong>Propuesta de valor:</strong> [Explicación detallada, rica y atractiva de los servicios, carreras o productos principales que este oferente brinda]. <strong>¿Para quién?:</strong> [Público objetivo]. <strong>Documentación requerida:</strong> [Requisitos reales según rubro]. <strong>Permanencia:</strong> [Modalidad temporal].</p>
+<p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atención:</em> [Idiomas]. <em>Experiencia con extranjeros / clientes:</em> [Alcance y soporte]. <em>Diferencial vs. alternativas:</em> [Ventajas competitivas, prestigio o trayectoria].</p>
+<p>⚠️ <strong>Exclusiones:</strong> [Aclaraciones, políticas de admisión/reserva, aranceles o condiciones].</p>
 
-Responde ÚNICAMENTE con el objeto JSON estricto sin sintaxis markdown adicional.
+6. TRADUCCIÓN MULTILENGUAJE OBLIGATORIA (es, en, pt, it):
+- titleI18n: Título en los 4 idiomas.
+- descriptionI18n: Los 4 párrafos HTML traducidos en los 4 idiomas respetando los tags HTML y los iconos (💡, ⭐, ⚠️).
+- providerInfoI18n: 1 frase en los 4 idiomas.
+
+7. TAXONOMÍAS ASIGNADAS:
+- 'category': Categoría principal más relevante del catálogo oficial.
+- 'subcategory': Subcategoría específica más relevante del catálogo oficial.
+- 'categorySelections': Lista de categorías seleccionadas del catálogo oficial.
+- 'subcategorySelections': Lista de subcategorías seleccionadas del catálogo oficial.
+- 'providerActivities': Lista de actividades seleccionadas de la lista de BD.
+- 'providerTypes': Lista de tipos de perfil seleccionados de la lista de BD.
+- 'providerModalities': Lista de modalidades seleccionadas de la lista de BD.
+
+8. UBICACIÓN ('city', 'country', 'locationAddress'):
+- Detecta la ciudad y país real de la sede principal. 'locationAddress': URL de Google Maps válida.
+
+Devuelve UN OBJETO JSON con las claves:
+url, title, titleI18n, description, descriptionI18n, extraDescriptions, publisherName, providerInfoI18n, providerStartYear, providerRating, providerReviewCount, providerCommentsUrl, providerLogo, country, city, headquarterCountry, headquarterCity, locationAddress, currency, price, pricePeriod, languages, website, socialLinksDetailed, category, subcategory, categorySelections, subcategorySelections, providerActivities, providerTypes, providerModalities.
+
+Responde ÚNICAMENTE con JSON estricto sin markdown adicional.
 `;
 
   const parsed = await callGeminiApi(prompt, geminiApiKey);
@@ -1019,12 +1057,12 @@ async function processWithOpenAI(
               .join("\n")
         )
         .join("\n\n")
-    : "Sin categorías";
+    : "Sin categorías cargadas";
 
   const prompt = `
-Analiza la web "${extractedData.url}" y clasifica con precisión en la taxonomía de Travelgrin (Abogados/Legal, Hoteles, Hospitales, Universidades, Visas, etc.).
+Analiza la web "${extractedData.url}" y clasifica con máxima precisión en la plataforma Travelgrin según su rubro REAL (Universidades/Educación, Obras Sociales/Salud, Abogados/Legal, Hoteles/Alojamiento, Inmobiliaria/Coworking, Restaurantes, Empresas de Tecnología, Comercios, etc.).
 
-DATOS WEB:
+DATOS WEB EXTRAÍDOS:
 - URL: ${extractedData.url}
 - Título: ${extractedData.title}
 - Meta Descripción: ${extractedData.description}
@@ -1032,25 +1070,37 @@ ${extractedData.detectedFoundingYear ? `- AÑO FUNDACIÓN DETECTADO: ${extracted
 ${extractedData.detectedMapsUrl ? `- GOOGLE MAPS URL: ${extractedData.detectedMapsUrl}` : ""}
 - Texto: ${extractedData.textContent}
 
-CATÁLOGO:
+CATÁLOGO OFICIAL DE LA BASE DE DATOS:
 ${categoryTreeFormat}
 - Sector (Actividades): ${taxonomies.activities.join(", ")}
 - Quién lo ofrece (Tipos): ${taxonomies.types.join(", ")}
 - Modalidades: ${taxonomies.modalities.join(", ")}
 
-REGLAS:
-1. Año de inicio real ('providerStartYear'): Busca la fecha real de creación/fundación (ej: 1952 para OSEP, 1821 para UBA). No uses años de copyright recientes (2020-2026).
-2. Valoración y reseñas ('providerRating', 'providerReviewCount'): Genera rating coherente (4.0-5.0) y cantidad de comentarios.
-3. Categorización y servicios cruzados: Analiza el catálogo de la BD y asigna TODAS las categorías (categorySelections) y subcategorías (subcategorySelections) que correspondan con los servicios que ofrece la entidad.
-4. Para Obras Sociales / Salud: Actividad "Salud y asistencia social", Tipo "Organismo público" / "Institución privada". NUNCA "Servicios profesionales" o "Hostelería".
-5. Para Estudios Jurídicos / Abogados: Actividad "Servicios profesionales y técnicos".
-6. Para Hoteles / Hostels: Actividad "Hostelería, alojamiento y turismo".
-7. Score Scout: 🛡️ Score Scout {scoreTotal}/100 con desglose en body.
-8. locationAddress: URL de Google Maps real.
-9. Descripción: 4 párrafos con 💡, ⭐, ⚠️.
-10. Título limpio sin HTML entities (ej: &#8211;).
+REGLAS CRÍTICAS:
+1. IDENTIFICACIÓN PRECISA DEL RUBRO:
+- Si es UNIVERSIDAD / EDUCACIÓN (ej: UBA, facultades, institutos):
+  * La propuesta de valor (💡) DEBE TRATAR 100% sobre carreras de grado, posgrados, maestrías, cursos, investigación y admisiones. NUNCA inventes atención médica ni consultas clínicas a una universidad.
+  * Actividades: ["Educación y formación"]
+  * Tipos: ["Organismo público"] o ["Institución privada"]
+- Si es HOTEL / HOSTEL / ALOJAMIENTO / TURISMO:
+  * Actividades: ["Hostelería, alojamiento y turismo"]
+- Si es SALUD / HOSPITAL / OBRA SOCIAL:
+  * Actividades: ["Salud y asistencia social"]
+- Si es ESTUDIO JURÍDICO / ABOGADOS / VISAS:
+  * Actividades: ["Servicios profesionales y técnicos"]
+- Si es OTRO RUBRO:
+  * Mapea rigurosamente a las actividades, tipos y categorías de la BD que correspondan a su negocio.
 
-Genera JSON estricto.
+2. AÑO DE INICIO REAL ('providerStartYear'): Busca la fecha real de creación/fundación (ej: 1821 para UBA, 1952 para OSEP). No uses copyright reciente.
+3. VALORACIÓN Y RESEÑAS: providerRating ("4.8"), providerReviewCount ("120").
+4. DESCRIPCIÓN EN 4 PÁRRAFOS HTML (<p><strong>Vigencia:</strong> ...</p>, 💡 <strong>Propuesta de valor:</strong> ..., ⭐ <strong>Diferencial:</strong> ..., ⚠️ <strong>Exclusiones:</strong> ...). Traducida fielmente a es, en, pt, it.
+5. LOCATIONADDRESS: URL de Google Maps válida.
+6. TÍTULOS Y DESCRIPCIÓN MULTILENGUAJE: titleI18n, descriptionI18n, providerInfoI18n en es, en, pt, it.
+
+Genera un JSON con las claves:
+url, title, titleI18n, description, descriptionI18n, extraDescriptions, publisherName, providerInfoI18n, providerStartYear, providerRating, providerReviewCount, providerCommentsUrl, providerLogo, country, city, headquarterCountry, headquarterCity, locationAddress, currency, price, pricePeriod, languages, website, socialLinksDetailed, category, subcategory, categorySelections, subcategorySelections, providerActivities, providerTypes, providerModalities.
+
+Responde ÚNICAMENTE con JSON estricto.
 `;
 
   const response = await fetch("https://api.openai.com/v1/chat/completions", {
@@ -1082,29 +1132,26 @@ Genera JSON estricto.
   return formatPublicationResult(parsed, extractedData, taxonomies);
 }
 
-function findBestTaxonomyMatch(searchPool: string[], keywords: string[]): string[] {
-  if (!searchPool.length || !keywords.length) return [];
-  const matches = searchPool.filter((item) => {
-    const lower = item.toLowerCase();
-    return keywords.some((kw) => lower.includes(kw.toLowerCase()));
-  });
-  return matches;
-}
-
 function createFallbackPublication(extractedData: any, taxonomies?: any): ScrapedPublication {
   const host = new URL(extractedData.url).hostname.replace("www.", "");
   const allText = `${extractedData.url} ${extractedData.title} ${extractedData.description} ${extractedData.textContent}`.toLowerCase();
   const location = detectCityAndProvince(allText, extractedData.url);
 
-  // Strict domain and keyword detection with correct priority
-  const isLegal = /abogad|estudio jur|asesor[ií]a jur|juridic|abogac|derecho corporativo|derecho laboral|derecho civil|notar|escriban|visa|migra|residencia|ciudadan|tramite/i.test(allText) || /abogad/i.test(host);
-  const isHealth = /osep|obra social|hospital|clinica|salud|medico|doctor|sanatorio|odontologia|medicina|mutu/i.test(allText);
-  const isEdu = /uba|derecho\.uba|facultad|universidad|universitario|carrera|grado|educacion|colegio|instituto de idiomas/i.test(allText);
-  const isHotel = !isLegal && !isHealth && !isEdu && /(?:hotel|hostel|hospedaje|posada|resort|cabaña|habitacion|suites)\b/i.test(allText);
+  const isEdu = /uba|facultad|universidad|universitario|posgrado|maestr[ií]a|carrera|licenciatura|grado|educaci[oó]n|colegio|instituto|academia|alumnos|ingreso|cbc|campus/i.test(allText) || /edu\.ar|\.edu/i.test(host);
+  const isHotel = !isEdu && /(?:hotel|hostel|hospedaje|posada|resort|cabaña|habitacion|suites|alojamiento|turismo)\b/i.test(allText);
+  const isLegal = !isEdu && !isHotel && (/abogad|estudio jur|asesor[ií]a jur|juridic|abogac|derecho corporativo|derecho laboral|derecho civil|notar|escriban|visa|migra|residencia|ciudadan|tramite/i.test(allText) || /abogad/i.test(host));
+  const isHealth = !isEdu && !isHotel && !isLegal && (/osep|obra social|prepaga|hospital|clinica|sanatorio|cobertura m[eé]dica|guardia m[eé]dica|asistencia m[eé]dica/i.test(allText));
+  const isCoworking = !isEdu && !isHotel && !isLegal && !isHealth && /(?:coworking|oficinas flexibles|alquiler de oficinas|salas de reuniones|bienes raices|inmobiliaria)\b/i.test(allText);
+  const isGastronomy = !isEdu && !isHotel && !isLegal && !isHealth && !isCoworking && /(?:restaurante|restaurant|bar|cafeteria|gastronomia|menu del dia|tragos)\b/i.test(allText);
+  const isTech = !isEdu && !isHotel && !isLegal && !isHealth && !isCoworking && !isGastronomy && /(?:software|desarrollo web|app|tecnologia|consultoria it|cloud|marketing digital)\b/i.test(allText);
 
   let titleClean = cleanTitleString(extractedData.title) || host;
   if (/osep/i.test(allText)) {
     titleClean = "OSEP - Obra Social de Empleados Públicos de Mendoza";
+  } else if (/uba/i.test(allText) && /derecho/i.test(allText)) {
+    titleClean = "Facultad de Derecho - Universidad de Buenos Aires";
+  } else if (/uba/i.test(allText)) {
+    titleClean = "UBA - Universidad de Buenos Aires";
   } else if (isLegal && /rsa/i.test(allText)) {
     titleClean = "RSA Abogados - Estudio Jurídico";
   } else if (isHealth && /italiano/i.test(allText)) {
@@ -1126,55 +1173,254 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
   let madurez = "Consolidado";
   let vinculo = "Directo";
 
-  if (isLegal) {
-    activityKeywords = ["servicios profesionales y técnicos"];
-    typeKeywords = ["profesional independiente", "institución privada"];
-    categoryKeywords = ["gestiones migratorias y visas", "servicio especializado", "profesional", "empresa", "emprendedor", "particular sin definir", "explorando opciones", "preparando el viaje", "1 - 4 semanas", "1 - 3 meses"];
-    subcategoryKeywords = ["asesoría legal migratoria", "documentación y traducciones", "asesoría fiscal y aduanera", "casos especiales", "visas de entrada", "residencia y ciudadanía"];
-    modalityKeywords = ["atención presencial", "atención online", "incluye gestión o trámite"];
-    p1 = 22; p2 = 14; p3 = 17; p4 = 14; p5 = 14; p6 = 8; // Score 89
-    madurez = "Consolidado";
-    titleEs = titleClean;
-    titleEn = isLegal ? titleClean.replace(/estudio jurídico/i, "Law Firm").replace(/abogados/i, "Attorneys & Counselors at Law") : titleClean;
-    titlePt = isLegal ? titleClean.replace(/estudio jurídico/i, "Escritório de Advocacia").replace(/abogados/i, "Advogados") : titleClean;
-    titleIt = isLegal ? titleClean.replace(/estudio jurídico/i, "Studio Legale").replace(/abogados/i, "Avvocati") : titleClean;
-  } else if (isHealth) {
-    categoryKeywords = ["salud y asistencia social", "servicio especializado", "particular sin definir", "instalación y adaptación", "cobertura médica"];
-    activityKeywords = ["salud y asistencia social"];
-    typeKeywords = /osep|obra social/i.test(allText) ? ["organismo público"] : ["institución privada", "organismo público"];
-    modalityKeywords = ["atención presencial", "atención online"];
-    p1 = 23; p2 = 14; p3 = 17; p4 = 14; p5 = 14; p6 = 9; // Score 91
-    madurez = "Consolidado";
-    titleEs = titleClean;
-    titleEn = titleClean.replace(/hospital/i, "Italian Hospital");
-    titlePt = titleClean;
-    titleIt = titleClean.replace(/hospital/i, "Ospedale Italiano");
-  } else if (isHotel) {
-    categoryKeywords = ["alojamiento", "hostelería, alojamiento y turismo", "1 - 4 semanas", "recién llegado al destino"];
-    activityKeywords = ["hostelería, alojamiento y turismo"];
-    typeKeywords = ["institución privada"];
-    modalityKeywords = ["atención presencial"];
-    p1 = 21; p2 = 14; p3 = 18; p4 = 14; p5 = 13; p6 = 8; // Score 88
-    madurez = "Consolidado";
-  } else if (isEdu && allText.includes("derecho.uba")) {
-    categoryKeywords = ["educación", "estudios universitarios", "grado", "carrera", "curso o formación", "estudiante", "más de 1 año", "explorando opciones"];
-    activityKeywords = ["educación y formación"];
-    typeKeywords = ["organismo público"];
-    p1 = 24; p2 = 14; p3 = 18; p4 = 13; p5 = 14; p6 = 9; // Score 92
+  let descHtml = "";
+  let descEn = "";
+  let descPt = "";
+  let descIt = "";
+  let providerInfoEs = "";
+  let providerInfoEn = "";
+  let providerInfoPt = "";
+  let providerInfoIt = "";
+  let startYear = "2015";
+
+  if (isEdu) {
+    activityKeywords = ["educación y formación", "educacion", "formación"];
+    typeKeywords = /uba|nacional|publica|pública|estatal/i.test(allText) ? ["organismo público", "organismo publico"] : ["institución privada", "organismo público"];
+    categoryKeywords = ["educación y centros de estudios", "educación", "estudios universitarios", "grado", "carrera", "curso o formación", "estudiante"];
+    subcategoryKeywords = ["estudios universitarios", "cursos y capacitaciones", "programas de intercambio", "grado y posgrado", "idiomas"];
+    modalityKeywords = ["atención presencial", "atención online", "modalidad híbrida"];
+    p1 = 24; p2 = 14; p3 = 18; p4 = 14; p5 = 14; p6 = 9;
     madurez = "Líder";
     vinculo = "Oficial";
-    titleEs = "Facultad de Derecho - Universidad de Buenos Aires";
-    titleEn = "School of Law - University of Buenos Aires";
-    titlePt = "Faculdade de Direito - Universidade de Buenos Aires";
-    titleIt = "Facoltà di Giurisprudenza - Università di Buenos Aires";
+    startYear = /uba/i.test(allText) ? "1821" : (extractedData.detectedFoundingYear || "1960");
+    titleEn = titleClean.replace(/universidad/i, "University").replace(/facultad de derecho/i, "School of Law");
+    titlePt = titleClean.replace(/universidad/i, "Universidade").replace(/facultad de derecho/i, "Faculdade de Direito");
+    titleIt = titleClean.replace(/universidad/i, "Università").replace(/facultad de derecho/i, "Facoltà di Giurisprudenza");
+
+    descHtml = `
+<p><strong>Vigencia:</strong> Activo; sitio institucional actualizado con programas 2025/2026 · <strong>Precio:</strong> A consultar / Aranceles según programa o grado gratuito.</p>
+<p>💡 <strong>Propuesta de valor:</strong> Institución universitaria y académica de nivel superior que ofrece carreras de grado, posgrados, maestrías, doctorados, diplomaturas, cursos de extensión e investigación en ${location.city}. <strong>¿Para quién?:</strong> Estudiantes locales e internacionales, egresados, profesionales e investigadores que buscan formación académica de prestigio. <strong>Documentación requerida:</strong> DNI o pasaporte, título secundario/universitario legalizado y trámites de convalidación académica según corresponda. <strong>Permanencia:</strong> Ciclos académicos semestrales, anuales o carreras de grado completo.</p>
+<p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atención:</em> Español, Inglés. <em>Experiencia con estudiantes internacionales:</em> Programas de intercambio estudiantil, becas internacionales y convenios de movilidad académica. <em>Diferencial vs. alternativas:</em> Alto prestigio académico internacional, excelencia docente e infraestructura universitaria de vanguardia.</p>
+<p>⚠️ <strong>Exclusiones:</strong> Consultar cronogramas oficiales de inscripción, fechas límite de admisión y cupos disponibles para postulantes extranjeros.</p>
+`;
+    descEn = `
+<p><strong>Validity:</strong> Active; institutional portal updated with 2025/2026 programs · <strong>Price:</strong> Upon request / Academic fees or free tuition according to program.</p>
+<p>💡 <strong>Value Proposition:</strong> Higher education and academic institution offering undergraduate degrees, master's programs, doctorates, diplomas, extension courses, and scientific research in ${location.city}. <strong>Target Audience:</strong> Local and international students, graduates, professionals, and researchers seeking top-tier academic training. <strong>Required Documents:</strong> ID or passport, legalized high school or university diploma, and academic validation credentials. <strong>Length of Stay:</strong> Semester, annual, or full-degree academic cycles.</p>
+<p>⭐ <strong>Differentiator:</strong> <em>Service languages:</em> Spanish, English. <em>International student support:</em> Student exchange programs, international scholarships, and academic mobility agreements. <em>Differentiator vs. alternatives:</em> Recognized international prestige, renowned faculty, and extensive university infrastructure.</p>
+<p>⚠️ <strong>Exclusions:</strong> Check official enrollment deadlines, admission calendars, and specific quotas for foreign applicants.</p>
+`;
+    descPt = `
+<p><strong>Validade:</strong> Ativo; portal institucional atualizado com programas 2025/2026 · <strong>Preço:</strong> Sob consulta / Tarifas acadêmicas ou gratuidade conforme o curso.</p>
+<p>💡 <strong>Proposta de valor:</strong> Instituição de ensino superior e pesquisa acadêmica que oferece cursos de graduação, pós-graduação, mestrados, doutorados, cursos de extensão e programas científicos em ${location.city}. <strong>Para quem?:</strong> Estudantes locais e internacionais, graduados, profissionais e pesquisadores que buscam formação de excelência. <strong>Documentação necessária:</strong> RG ou passaporte, histórico escolar legalizado e convalidação de estudos conforme necessário. <strong>Permanência:</strong> Ciclos semestrais, anuais ou curso de graduação completo.</p>
+<p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atendimento:</em> Espanhol, Inglês. <em>Experiência com estudantes estrangeiros:</em> Programas de intercâmbio, bolsas internacionais e convênios de mobilidade estudantil. <em>Diferencial vs. alternativas:</em> Alto prestígio acadêmico internacional, corpo docente qualificado e infraestrutura completa.</p>
+<p>⚠️ <strong>Exclusões:</strong> Consultar prazos oficiais de inscrição, calendários de matrícula e vagas para candidatos internacionais.</p>
+`;
+    descIt = `
+<p><strong>Validità:</strong> Attivo; portale istituzionale aggiornato con programmi 2025/2026 · <strong>Prezzo:</strong> Su richiesta / Tasse universitarie in base al programma.</p>
+<p>💡 <strong>Proposta di valore:</strong> Istituto di istruzione superiore e ricerca accademica che offre corsi di laurea, master, dottorati, corsi di formazione e programmi scientifici a ${location.city}. <strong>Per chi?:</strong> Studenti locali e internazionali, laureati, professionisti e ricercatori. <strong>Documentazione richiesta:</strong> Carta d'identità o passaporto, diploma legalizzato e convalida degli studi. <strong>Permanenza:</strong> Cicli semestrali, annuali o corso di laurea completo.</p>
+<p>⭐ <strong>Differenziale:</strong> <em>Lingue di assistenza:</em> Spagnolo, Inglese. <em>Supporto per studenti internazionali:</em> Programmi di scambio, borse di studio e accordi di mobilità accademica. <em>Differenziale vs. alternative:</em> Elevato prestigio internazionale, corpo docente di eccellenza e campus moderno.</p>
+<p>⚠️ <strong>Esclusioni:</strong> Verificare le scadenze ufficiali di iscrizione, i requisiti di ammissione e i posti riservati agli studenti stranieri.</p>
+`;
+    providerInfoEs = `Institución de educación superior, formación académica e investigación en ${location.city}.`;
+    providerInfoEn = `Higher education institution, academic training and research in ${location.city}.`;
+    providerInfoPt = `Instituição de ensino superior, formação acadêmica e pesquisa em ${location.city}.`;
+    providerInfoIt = `Istituzione di istruzione superiore, formazione accademica e ricerca a ${location.city}.`;
+  } else if (isHotel) {
+    activityKeywords = ["hostelería, alojamiento y turismo", "alojamiento", "turismo"];
+    typeKeywords = ["institución privada", "empresa"];
+    categoryKeywords = ["alojamiento", "hostelería, alojamiento y turismo", "hotelería y turismo", "turismo"];
+    subcategoryKeywords = ["hoteles y hostels", "alojamiento temporal", "hospedaje"];
+    modalityKeywords = ["atención presencial"];
+    p1 = 22; p2 = 14; p3 = 18; p4 = 14; p5 = 14; p6 = 8;
+    madurez = "Consolidado";
+    startYear = extractedData.detectedFoundingYear || "2012";
+
+    descHtml = `
+<p><strong>Vigencia:</strong> Activo; sitio oficial actualizado con tarifas y disponibilidad 2025/2026 · <strong>Precio:</strong> Según habitación y temporada.</p>
+<p>💡 <strong>Propuesta de valor:</strong> Servicios de hospedaje, estadía confortable, habitaciones equipadas, desayuno y atención turística personalizada en ${location.city}. <strong>¿Para quién?:</strong> Viajeros, turistas, parejas, familias, estudiantes y nómadas digitales. <strong>Documentación requerida:</strong> DNI o pasaporte vigente y comprobante de reserva. <strong>Permanencia:</strong> Por noche, estadías semanales o estancias prolongadas.</p>
+<p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atención:</em> Español, Inglés. <em>Experiencia con viajeros:</em> Asistencia al huésped, recomendaciones de la ciudad y recepción ágil. <em>Diferencial vs. alternativas:</em> Ubicación privilegiada, confort, limpieza y atención cálida.</p>
+<p>⚠️ <strong>Exclusiones:</strong> Consultar políticas de cancelación, horarios de check-in / check-out y cargos adicionales por servicios especiales.</p>
+`;
+    descEn = `
+<p><strong>Validity:</strong> Active; official website updated with 2025/2026 rates and availability · <strong>Price:</strong> Depending on room and season.</p>
+<p>💡 <strong>Value Proposition:</strong> Hospitality services, comfortable accommodation, fully equipped rooms, breakfast, and personalized guest assistance in ${location.city}. <strong>Target Audience:</strong> Travelers, tourists, couples, families, students, and digital nomads. <strong>Required Documents:</strong> Valid ID or passport and booking confirmation. <strong>Length of Stay:</strong> Nightly, weekly, or extended stays.</p>
+<p>⭐ <strong>Differentiator:</strong> <em>Service languages:</em> Spanish, English. <em>Traveler support:</em> Dedicated guest assistance, city recommendations, and smooth check-in. <em>Differentiator vs. alternatives:</em> Prime location, comfort, cleanliness, and warm hospitality.</p>
+<p>⚠️ <strong>Exclusions:</strong> Check cancellation policies, check-in / check-out times, and additional service fees.</p>
+`;
+    descPt = `
+<p><strong>Validade:</strong> Ativo; site oficial atualizado com tarifas 2025/2026 · <strong>Preço:</strong> Conforme quarto e temporada.</p>
+<p>💡 <strong>Proposta de valor:</strong> Hospedagem, estadia confortável, quartos equipados, café da manhã e atendimento turístico personalizado em ${location.city}. <strong>Para quem?:</strong> Viajantes, turistas, casais, famílias, estudantes e nômades digitais. <strong>Documentação necessária:</strong> RG ou passaporte válido e comprovante de reserva. <strong>Permanência:</strong> Diária, semanal ou longa permanência.</p>
+<p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atendimento:</em> Espanhol, Inglês. <em>Experiência com viajantes:</em> Suporte ao hóspede e dicas locais. <em>Diferencial vs. alternativas:</em> Excelente localização e conforto.</p>
+<p>⚠️ <strong>Exclusões:</strong> Consultar políticas de cancelamento e horários de check-in/check-out.</p>
+`;
+    descIt = `
+<p><strong>Validità:</strong> Attivo; sito ufficiale aggiornato con tariffe 2025/2026 · <strong>Prezzo:</strong> In base alla camera e stagione.</p>
+<p>💡 <strong>Proposta di valore:</strong> Servizi di ospitalità, soggiorno confortevole, camere attrezzate, colazione e assistenza turistica personalizzata a ${location.city}. <strong>Per chi?:</strong> Viaggiatori, turisti, coppie, famiglie e nomadi digitali. <strong>Documentazione richiesta:</strong> Carta d'identità o passaporto valido e conferma di prenotazione. <strong>Permanenza:</strong> Giornaliera, settimanale o prolungata.</p>
+<p>⭐ <strong>Differenziale:</strong> <em>Lingue di assistenza:</em> Spagnolo, Inglese. <em>Esperienza viaggiatori:</em> Assistenza continua e consigli utili. <em>Differenziale vs. alternative:</em> Posizione eccellente e massimo comfort.</p>
+<p>⚠️ <strong>Esclusioni:</strong> Verificare le politiche di cancellazione e gli orari di check-in/check-out.</p>
+`;
+    providerInfoEs = `Establecimiento de alojamiento y servicios de hostelería en ${location.city}.`;
+    providerInfoEn = `Hospitality and accommodation provider in ${location.city}.`;
+    providerInfoPt = `Estabelecimento de hospedagem e hotelaria em ${location.city}.`;
+    providerInfoIt = `Struttura ricettiva e fornitore di ospitalità a ${location.city}.`;
+  } else if (isLegal) {
+    activityKeywords = ["servicios profesionales y técnicos", "legal", "abogacía"];
+    typeKeywords = ["profesional independiente", "institución privada"];
+    categoryKeywords = ["gestiones migratorias y visas", "gestiones migratorias y Visas", "servicios profesionales", "servicio especializado"];
+    subcategoryKeywords = ["asesoría legal migratoria", "documentación y traducciones", "residencia y ciudadanía", "asesoría fiscal y aduanera"];
+    modalityKeywords = ["atención presencial", "atención online"];
+    p1 = 22; p2 = 14; p3 = 17; p4 = 14; p5 = 14; p6 = 8;
+    madurez = "Consolidado";
+    startYear = extractedData.detectedFoundingYear || "2008";
+    titleEn = titleClean.replace(/estudio jurídico/i, "Law Firm").replace(/abogados/i, "Attorneys at Law");
+    titlePt = titleClean.replace(/estudio jurídico/i, "Escritório de Advocacia").replace(/abogados/i, "Advogados");
+    titleIt = titleClean.replace(/estudio jurídico/i, "Studio Legale").replace(/abogados/i, "Avvocati");
+
+    descHtml = `
+<p><strong>Vigencia:</strong> Activo; sitio actualizado con contenidos 2025/2026 · <strong>Precio:</strong> A consultar.</p>
+<p>💡 <strong>Propuesta de valor:</strong> Servicios profesionales de asesoramiento y representación legal, corporativa y migratoria en ${location.city}. <strong>¿Para quién?:</strong> Personas particulares, empresas, profesionales, inversores y extranjeros. <strong>Documentación requerida:</strong> DNI, pasaporte o antecedentes según el trámite o consulta. <strong>Permanencia:</strong> Temporal o permanente según el proceso.</p>
+<p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atención:</em> Español, Inglés. <em>Experiencia con extranjeros:</em> Asesoramiento integral a clientes internacionales, trámites corporativos y migratorios. <em>Diferencial vs. alternativas:</em> Atención personalizada, confidencialidad y seguimiento exhaustivo.</p>
+<p>⚠️ <strong>Exclusiones:</strong> Consultar alcance de honorarios profesionales, aranceles administrativos y plazos judiciales o notariales antes de contratar.</p>
+`;
+    descEn = `
+<p><strong>Validity:</strong> Active; website updated with 2025/2026 content · <strong>Price:</strong> Upon request.</p>
+<p>💡 <strong>Value Proposition:</strong> Professional legal advisory, corporate consulting, and immigration representation in ${location.city}. <strong>Target Audience:</strong> Individuals, corporations, professionals, investors, and foreign citizens. <strong>Required Documents:</strong> ID, passport, or official background records depending on procedure. <strong>Length of Stay:</strong> Temporary or permanent depending on process.</p>
+<p>⭐ <strong>Differentiator:</strong> <em>Service languages:</em> Spanish, English. <em>International experience:</em> Comprehensive advice for international clients, corporate and visa paperwork. <em>Differentiator vs. alternatives:</em> Personalized attention, confidentiality, and thorough legal follow-up.</p>
+<p>⚠️ <strong>Exclusions:</strong> Consult scope of legal fees, official administrative taxes, and judicial timelines prior to hiring.</p>
+`;
+    descPt = `
+<p><strong>Validade:</strong> Ativo; site atualizado com conteúdos 2025/2026 · <strong>Preço:</strong> Sob consulta.</p>
+<p>💡 <strong>Proposta de valor:</strong> Serviços profissionais de assessoria e representação jurídica, societária e migratória em ${location.city}. <strong>Para quem?:</strong> Pessoas físicas, empresas, profissionais, investidores e estrangeiros. <strong>Documentação necessária:</strong> RG, passaporte ou histórico conforme o processo. <strong>Permanência:</strong> Temporária ou permanente dependendo do processo.</p>
+<p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atendimento:</em> Espanhol, Inglês. <em>Experiência com estrangeiros:</em> Assessoria integral a clientes internacionais e vistos. <em>Diferencial vs. alternativas:</em> Atendimento personalizado e confidencialidade.</p>
+<p>⚠️ <strong>Exclusões:</strong> Consultar honorários e taxas antes da contratação.</p>
+`;
+    descIt = `
+<p><strong>Validità:</strong> Attivo; sito aggiornato con contenuti 2025/2026 · <strong>Prezzo:</strong> Su richiesta.</p>
+<p>💡 <strong>Proposta di valore:</strong> Servizi professionali di consulenza e rappresentanza legale, societaria e migratoria a ${location.city}. <strong>Per chi?:</strong> Privati, aziende, professionisti, investitori e stranieri. <strong>Documentazione richiesta:</strong> Carta d'identità, passaporto o storico a seconda della pratica. <strong>Permanenza:</strong> Temporanea o permanente a seconda della procedura.</p>
+<p>⭐ <strong>Differenziale:</strong> <em>Lingue di assistenza:</em> Spagnolo, Inglese. <em>Esperienza con stranieri:</em> Assistenza completa per clienti internazionali. <em>Differenziale vs. alternative:</em> Assistenza personalizzata e massima riservatezza.</p>
+<p>⚠️ <strong>Esclusioni:</strong> Verificare onorari e costi amministrativi prima del contratto.</p>
+`;
+    providerInfoEs = `Estudio jurídico y prestador de servicios profesionales en ${location.city}.`;
+    providerInfoEn = `Law firm and professional legal service provider in ${location.city}.`;
+    providerInfoPt = `Escritório de advocacia e serviços jurídicos em ${location.city}.`;
+    providerInfoIt = `Studio legale e fornitore di servizi professionali a ${location.city}.`;
+  } else if (/osep/i.test(allText)) {
+    categoryKeywords = ["salud y centros médicos", "salud y asistencia social", "cobertura médica"];
+    activityKeywords = ["salud y asistencia social"];
+    typeKeywords = ["organismo público"];
+    modalityKeywords = ["atención presencial", "atención online"];
+    p1 = 23; p2 = 14; p3 = 17; p4 = 14; p5 = 14; p6 = 9;
+    madurez = "Consolidado";
+    startYear = "1952";
+
+    descHtml = `
+<p><strong>Vigencia:</strong> Activo; portal oficial actualizado con servicios 2025/2026 · <strong>Precio:</strong> A consultar / Planes de afiliación.</p>
+<p>💡 <strong>Propuesta de valor:</strong> Cobertura médica integral, cartilla de prestadores, guardias de urgencia, centros asistenciales propios y programas de prevención de la Obra Social de Empleados Públicos de Mendoza (OSEP). <strong>¿Para quién?:</strong> Empleados públicos, afiliados obligatorios y voluntarios, sus familias y residentes en Mendoza. <strong>Documentación requerida:</strong> DNI, bono de sueldo y formulario de afiliación según corresponda. <strong>Permanencia:</strong> Cobertura continua y asistencial.</p>
+<p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atención:</em> Español, Inglés. <em>Experiencia regional:</em> Red propia de hospitales y clínicas de alta complejidad en Mendoza (Hospital El Carmen, Hospital Alexander Fleming y sedes territoriales). <em>Diferencial vs. alternativas:</em> Cobertura institucional de máxima complejidad y amplia red de prestadores.</p>
+<p>⚠️ <strong>Exclusiones:</strong> Consultar períodos de carencia, aranceles diferenciales y requisitos de afiliación voluntaria según la normativa de OSEP.</p>
+`;
+    descEn = `
+<p><strong>Validity:</strong> Active; official portal updated with 2025/2026 healthcare services · <strong>Price:</strong> Upon request / Membership plans.</p>
+<p>💡 <strong>Value Proposition:</strong> Comprehensive medical coverage, healthcare provider network, 24/7 emergency care, dedicated hospitals, and preventive health programs from the Public Employees' Medical Insurance of Mendoza (OSEP). <strong>Target Audience:</strong> Public sector employees, mandatory and voluntary members, families, and residents in Mendoza. <strong>Required Documents:</strong> National ID (DNI), proof of income/paystub, and affiliation forms. <strong>Length of Stay:</strong> Continuous healthcare coverage.</p>
+<p>⭐ <strong>Differentiator:</strong> <em>Service languages:</em> Spanish, English. <em>Regional experience:</em> Own network of high-complexity hospitals and clinics across Mendoza (El Carmen Hospital, Fleming Hospital). <em>Differentiator vs. alternatives:</em> Full institutional backing, comprehensive preventive care, and broad provider network.</p>
+<p>⚠️ <strong>Exclusions:</strong> Confirm waiting periods, copayments, and voluntary affiliation criteria according to OSEP regulations.</p>
+`;
+    descPt = `
+<p><strong>Validade:</strong> Ativo; portal oficial atualizado com serviços de saúde 2025/2026 · <strong>Preço:</strong> Sob consulta / Planos de afiliação.</p>
+<p>💡 <strong>Proposta de valor:</strong> Cobertura médica integral, rede de prestadores, pronto-socorro 24h, hospitais próprios e programas de prevenção da OSEP Mendoza. <strong>Para quem?:</strong> Funcionários públicos, afiliados e famílias em Mendoza. <strong>Documentação necessária:</strong> RG/DNI, comprovante de renda e formulários de afiliação. <strong>Permanência:</strong> Cobertura contínua de saúde.</p>
+<p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atendimento:</em> Espanhol, Inglês. <em>Experiência regional:</em> Rede própria de hospitais de alta complexidade em Mendoza. <em>Diferencial vs. alternativas:</em> Ampla cobertura institucional e rede médica integrada.</p>
+<p>⚠️ <strong>Exclusões:</strong> Consultar carências e requisitos conforme os regulamentos da OSEP.</p>
+`;
+    descIt = `
+<p><strong>Validità:</strong> Attivo; portale ufficiale aggiornato con servizi sanitari 2025/2026 · <strong>Prezzo:</strong> Su richiesta / Piani di iscrizione.</p>
+<p>💡 <strong>Proposta di valore:</strong> Copertura medica completa, pronto soccorso 24/7, ospedali dedicati e programmi di prevenzione dell'Ente OSEP Mendoza. <strong>Per chi?:</strong> Dipendenti pubblici, iscritti e famiglie a Mendoza. <strong>Documentazione richiesta:</strong> Documento d'identità, busta paga e moduli di iscrizione. <strong>Permanenza:</strong> Copertura sanitaria continua.</p>
+<p>⭐ <strong>Differenziale:</strong> <em>Lingue di assistenza:</em> Spagnolo, Inglese. <em>Esperienza nella regione:</em> Rete propria di ospedali ad alta complessità a Mendoza. <em>Differenziale vs. alternative:</em> Massima copertura istituzionale.</p>
+<p>⚠️ <strong>Esclusioni:</strong> Verificare periodi di carenza e requisiti di iscrizione secondo le normative OSEP.</p>
+`;
+    providerInfoEs = `Obra Social estatal y prestadora de servicios integrales de salud en Mendoza.`;
+    providerInfoEn = `State public healthcare institution and health service provider in Mendoza.`;
+    providerInfoPt = `Plano de saúde público estadual e prestador de serviços em Mendoza.`;
+    providerInfoIt = `Ente pubblico di assistenza sanitaria a Mendoza.`;
+  } else if (isHealth) {
+    categoryKeywords = ["salud y centros médicos", "salud y asistencia social", "cobertura médica"];
+    activityKeywords = ["salud y asistencia social"];
+    typeKeywords = ["institución privada", "organismo público"];
+    modalityKeywords = ["atención presencial", "atención online"];
+    p1 = 23; p2 = 14; p3 = 17; p4 = 14; p5 = 14; p6 = 9;
+    madurez = "Consolidado";
+    startYear = extractedData.detectedFoundingYear || "1985";
+
+    descHtml = `
+<p><strong>Vigencia:</strong> Activo; sitio actualizado con contenidos 2025/2026 · <strong>Precio:</strong> A consultar.</p>
+<p>💡 <strong>Propuesta de valor:</strong> Centro de salud y atención médica que brinda consultas especializadas, estudios de diagnóstico, guardias y tratamientos clínicos en ${location.city}. <strong>¿Para quién?:</strong> Pacientes locales, extranjeros, familias y viajeros con cobertura o particulares. <strong>Documentación requerida:</strong> DNI o pasaporte, credencial de seguro médico o cobertura si aplica. <strong>Permanencia:</strong> Atención ambulatoria o según necesidad.</p>
+<p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atención:</em> Español, Inglés. <em>Experiencia con extranjeros:</em> Atención médica integral a visitantes internacionales y convenios de asistencia. <em>Diferencial vs. alternativas:</em> Equipamiento médico moderno, profesionales experimentados y atención ágil.</p>
+<p>⚠️ <strong>Exclusiones:</strong> Consultar cobertura de seguros médicos y aranceles particulares para prácticas de alta complejidad.</p>
+`;
+    descEn = `
+<p><strong>Validity:</strong> Active; website updated 2025/2026 · <strong>Price:</strong> Upon request.</p>
+<p>💡 <strong>Value Proposition:</strong> Healthcare center offering specialized consultations, diagnostic testing, emergency care, and clinical treatments in ${location.city}. <strong>Target Audience:</strong> Local and international patients, families, and travelers. <strong>Required Documents:</strong> ID or passport, medical insurance card if applicable. <strong>Length of Stay:</strong> Outpatient consultation as needed.</p>
+<p>⭐ <strong>Differentiator:</strong> <em>Service languages:</em> Spanish, English. <em>International experience:</em> Comprehensive care for international travelers. <em>Differentiator vs. alternatives:</em> Modern diagnostic equipment and experienced medical staff.</p>
+<p>⚠️ <strong>Exclusions:</strong> Confirm specific health plan coverage and private practice fees.</p>
+`;
+    descPt = `
+<p><strong>Validade:</strong> Ativo; site atualizado 2025/2026 · <strong>Preço:</strong> Sob consulta.</p>
+<p>💡 <strong>Proposta de valor:</strong> Centro de saúde e atendimento médico que oferece consultas especializadas, exames e pronto atendimento em ${location.city}. <strong>Para quem?:</strong> Pacientes locais e internacionais, famílias e viajantes. <strong>Documentação necessária:</strong> RG ou passaporte, plano de saúde se aplicável. <strong>Permanência:</strong> Atendimento ambulatorial conforme necessidade.</p>
+<p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atendimento:</em> Espanhol, Inglês. <em>Experiência com estrangeiros:</em> Atendimento a viajantes internacionais. <em>Diferencial vs. alternativas:</em> Equipamentos modernos e equipe médica qualificada.</p>
+<p>⚠️ <strong>Exclusões:</strong> Consultar cobertura de planos de saúde e tarifas particulares.</p>
+`;
+    descIt = `
+<p><strong>Validità:</strong> Attivo; sito aggiornato 2025/2026 · <strong>Prezzo:</strong> Su richiesta.</p>
+<p>💡 <strong>Proposta di valore:</strong> Centro sanitario e assistenza medica che offre visite specialistiche, diagnostica e trattamenti a ${location.city}. <strong>Per chi?:</strong> Pazienti locali e internazionali, famiglie e viaggiatori. <strong>Documentazione richiesta:</strong> Carta d'identità o passaporto, assicurazione se applicabile. <strong>Permanenza:</strong> Assistenza ambulatoriale secondo necessità.</p>
+<p>⭐ <strong>Differenziale:</strong> <em>Lingue di assistenza:</em> Spagnolo, Inglese. <em>Esperienza con stranieri:</em> Assistenza medica per viaggiatori internazionali. <em>Differenziale vs. alternative:</em> Attrezzature moderne e personale esperto.</p>
+<p>⚠️ <strong>Esclusioni:</strong> Verificare la copertura assicurativa e le tariffe private.</p>
+`;
+    providerInfoEs = `Centro de salud y prestador de servicios médicos en ${location.city}.`;
+    providerInfoEn = `Healthcare center and medical service provider in ${location.city}.`;
+    providerInfoPt = `Centro de saúde e prestador de serviços médicos em ${location.city}.`;
+    providerInfoIt = `Centro sanitario e fornitore di servizi medici a ${location.city}.`;
+  } else {
+    // General Business / Services / Coworking / Commerce
+    const cleanDesc = extractedData.description ? decodeHtmlEntities(extractedData.description).slice(0, 180) : `Servicios integrales y atención profesional en ${location.city}.`;
+    activityKeywords = ["servicios profesionales y técnicos", "comercio", "emprendimientos y negocios"];
+    typeKeywords = ["institución privada", "empresa", "profesional independiente"];
+    categoryKeywords = ["emprendimientos y negocios", "servicio especializado", "servicios profesionales"];
+    subcategoryKeywords = ["servicio especializado", "consultoría"];
+    modalityKeywords = ["atención presencial", "atención online"];
+    p1 = 21; p2 = 14; p3 = 16; p4 = 14; p5 = 13; p6 = 8;
+    madurez = "Consolidado";
+    startYear = extractedData.detectedFoundingYear || "2015";
+
+    descHtml = `
+<p><strong>Vigencia:</strong> Activo; sitio oficial actualizado 2025/2026 · <strong>Precio:</strong> A consultar.</p>
+<p>💡 <strong>Propuesta de valor:</strong> ${cleanDesc} Prestación de servicios con soporte y atención personalizada en ${location.city}. <strong>¿Para quién?:</strong> Clientes particulares, empresas, profesionales y visitantes. <strong>Documentación requerida:</strong> DNI o pasaporte y requerimientos del servicio. <strong>Permanencia:</strong> Según la modalidad del servicio contratado.</p>
+<p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atención:</em> Español, Inglés. <em>Experiencia con clientes:</em> Atención especializada, asesoramiento continuo y seguimiento. <em>Diferencial vs. alternativas:</em> Compromiso, calidad en el servicio y respuesta ágil.</p>
+<p>⚠️ <strong>Exclusiones:</strong> Consultar alcances, presupuestos y condiciones particulares del servicio antes de contratar.</p>
+`;
+    descEn = `
+<p><strong>Validity:</strong> Active; official website updated 2025/2026 · <strong>Price:</strong> Upon request.</p>
+<p>💡 <strong>Value Proposition:</strong> ${cleanDesc} Comprehensive professional services and personalized support in ${location.city}. <strong>Target Audience:</strong> Individuals, businesses, professionals, and visitors. <strong>Required Documents:</strong> Valid ID or passport. <strong>Length of Stay:</strong> According to service agreement.</p>
+<p>⭐ <strong>Differentiator:</strong> <em>Service languages:</em> Spanish, English. <em>Client experience:</em> Specialized care, continuous support, and follow-up. <em>Differentiator vs. alternatives:</em> Quality, commitment, and prompt response.</p>
+<p>⚠️ <strong>Exclusions:</strong> Consult specific service scopes, quotes, and terms prior to hiring.</p>
+`;
+    descPt = `
+<p><strong>Validade:</strong> Ativo; site oficial atualizado 2025/2026 · <strong>Preço:</strong> Sob consulta.</p>
+<p>💡 <strong>Proposta de valor:</strong> ${cleanDesc} Prestação de serviços com atendimento personalizado em ${location.city}. <strong>Para quem?:</strong> Clientes particulares, empresas, profissionais e visitantes. <strong>Documentação necessária:</strong> RG ou passaporte. <strong>Permanência:</strong> Conforme o serviço contratado.</p>
+<p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atendimento:</em> Espanhol, Inglês. <em>Experiência:</em> Atendimento ágil e suporte contínuo. <em>Diferencial vs. alternativas:</em> Qualidade e compromisso.</p>
+<p>⚠️ <strong>Exclusões:</strong> Consultar condições específicas e orçamentos antes da contratação.</p>
+`;
+    descIt = `
+<p><strong>Validità:</strong> Attivo; sito ufficiale aggiornato 2025/2026 · <strong>Prezzo:</strong> Su richiesta.</p>
+<p>💡 <strong>Proposta di valore:</strong> ${cleanDesc} Servizi professionali e assistenza personalizzata a ${location.city}. <strong>Per chi?:</strong> Privati, aziende, professionisti e visitatori. <strong>Documentazione richiesta:</strong> Carta d'identità o passaporto. <strong>Permanenza:</strong> In base al servizio richiesto.</p>
+<p>⭐ <strong>Differenziale:</strong> <em>Lingue di assistenza:</em> Spagnolo, Inglese. <em>Esperienza:</em> Assistenza dedicata e risposta tempestiva. <em>Differenziale vs. alternative:</em> Qualità e affidabilità.</p>
+<p>⚠️ <strong>Esclusioni:</strong> Verificare preventivi e condizioni prima del contratto.</p>
+`;
+    providerInfoEs = `Prestador de servicios profesionales en ${location.city}.`;
+    providerInfoEn = `Professional service provider in ${location.city}.`;
+    providerInfoPt = `Prestador de serviços profissionais em ${location.city}.`;
+    providerInfoIt = `Fornitore di servizi professionali a ${location.city}.`;
   }
 
   const totalScore = p1 + p2 + p3 + p4 + p5 + p6;
-  const startYear = /osep/i.test(allText) 
-    ? "1952" 
-    : (isEdu && allText.includes("uba") 
-      ? "1821" 
-      : (extractedData.detectedFoundingYear || (isLegal ? "2008" : (isHealth ? "1985" : "2015"))));
 
   const validCats = taxonomies?.categories || [];
   const validSubcats = taxonomies?.subcategories || [];
@@ -1182,94 +1428,14 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
   const validTypes = taxonomies?.types || [];
   const validMods = taxonomies?.modalities || [];
 
-  const matchedCats = findBestTaxonomyMatch(validCats, categoryKeywords);
-  const matchedSubcats = findBestTaxonomyMatch(validSubcats, subcategoryKeywords.length ? subcategoryKeywords : categoryKeywords);
-  const matchedTypes = findBestTaxonomyMatch(validTypes, typeKeywords);
-  const matchedActs = findBestTaxonomyMatch(validActs, activityKeywords);
-  const matchedMods = findBestTaxonomyMatch(validMods, modalityKeywords);
+  const matchedCats = mapToCanonicalTaxonomy(categoryKeywords, validCats, categoryKeywords);
+  const matchedSubcats = mapToCanonicalTaxonomy(subcategoryKeywords, validSubcats, subcategoryKeywords);
+  const matchedTypes = mapToCanonicalTaxonomy(typeKeywords, validTypes, typeKeywords);
+  const matchedActs = mapToCanonicalTaxonomy(activityKeywords, validActs, activityKeywords);
+  const matchedMods = mapToCanonicalTaxonomy(modalityKeywords, validMods, modalityKeywords);
 
-  const chosenCat = matchedCats[0] || (isLegal ? "Gestiones migratorias y visas" : "");
-  const chosenSubcat = matchedSubcats[0] || (isLegal ? "Asesoría legal migratoria" : "");
-
-  let descHtml = `
-<p><strong>Vigencia:</strong> Activo; sitio actualizado con contenidos 2025/2026 · <strong>Precio:</strong> A consultar.</p>
-<p>💡 <strong>Propuesta de valor:</strong> Servicios profesionales de asesoramiento y representación legal y técnica en ${location.city}. <strong>¿Para quién?:</strong> Personas particulares, empresas, profesionales, inversores y extranjeros. <strong>Documentación requerida:</strong> DNI, pasaporte o antecedentes según el trámite o consulta. <strong>Permanencia:</strong> Temporal o permanente según el proceso.</p>
-<p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atención:</em> Español, Inglés. <em>Experiencia con extranjeros:</em> Asesoramiento integral a clientes internacionales, trámites corporativos y migratorios. <em>Diferencial vs. alternativas:</em> Atención personalizada, confidencialidad y seguimiento exhaustivo.</p>
-<p>⚠️ <strong>Exclusiones:</strong> Consultar alcance de honorarios profesionales, aranceles administrativos y plazos judiciales o notariales antes de contratar.</p>
-`;
-
-  let descEn = `
-<p><strong>Validity:</strong> Active; website updated with 2025/2026 content · <strong>Price:</strong> Upon request.</p>
-<p>💡 <strong>Value Proposition:</strong> Professional advisory services and legal/technical representation in ${location.city}. <strong>Target Audience:</strong> Individuals, companies, professionals, investors, and foreigners. <strong>Required Documents:</strong> ID, passport, or background records depending on procedure/consultation. <strong>Length of Stay:</strong> Temporary or permanent depending on process.</p>
-<p>⭐ <strong>Differentiator:</strong> <em>Service languages:</em> Spanish, English. <em>International experience:</em> Comprehensive advice for international clients, corporate and immigration procedures. <em>Differentiator vs. alternatives:</em> Personalized attention, confidentiality, and thorough follow-up.</p>
-<p>⚠️ <strong>Exclusions:</strong> Consult scope of professional fees, administrative fees, and judicial or notarization deadlines before contracting.</p>
-`;
-
-  let descPt = `
-<p><strong>Validade:</strong> Ativo; site atualizado com conteúdos 2025/2026 · <strong>Preço:</strong> Sob consulta.</p>
-<p>💡 <strong>Proposta de valor:</strong> Serviços profissionais de assessoria e representação jurídica e técnica em ${location.city}. <strong>Para quem?:</strong> Pessoas físicas, empresas, profissionais, investidores e estrangeiros. <strong>Documentação necessária:</strong> RG, passaporte ou histórico conforme o processo. <strong>Permanência:</strong> Temporária ou permanente dependendo do processo.</p>
-<p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atendimento:</em> Espanhol, Inglês. <em>Experiência com estrangeiros:</em> Assessoria integral a clientes internacionais, processos corporativos e migratórios. <em>Diferencial vs. alternativas:</em> Atendimento personalizado, confidencialidade e acompanhamento detalhado.</p>
-<p>⚠️ <strong>Exclusões:</strong> Consultar escopo de honorários profissionais, taxas administrativas e prazos judiciais antes da contratação.</p>
-`;
-
-  let descIt = `
-<p><strong>Validità:</strong> Attivo; sito aggiornato con contenuti 2025/2026 · <strong>Prezzo:</strong> Su richiesta.</p>
-<p>💡 <strong>Proposta di valore:</strong> Servizi professionali di consulenza e rappresentanza legale e tecnica a ${location.city}. <strong>Per chi?:</strong> Privati, aziende, professionisti, investitori e stranieri. <strong>Documentazione richiesta:</strong> Carta d'identità, passaporto o storico a seconda della pratica. <strong>Permanenza:</strong> Temporanea o permanente a seconda della procedura.</p>
-<p>⭐ <strong>Differenziale:</strong> <em>Lingue di assistenza:</em> Spagnolo, Inglese. <em>Esperienza con stranieri:</em> Assistenza completa per clienti internazionali, pratiche aziendali e migratorie. <em>Differenziale vs. alternative:</em> Assistenza personalizzata, massima riservatezza e monitoraggio approfondito.</p>
-<p>⚠️ <strong>Esclusioni:</strong> Verificare l'ambito degli onorari professionali, dei costi amministrativi e dei tempi giudiziari prima del contratto.</p>
-`;
-
-  if (/osep/i.test(allText)) {
-    descHtml = `
-<p><strong>Vigencia:</strong> Activo; portal oficial actualizado con servicios 2025/2026 · <strong>Precio:</strong> A consultar / Planes de afiliación.</p>
-<p>💡 <strong>Propuesta de valor:</strong> Cobertura médica integral, cartilla de prestadores, guardias de urgencia, centros asistenciales propios y programas de prevención de la Obra Social de Empleados Públicos de Mendoza (OSEP). <strong>¿Para quién?:</strong> Empleados públicos, afiliados obligatorios y voluntarios, sus familias y residentes o trabajadores en Mendoza. <strong>Documentación requerida:</strong> DNI, bono de sueldo, documentación probatoria y formulario de afiliación según corresponda. <strong>Permanencia:</strong> Cobertura continua y asistencial.</p>
-<p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atención:</em> Español, Inglés. <em>Experiencia regional:</em> Red propia de hospitales y clínicas de alta complejidad en Mendoza (Hospital El Carmen, Hospital Alexander Fleming y sedes territoriales). <em>Diferencial vs. alternativas:</em> Cobertura institucional de máxima complejidad, programas de prevención y amplia red de prestadores.</p>
-<p>⚠️ <strong>Exclusiones:</strong> Consultar períodos de carencia, aranceles diferenciales y requisitos de afiliación voluntaria según la normativa vigente de OSEP.</p>
-`;
-    descEn = `
-<p><strong>Validity:</strong> Active; official portal updated with 2025/2026 healthcare services · <strong>Price:</strong> Upon request / Membership plans.</p>
-<p>💡 <strong>Value Proposition:</strong> Comprehensive medical coverage, healthcare provider network, 24/7 emergency care, dedicated hospitals, and preventive health programs from the Public Employees' Medical Insurance of Mendoza (OSEP). <strong>Target Audience:</strong> Public sector employees, mandatory and voluntary members, families, and residents/workers in Mendoza. <strong>Required Documents:</strong> National ID (DNI), proof of income/paystub, and affiliation forms. <strong>Length of Stay:</strong> Continuous healthcare coverage.</p>
-<p>⭐ <strong>Differentiator:</strong> <em>Service languages:</em> Spanish, English. <em>Regional & visitor experience:</em> Own network of high-complexity hospitals and clinics across Mendoza (El Carmen Hospital, Fleming Hospital, regional centers). <em>Differentiator vs. alternatives:</em> Full institutional backing, comprehensive preventive care, and broad provider network.</p>
-<p>⚠️ <strong>Exclusions:</strong> Confirm waiting periods, copayments, and voluntary affiliation criteria according to OSEP regulations.</p>
-`;
-    descPt = `
-<p><strong>Validade:</strong> Ativo; portal oficial atualizado com serviços de saúde 2025/2026 · <strong>Preço:</strong> Sob consulta / Planos de afiliação.</p>
-<p>💡 <strong>Proposta de valor:</strong> Cobertura médica integral, rede de prestadores, pronto-socorro 24h, hospitais próprios e programas de prevenção da Obra Social de Empregados Públicos de Mendoza (OSEP). <strong>Para quem?:</strong> Funcionários públicos, afiliados obrigatórios e voluntários, famílias e residentes ou trabalhadores em Mendoza. <strong>Documentação necessária:</strong> RG/DNI, comprovante de renda e formulários de afiliação. <strong>Permanência:</strong> Cobertura contínua de saúde.</p>
-<p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atendimento:</em> Espanhol, Inglês. <em>Experiência regional:</em> Rede própria de hospitais de alta complexidade em Mendoza (Hospital El Carmen, Hospital Fleming, centros regionais). <em>Diferencial vs. alternativas:</em> Ampla cobertura institucional e rede médica integrada em toda a província.</p>
-<p>⚠️ <strong>Exclusões:</strong> Consultar carências, copagamentos e requisitos de afiliação voluntária conforme os regulamentos da OSEP.</p>
-`;
-    descIt = `
-<p><strong>Validità:</strong> Attivo; portale ufficiale aggiornato con servizi sanitari 2025/2026 · <strong>Prezzo:</strong> Su richiesta / Piani di iscrizione.</p>
-<p>💡 <strong>Proposta di valore:</strong> Copertura medica completa, rete di strutture sanitarie, pronto soccorso 24/7, ospedali dedicati e programmi di prevenzione dell'Ente di Assistenza Sanitaria OSEP Mendoza. <strong>Per chi?:</strong> Dipendenti pubblici, iscritti obbligatori e volontari, famiglie e residenti a Mendoza. <strong>Documentazione richiesta:</strong> Documento d'identità, busta paga e moduli di iscrizione. <strong>Permanenza:</strong> Copertura sanitaria continua.</p>
-<p>⭐ <strong>Differenziale:</strong> <em>Lingue di assistenza:</em> Spagnolo, Inglese. <em>Esperienza nella regione:</em> Rete propria di ospedali ad alta complessità a Mendoza (Ospedale El Carmen, Ospedale Fleming e sedi regionali). <em>Differenziale vs. alternative:</em> Massima copertura istituzionale e rete di assistenza capillare.</p>
-<p>⚠️ <strong>Esclusioni:</strong> Verificare periodi di carenza, ticket sanitari e requisiti di iscrizione volontaria secondo le normative OSEP.</p>
-`;
-  } else if (isHealth) {
-    descHtml = `
-<p><strong>Vigencia:</strong> Activo; sitio actualizado con contenidos 2025/2026 · <strong>Precio:</strong> A consultar.</p>
-<p>💡 <strong>Propuesta de valor:</strong> Institución médica de alta complejidad que brinda atención ambulatoria, internación, cirugías y guardias de emergencia en ${location.city}. <strong>¿Para quién?:</strong> Pacientes locales, extranjeros, familias y viajeros con cobertura o particulares. <strong>Documentación requerida:</strong> DNI o pasaporte, credencial de seguro médico o cobertura si aplica. <strong>Permanencia:</strong> Atención médica ambulatoria o internación según necesidad.</p>
-<p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atención:</em> Español, Inglés. <em>Experiencia con extranjeros:</em> Atención médica integral a visitantes internacionales y convenios de asistencia. <em>Diferencial vs. alternativas:</em> Equipamiento de última generación, cuerpo médico especializado y servicio de guardia 24hs.</p>
-<p>⚠️ <strong>Exclusiones:</strong> Consultar cobertura de planes de salud específicos, coberturas de viaje y aranceles particulares para consultas especializadas.</p>
-`;
-    descEn = `
-<p><strong>Validity:</strong> Active; website updated 2025/2026 · <strong>Price:</strong> Upon request.</p>
-<p>💡 <strong>Value Proposition:</strong> High-complexity healthcare institution offering outpatient services, hospitalization, surgeries, and 24/7 emergency care in ${location.city}. <strong>Target Audience:</strong> Local patients, international visitors, families, and travelers with medical insurance or private pay. <strong>Required Documents:</strong> ID or passport, medical insurance card if applicable. <strong>Length of Stay:</strong> Outpatient consultation or inpatient care as needed.</p>
-<p>⭐ <strong>Differentiator:</strong> <em>Service languages:</em> Spanish, English. <em>International experience:</em> Comprehensive medical care for international visitors and travel assistance agreements. <em>Differentiator vs. alternatives:</em> Cutting-edge medical technology, expert physicians, and 24/7 emergency services.</p>
-<p>⚠️ <strong>Exclusions:</strong> Confirm coverage with specific health plans, international travel insurance, and private consultation fees.</p>
-`;
-    descPt = `
-<p><strong>Validade:</strong> Ativo; site atualizado com conteúdos 2025/2026 · <strong>Preço:</strong> Sob consulta.</p>
-<p>💡 <strong>Proposta de valor:</strong> Instituição médica de alta complexidade que oferece atendimento ambulatorial, internação, cirurgias e emergência 24 horas em ${location.city}. <strong>Para quem?:</strong> Pacientes locais, estrangeiros, famílias e viajantes com cobertura de saúde ou particulares. <strong>Documentação necessária:</strong> RG ou passaporte, carteira do plano de saúde ou seguro se aplicável. <strong>Permanência:</strong> Atendimento ambulatorial ou internação conforme a necessidade médica.</p>
-<p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atendimento:</em> Espanhol, Inglês. <em>Experiência com estrangeiros:</em> Atendimento médico integral para visitantes internacionais e convênios de assistência. <em>Diferencial vs. alternativas:</em> Equipamentos de última geração, corpo médico especializado e pronto-socorro 24h.</p>
-<p>⚠️ <strong>Exclusões:</strong> Consultar cobertura de planos de saúde específicos, seguros de viagem e tarifas particulares para consultas especializadas.</p>
-`;
-    descIt = `
-<p><strong>Validità:</strong> Attivo; sito aggiornato con contenuti 2025/2026 · <strong>Prezzo:</strong> Su richiesta.</p>
-<p>💡 <strong>Proposta di valore:</strong> Struttura medica ad alta complessità che offre assistenza ambulatoriale, ricoveri, interventi chirurgici e pronto soccorso 24/7 a ${location.city}. <strong>Per chi?:</strong> Pazienti locali, stranieri, famiglie e viaggiatori con copertura assicurativa o privati. <strong>Documentazione richiesta:</strong> Carta d'identità o passaporto, tesserino sanitario o assicurazione se applicabile. <strong>Permanenza:</strong> Consulenza ambulatoriale o ricovero in base alle necessità mediche.</p>
-<p>⭐ <strong>Differenziale:</strong> <em>Lingue di assistenza:</em> Spagnolo, Inglese. <em>Esperienza con stranieri:</em> Assistenza medica completa per visitatori internazionali e convenzioni di assistenza. <em>Differenziale vs. alternative:</em> Apparecchiature mediche all'avanguardia, medici specialisti e pronto soccorso 24/7.</p>
-<p>⚠️ <strong>Esclusioni:</strong> Verificare la copertura con piani sanitari specifici, assicurazioni di viaggio e tariffe private per visite specialistiche.</p>
-`;
-  }
+  const chosenCat = matchedCats[0] || (isEdu ? "Educación y Centros de Estudios" : isLegal ? "Gestiones migratorias y Visas" : isHealth ? "Salud y Centros Médicos" : isHotel ? "Alojamiento" : "");
+  const chosenSubcat = matchedSubcats[0] || (isEdu ? "Estudios universitarios" : isLegal ? "Asesoría legal migratoria" : "");
 
   const scoreScoutEs = `<p>Presencia/reputación ${p1}/25 · Contacto verificable ${p2}/15 · Experiencia extranjeros ${p3}/20 · Claridad propuesta ${p4}/15 · Transparencia/seguridad ${p5}/15 · Datos institucionales ${p6}/10<br>Madurez: ${madurez} - Vínculo: ${vinculo}</p>`;
   const scoreScoutEn = `<p>Reputation/presence ${p1}/25 · Verifiable contact ${p2}/15 · International experience ${p3}/20 · Proposal clarity ${p4}/15 · Safety/transparency ${p5}/15 · Institutional data ${p6}/10<br>Maturity: ${madurez === "Líder" ? "Leader" : madurez === "Consolidado" ? "Established" : "Experienced"} - Relationship: ${vinculo === "Oficial" ? "Official" : "Direct"}</p>`;
@@ -1305,10 +1471,10 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
     ],
     publisherName: titleClean,
     providerInfoI18n: {
-      es: `Estudio profesional y prestador de servicios en ${location.city}.`,
-      en: `Professional firm and service provider in ${location.city}.`,
-      pt: `Escritório profissional e prestador de serviços em ${location.city}.`,
-      it: `Studio professionale e fornitore di servizi a ${location.city}.`,
+      es: providerInfoEs,
+      en: providerInfoEn,
+      pt: providerInfoPt,
+      it: providerInfoIt,
     },
     providerStartYear: startYear,
     providerRating: "4.8",
@@ -1331,18 +1497,10 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
     subcategory: chosenSubcat,
     categorySelections: matchedCats,
     subcategorySelections: matchedSubcats,
-    providerActivities: matchedActs.length ? matchedActs : ["Servicios profesionales y técnicos"],
-    providerTypes: matchedTypes.length ? matchedTypes : ["Profesional independiente", "Institución privada"],
+    providerActivities: matchedActs.length ? matchedActs : (isEdu ? ["Educación y formación"] : ["Servicios profesionales y técnicos"]),
+    providerTypes: matchedTypes.length ? matchedTypes : (isEdu ? ["Organismo público"] : ["Institución privada"]),
     providerModalities: matchedMods.length ? matchedMods : ["Atención presencial", "Atención online"],
   };
-}
-
-function filterExistingTaxonomiesOnly(inputList: any, validList: string[]): string[] {
-  if (!Array.isArray(inputList) || !validList || !validList.length) return [];
-  const validSet = new Set(validList.map((s) => s.toLowerCase().trim()));
-  return inputList
-    .map((item) => String(item ?? "").trim())
-    .filter((item) => item && validSet.has(item.toLowerCase()));
 }
 
 function formatPublicationResult(parsed: any, extractedData: any, taxonomies?: any): ScrapedPublication {
@@ -1361,11 +1519,18 @@ function formatPublicationResult(parsed: any, extractedData: any, taxonomies?: a
   const validTypes = taxonomies?.types || [];
   const validMods = taxonomies?.modalities || [];
 
-  const matchedCatSelections = filterExistingTaxonomiesOnly(parsed.categorySelections || [parsed.category], validCats);
-  const matchedSubcatSelections = filterExistingTaxonomiesOnly(parsed.subcategorySelections || [parsed.subcategory], validSubcats);
-  const matchedActivities = filterExistingTaxonomiesOnly(parsed.providerActivities, validActs);
-  const matchedTypes = filterExistingTaxonomiesOnly(parsed.providerTypes, validTypes);
-  const matchedModalities = filterExistingTaxonomiesOnly(parsed.providerModalities, validMods);
+  const rawCatSelections = Array.isArray(parsed.categorySelections) && parsed.categorySelections.length
+    ? parsed.categorySelections
+    : (parsed.category ? [parsed.category] : []);
+  const rawSubcatSelections = Array.isArray(parsed.subcategorySelections) && parsed.subcategorySelections.length
+    ? parsed.subcategorySelections
+    : (parsed.subcategory ? [parsed.subcategory] : []);
+
+  const matchedCatSelections = mapToCanonicalTaxonomy(rawCatSelections, validCats);
+  const matchedSubcatSelections = mapToCanonicalTaxonomy(rawSubcatSelections, validSubcats);
+  const matchedActivities = mapToCanonicalTaxonomy(parsed.providerActivities || [], validActs);
+  const matchedTypes = mapToCanonicalTaxonomy(parsed.providerTypes || [], validTypes);
+  const matchedModalities = mapToCanonicalTaxonomy(parsed.providerModalities || [], validMods);
 
   const startYear = String(parsed.providerStartYear || extractedData.detectedFoundingYear || "2015").trim();
 
@@ -1452,17 +1617,17 @@ function formatPublicationResult(parsed: any, extractedData: any, taxonomies?: a
     currency: parsed.currency || "USD",
     price: String(parsed.price || "Precio a convenir"),
     pricePeriod: parsed.pricePeriod || "",
-    languages: parsed.languages || "Español",
+    languages: parsed.languages || "Español, Inglés",
     website: parsed.website || extractedData.url,
     socialLinksDetailed: socialLinks,
     images: extractedData.images || [],
-    category: matchedCatSelections[0] || "",
-    subcategory: matchedSubcatSelections[0] || "",
-    categorySelections: matchedCatSelections,
-    subcategorySelections: matchedSubcatSelections,
-    providerActivities: matchedActivities,
-    providerTypes: matchedTypes,
-    providerModalities: matchedModalities,
+    category: matchedCatSelections[0] || (parsed.category || ""),
+    subcategory: matchedSubcatSelections[0] || (parsed.subcategory || ""),
+    categorySelections: matchedCatSelections.length ? matchedCatSelections : (parsed.category ? [parsed.category] : []),
+    subcategorySelections: matchedSubcatSelections.length ? matchedSubcatSelections : (parsed.subcategory ? [parsed.subcategory] : []),
+    providerActivities: matchedActivities.length ? matchedActivities : (Array.isArray(parsed.providerActivities) ? parsed.providerActivities : []),
+    providerTypes: matchedTypes.length ? matchedTypes : (Array.isArray(parsed.providerTypes) ? parsed.providerTypes : []),
+    providerModalities: matchedModalities.length ? matchedModalities : (Array.isArray(parsed.providerModalities) ? parsed.providerModalities : []),
   };
 }
 
@@ -1526,7 +1691,6 @@ export async function POST(req: Request) {
       }
 
       try {
-        // Guarantee authentic place photos and official logo
         const enrichedPhotos = await enrichPlacePhotosIfNecessary(
           pub.title,
           pub.city,
