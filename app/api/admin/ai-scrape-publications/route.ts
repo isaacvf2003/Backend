@@ -163,7 +163,9 @@ function isValidLogoUrl(urlStr: string): boolean {
   const clean = urlStr.trim();
   if (!/^https?:\/\//i.test(clean)) return false;
   if (clean.length < 10) return false;
-  if (/\b(?:placeholder|default-avatar|avatar-default|loader|spinner|vector-art|transparent-pixel)\b/i.test(clean)) return false;
+  if (/\b(?:megafono|slider|banner|widget|button|avatar|bullet|star|check|arrow|spinner|loader|receipt|placeholder|flaticon|fontawesome|tramite|afiliac|cartilla|turnos|app-store|google-play|transparent-pixel|default-avatar)\b/i.test(clean)) {
+    return false;
+  }
   return true;
 }
 
@@ -235,29 +237,13 @@ function resolveOfficialLogo(html: string, sourceUrl: string, jsonLdLogos: strin
     hostname = new URL(sourceUrl).hostname.replace(/^www\./, "");
   } catch {}
 
-  // 1. Search for explicit logo img tags in HTML (support custom-logo, wp-custom-logo, navbar-brand, header-logo, etc.)
-  const logoPatterns = [
-    /<img[^>]+?(?:class|id|alt)=["'][^"']*(?:custom-logo|wp-custom-logo|header-logo|site-logo|navbar-logo|brand-logo|\blogo\b|\bbrand\b)[^"']*["'][^>]+?src=["']([^"']+)["']/i,
-    /<img[^>]+?src=["']([^"']+)["'][^>]+?(?:class|id|alt)=["'][^"']*(?:custom-logo|wp-custom-logo|header-logo|site-logo|navbar-logo|brand-logo|\blogo\b|\bbrand\b)[^"']/i,
-    /<a[^>]+?(?:class|id)=["'][^"']*(?:navbar-brand|logo|brand)[^"']*["'][^>]*>\s*<img[^>]+?src=["']([^"']+)["']/i,
-    /<img[^>]+?src=["']([^"']*(?:logo|brand)[^"']*\.(?:svg|png|jpg|jpeg|webp))["']/i,
-  ];
-
-  for (const pattern of logoPatterns) {
-    const m = html.match(pattern);
-    if (m && m[1]) {
-      const valid = makeUrlAbsolute(m[1], sourceUrl);
-      if (isValidLogoUrl(valid)) return valid;
-    }
-  }
-
-  // 2. JSON-LD logo
+  // 1. JSON-LD logo if available and valid
   for (const l of jsonLdLogos) {
     const valid = makeUrlAbsolute(l, sourceUrl);
     if (isValidLogoUrl(valid)) return valid;
   }
 
-  // 3. OpenGraph logo / meta logo
+  // 2. OpenGraph logo / meta logo
   const ogLogoMatch =
     html.match(/<meta[^>]*?(?:name|property)=["'](?:og:logo|logo)["'][^>]*?content=["']([^"']+)["']/i) ||
     html.match(/<meta[^>]*?content=["']([^"']+)["'][^>]*?(?:name|property)=["'](?:og:logo|logo)["']/i);
@@ -266,7 +252,7 @@ function resolveOfficialLogo(html: string, sourceUrl: string, jsonLdLogos: strin
     if (isValidLogoUrl(valid)) return valid;
   }
 
-  // 4. apple-touch-icon / high-res favicon from HTML
+  // 3. apple-touch-icon / high-res favicon from HTML
   const touchIconMatch =
     html.match(/<link[^>]*?rel=["'](?:apple-touch-icon|apple-touch-icon-precomposed)["'][^>]*?href=["']([^"']+)["']/i) ||
     html.match(/<link[^>]*?href=["']([^"']+)["'][^>]*?rel=["'](?:apple-touch-icon|apple-touch-icon-precomposed)["']/i);
@@ -275,12 +261,12 @@ function resolveOfficialLogo(html: string, sourceUrl: string, jsonLdLogos: strin
     if (isValidLogoUrl(valid)) return valid;
   }
 
-  // 5. Clearbit Logo API
+  // 4. Clearbit Logo API
   if (hostname && !hostname.includes("localhost") && hostname.includes(".")) {
     return `https://logo.clearbit.com/${hostname}`;
   }
 
-  // 6. Google High-Res Favicon API (256px)
+  // 5. Google High-Res Favicon API (256px)
   if (hostname) {
     return `https://t2.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&url=https://${hostname}&size=256`;
   }
@@ -506,17 +492,7 @@ function extractTextAndMetaFromHtml(html: string, sourceUrl: string) {
     }
   }
 
-  // Scan img elements and data-src / srcset
-  const imgRegex = /<img[^>]+?(?:src|data-src|data-lazy-src|srcset|data-original)=["']([^"'\s]+)["']/gi;
-  let imgMatch;
-  let count = 0;
-  while ((imgMatch = imgRegex.exec(cleanHtml)) !== null && count < 25) {
-    let imgSrc = makeUrlAbsolute(imgMatch[1], sourceUrl);
-    if (isValidRealPhoto(imgSrc)) {
-      extractedImages.push(imgSrc);
-      count++;
-    }
-  }
+
 
   const bodyMatch = cleanHtml.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
   const bodyHtml = bodyMatch ? bodyMatch[1] : cleanHtml;
@@ -1294,7 +1270,7 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
     providerRating: "4.8",
     providerReviewCount: "120",
     providerCommentsUrl: extractedData.url,
-    providerLogo: extractedData.images[0] || "",
+    providerLogo: (isValidLogoUrl(extractedData.detectedLogo) ? extractedData.detectedLogo : "") || resolveOfficialLogo(extractedData.htmlContent || "", extractedData.url, []),
     country: location.country,
     city: location.city,
     headquarterCountry: location.country,
@@ -1423,7 +1399,7 @@ function formatPublicationResult(parsed: any, extractedData: any, taxonomies?: a
     providerRating: String(parsed.providerRating || "4.8"),
     providerReviewCount: String(parsed.providerReviewCount || "120"),
     providerCommentsUrl: parsed.providerCommentsUrl || extractedData.url,
-    providerLogo: extractedData.detectedLogo || parsed.providerLogo || (extractedData.images && extractedData.images[0]) || "",
+    providerLogo: (isValidLogoUrl(parsed.providerLogo) ? parsed.providerLogo : "") || (isValidLogoUrl(extractedData.detectedLogo) ? extractedData.detectedLogo : "") || resolveOfficialLogo(extractedData.htmlContent || "", extractedData.url, []),
     country,
     city,
     headquarterCountry: parsed.headquarterCountry || country,
