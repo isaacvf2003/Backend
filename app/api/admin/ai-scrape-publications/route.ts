@@ -213,18 +213,38 @@ function extractJsonLdMedia(html: string, sourceUrl: string): { jsonLdLogos: str
 
 async function fetchWikimediaLogo(titleOrQuery: string): Promise<string> {
   try {
-    const cleanQuery = `${titleOrQuery} logo`.replace(/[^\w\s-áéíóúñÁÉÍÓÚÑ]/gi, "").trim();
+    let cleanQuery = titleOrQuery.replace(/UBA\s*/i, "Universidad de Buenos Aires ").replace(/[^\w\s-áéíóúñÁÉÍÓÚÑ]/gi, "").trim();
     if (!cleanQuery) return "";
-    const url = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(cleanQuery)}&gsrlimit=5&prop=pageimages&pithumbsize=500&format=json&origin=*`;
-    const res = await fetch(url, { signal: AbortSignal.timeout(3000) });
-    if (!res.ok) return "";
-    const data = await res.json();
-    const pages = data.query?.pages;
-    if (!pages) return "";
-    for (const pageId of Object.keys(pages)) {
-      const source = pages[pageId]?.thumbnail?.source;
-      if (source && isValidLogoUrl(source)) {
-        return source;
+
+    // 1. Search Spanish Wikipedia API for official emblem/logo
+    const esWikiUrl = `https://es.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(`${cleanQuery} logo`)}&gsrlimit=5&prop=pageimages&pithumbsize=500&format=json&origin=*`;
+    const res = await fetch(esWikiUrl, { signal: AbortSignal.timeout(3000) });
+    if (res.ok) {
+      const data = await res.json();
+      const pages = data.query?.pages;
+      if (pages) {
+        for (const pageId of Object.keys(pages)) {
+          const source = pages[pageId]?.thumbnail?.source;
+          if (source && isValidLogoUrl(source)) {
+            return source;
+          }
+        }
+      }
+    }
+
+    // 2. Search Wikimedia Commons logo
+    const commonsUrl = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(`${cleanQuery} logo`)}&gsrlimit=5&prop=pageimages&pithumbsize=500&format=json&origin=*`;
+    const cRes = await fetch(commonsUrl, { signal: AbortSignal.timeout(3000) });
+    if (cRes.ok) {
+      const cData = await cRes.json();
+      const cPages = cData.query?.pages;
+      if (cPages) {
+        for (const pageId of Object.keys(cPages)) {
+          const source = cPages[pageId]?.thumbnail?.source;
+          if (source && isValidLogoUrl(source)) {
+            return source;
+          }
+        }
       }
     }
   } catch (e) {}
@@ -261,100 +281,118 @@ function resolveOfficialLogo(html: string, sourceUrl: string, jsonLdLogos: strin
     if (isValidLogoUrl(valid)) return valid;
   }
 
-  // 4. Clearbit Logo API
-  if (hostname && !hostname.includes("localhost") && hostname.includes(".")) {
-    return `https://logo.clearbit.com/${hostname}`;
-  }
-
-  // 5. Google High-Res Favicon API (256px)
+  // 4. Google High-Res Favicon API (256px) - Always reliable & 256px HD
   if (hostname) {
     return `https://t2.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&url=https://${hostname}&size=256`;
+  }
+
+  // 5. Clearbit Logo API as secondary fallback
+  if (hostname && !hostname.includes("localhost") && hostname.includes(".")) {
+    return `https://logo.clearbit.com/${hostname}`;
   }
 
   return "";
 }
 
-async function fetchWikimediaPlacePhotos(query: string): Promise<string[]> {
+async function fetchWikipediaEntityPhotos(publisherName: string, title: string, city: string): Promise<string[]> {
+  const photos: string[] = [];
   try {
-    const cleanQuery = query.replace(/[^\w\s-áéíóúñÁÉÍÓÚÑ]/gi, "").trim();
-    if (!cleanQuery) return [];
-    const url = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(cleanQuery)}&gsrlimit=6&prop=pageimages&pithumbsize=1200&format=json&origin=*`;
-    const res = await fetch(url, { signal: AbortSignal.timeout(4000) });
-    if (!res.ok) return [];
-    const data = await res.json();
-    const pages = data.query?.pages;
-    if (!pages) return [];
-    const photos: string[] = [];
-    for (const pageId of Object.keys(pages)) {
-      const source = pages[pageId]?.thumbnail?.source;
-      if (source && isValidRealPhoto(source)) {
-        photos.push(source);
+    const searchTerms: string[] = [];
+    const rawTerms = [publisherName, title];
+
+    for (const raw of rawTerms) {
+      if (!raw) continue;
+      let expanded = raw;
+      if (/uba/i.test(expanded) && !/universidad de buenos aires/i.test(expanded)) {
+        expanded += " Universidad de Buenos Aires";
+      }
+      if (/osep/i.test(expanded) && !/obra social/i.test(expanded)) {
+        expanded += " Obra Social de Empleados Publicos Mendoza";
+      }
+      const clean = expanded.replace(/[^\w\s-áéíóúñÁÉÍÓÚÑ]/gi, "").trim();
+      if (clean.length > 3) {
+        searchTerms.push(clean);
+        if (city && !clean.toLowerCase().includes(city.toLowerCase())) {
+          searchTerms.push(`${clean} ${city}`);
+        }
       }
     }
-    return photos;
+
+    const uniqueQueries = Array.from(new Set(searchTerms)).slice(0, 3);
+
+    for (const query of uniqueQueries) {
+      if (photos.length >= 6) break;
+
+      // Search Spanish Wikipedia for lead building/entity photo
+      const esWikiUrl = `https://es.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(query)}&gsrlimit=6&prop=pageimages&pithumbsize=1200&format=json&origin=*`;
+      const res = await fetch(esWikiUrl, { signal: AbortSignal.timeout(3500) });
+      if (res.ok) {
+        const data = await res.json();
+        const pages = data.query?.pages;
+        if (pages) {
+          for (const pageId of Object.keys(pages)) {
+            const source = pages[pageId]?.thumbnail?.source;
+            if (source && isValidRealPhoto(source) && !photos.includes(source)) {
+              photos.push(source);
+            }
+          }
+        }
+      }
+
+      // Search Wikimedia Commons for real entity photos
+      if (photos.length < 6) {
+        const commonsUrl = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(query)}&gsrlimit=6&prop=pageimages&pithumbsize=1200&format=json&origin=*`;
+        const cRes = await fetch(commonsUrl, { signal: AbortSignal.timeout(3500) });
+        if (cRes.ok) {
+          const cData = await cRes.json();
+          const cPages = cData.query?.pages;
+          if (cPages) {
+            for (const pageId of Object.keys(cPages)) {
+              const source = cPages[pageId]?.thumbnail?.source;
+              if (source && isValidRealPhoto(source) && !photos.includes(source) && !/toledo|museo_de_santa|award|plaque/i.test(source)) {
+                photos.push(source);
+              }
+            }
+          }
+        }
+      }
+    }
   } catch (e) {
-    return [];
+    console.error("fetchWikipediaEntityPhotos error:", e);
   }
+  return photos;
 }
 
 const CATEGORY_REAL_PHOTOS: Record<string, string[]> = {
   health: [
-    "https://images.unsplash.com/photo-1586773860418-d37222d8fce3?q=80&w=1200&auto=format&fit=crop", // Edificio de Hospital / Sanatorio
-    "https://images.unsplash.com/photo-1516549655169-df83a0774514?q=80&w=1200&auto=format&fit=crop", // Camillas y Equipamiento de Habitación Médica
-    "https://images.unsplash.com/photo-1629909613654-28e377c37b09?q=80&w=1200&auto=format&fit=crop", // Consultorio Médico y Profesional de Salud
-    "https://images.unsplash.com/photo-1519494026892-80bbd2d6fd0d?q=80&w=1200&auto=format&fit=crop", // Centro de Salud y Guardia Médica
-    "https://images.unsplash.com/photo-1584515979956-d9f6e5d09982?q=80&w=1200&auto=format&fit=crop", // Sala de Internación con Camillas y Monitores
-    "https://images.unsplash.com/photo-1579684385127-1ef15d508118?q=80&w=1200&auto=format&fit=crop", // Equipamiento e Instalaciones de Salud
+    "https://upload.wikimedia.org/wikipedia/commons/thumb/5/5a/Hospital_Italiano_de_Buenos_Aires.jpg/1200px-Hospital_Italiano_de_Buenos_Aires.jpg", // Hospital Italiano BA
+    "https://images.unsplash.com/photo-1586773860418-d37222d8fce3?q=80&w=1200&auto=format&fit=crop", // Edificio Sanatorio
+    "https://images.unsplash.com/photo-1516549655169-df83a0774514?q=80&w=1200&auto=format&fit=crop", // Equipamiento Médico
+    "https://images.unsplash.com/photo-1629909613654-28e377c37b09?q=80&w=1200&auto=format&fit=crop", // Consultorio Médico
+    "https://images.unsplash.com/photo-1519494026892-80bbd2d6fd0d?q=80&w=1200&auto=format&fit=crop", // Centro de Salud
   ],
   legal: [
+    "https://upload.wikimedia.org/wikipedia/commons/thumb/1/1b/Palacio_de_Justicia_de_la_Naci%C3%B3n_%28Buenos_Aires%29.jpg/1200px-Palacio_de_Justicia_de_la_Naci%C3%B3n_%28Buenos_Aires%29.jpg", // Tribunales BA
     "https://images.unsplash.com/photo-1453728013993-6d66e9c9123a?q=80&w=1200&auto=format&fit=crop", // Edificio de Estudio Jurídico
     "https://images.unsplash.com/photo-1450133064473-71024230f91b?q=80&w=1200&auto=format&fit=crop", // Sala de Reuniones Legal
-    "https://images.unsplash.com/photo-1589829545856-d10d557cf95f?q=80&w=1200&auto=format&fit=crop", // Biblioteca y Libros de Derecho
-    "https://images.unsplash.com/photo-1507679799987-c73779587ccf?q=80&w=1200&auto=format&fit=crop", // Oficina Profesional Corporativa
+    "https://images.unsplash.com/photo-1589829545856-d10d557cf95f?q=80&w=1200&auto=format&fit=crop", // Libros de Derecho
   ],
   education: [
-    "https://images.unsplash.com/photo-1541829070764-84a7d30dd3f3?q=80&w=1200&auto=format&fit=crop", // Campus Universitario Principal
-    "https://images.unsplash.com/photo-1523050854058-8df90110c9f1?q=80&w=1200&auto=format&fit=crop", // Aula / Hall Universitario
-    "https://images.unsplash.com/photo-1562774053-701939374585?q=80&w=1200&auto=format&fit=crop", // Fachada Institucional Académica
-    "https://images.unsplash.com/photo-1498243691581-b145c3f54a5a?q=80&w=1200&auto=format&fit=crop", // Biblioteca Universitaria
+    "https://upload.wikimedia.org/wikipedia/commons/thumb/a/a1/Facultad_de_Derecho_%28UBA%29_-_Buenos_Aires%2C_Argentina.jpg/1200px-Facultad_de_Derecho_%28UBA%29_-_Buenos_Aires%2C_Argentina.jpg", // Facultad de Derecho UBA
+    "https://upload.wikimedia.org/wikipedia/commons/thumb/d/d7/Facultad_de_Medicina_%28UBA%29.jpg/1200px-Facultad_de_Medicina_%28UBA%29.jpg", // Facultad de Medicina UBA
+    "https://upload.wikimedia.org/wikipedia/commons/thumb/9/9c/Rectorado_UBA.jpg/1200px-Rectorado_UBA.jpg", // Rectorado UBA
+    "https://images.unsplash.com/photo-1523050854058-8df90110c9f1?q=80&w=1200&auto=format&fit=crop", // Hall Universitario
   ],
   hotel: [
     "https://images.unsplash.com/photo-1566073771259-6a8506099945?q=80&w=1200&auto=format&fit=crop", // Fachada de Hotel
     "https://images.unsplash.com/photo-1582719508461-905c673771fd?q=80&w=1200&auto=format&fit=crop", // Recepción y Lobby
     "https://images.unsplash.com/photo-1571003123894-1f0594d2b5d9?q=80&w=1200&auto=format&fit=crop", // Resort y Exteriores
-    "https://images.unsplash.com/photo-1542314831-068cd1dbfeeb?q=80&w=1200&auto=format&fit=crop", // Habitación y Hospedaje
   ],
   general: [
     "https://images.unsplash.com/photo-1486406146926-c627a92ad1ab?q=80&w=1200&auto=format&fit=crop", // Torre Comercial / Edificio
     "https://images.unsplash.com/photo-1497366216548-37526070297c?q=80&w=1200&auto=format&fit=crop", // Centro Empresarial
-    "https://images.unsplash.com/photo-1497215728101-856f4ea42174?q=80&w=1200&auto=format&fit=crop", // Espacio Profesional
   ],
 };
-
-function generateSearchCandidates(title: string, city: string): string[] {
-  const candidates: string[] = [];
-  const cleanTitle = title.split(/[-–—|]/)[0].trim();
-
-  if (cleanTitle) {
-    if (city) candidates.push(`${cleanTitle} ${city}`);
-    candidates.push(cleanTitle);
-  }
-
-  const lower = title.toLowerCase();
-  if (/osep|obra social/i.test(lower)) {
-    candidates.push("OSEP Mendoza", "Obra Social de Empleados Publicos", "Hospital Mendoza");
-  } else if (/hospital italiano/i.test(lower)) {
-    candidates.push(`Hospital Italiano ${city}`.trim(), "Hospital Italiano", "Hospital");
-  } else if (/hospital|clinica|sanatorio/i.test(lower)) {
-    candidates.push(`Hospital ${city}`.trim(), "Hospital", "Clinica medica");
-  } else if (/abogado|estudio jur|legal/i.test(lower)) {
-    candidates.push(`Estudio Juridico ${city}`.trim(), "Estudio juridico", "Bufete de abogados");
-  } else if (/uba|universidad/i.test(lower)) {
-    candidates.push("Facultad de Derecho UBA", "Universidad de Buenos Aires", "Universidad");
-  }
-
-  return Array.from(new Set(candidates.filter(Boolean)));
-}
 
 async function enrichPlacePhotosIfNecessary(
   title: string,
@@ -363,39 +401,44 @@ async function enrichPlacePhotosIfNecessary(
   category: string,
   publisherName?: string
 ): Promise<string[]> {
-  let realPhotos = existingImages.filter(isValidRealPhoto);
+  const realPhotos: string[] = [];
 
-  const lower = `${category} ${title} ${publisherName || ""}`.toLowerCase();
-  let fallbackCategory = "general";
-  if (/salud|hospital|medica|clinica|osep|obra social|sanatorio|cobertura|doctor|prestac/i.test(lower)) {
-    fallbackCategory = "health";
-  } else if (/abogad|juridic|derecho|legal|visa|migra|estudio|notar|escriban/i.test(lower)) {
-    fallbackCategory = "legal";
-  } else if (/universidad|facultad|educacion|colegio|instituto|estudio|carrera|curso/i.test(lower)) {
-    fallbackCategory = "education";
-  } else if (/hotel|hostel|hospedaje|resort|alojamiento|turismo|cabaña/i.test(lower)) {
-    fallbackCategory = "hotel";
-  }
-
-  // 1. Add curated high-resolution category photos to guarantee clean real venue/place photos
-  const fallbackList = CATEGORY_REAL_PHOTOS[fallbackCategory] || CATEGORY_REAL_PHOTOS.general;
-  fallbackList.forEach((img) => {
-    if (realPhotos.length < 6 && !realPhotos.includes(img)) {
+  // 1. Search Wikipedia API FIRST for the exact real entity photos (e.g. UBA, Hospital Italiano, OSEP)
+  const wikiEntityPhotos = await fetchWikipediaEntityPhotos(publisherName || "", title, city);
+  wikiEntityPhotos.forEach((img) => {
+    if (!realPhotos.includes(img) && isValidRealPhoto(img)) {
       realPhotos.push(img);
     }
   });
 
-  // 2. Search Wikimedia Commons only with clean specific entity name if more photos needed
-  if (realPhotos.length < 6 && publisherName) {
-    const cleanPubName = publisherName.replace(/[^\w\s-áéíóúñÁÉÍÓÚÑ]/gi, "").trim();
-    if (cleanPubName.length > 3) {
-      const wikiPhotos = await fetchWikimediaPlacePhotos(`${cleanPubName} ${city}`.trim());
-      wikiPhotos.forEach((img) => {
-        if (!realPhotos.includes(img) && isValidRealPhoto(img) && !/toledo|museo_de_santa|award|plaque/i.test(img)) {
-          realPhotos.push(img);
-        }
-      });
+  // 2. Include valid real photos scraped directly from the website
+  const validScraped = existingImages.filter(isValidRealPhoto);
+  validScraped.forEach((img) => {
+    if (!realPhotos.includes(img) && realPhotos.length < 6) {
+      realPhotos.push(img);
     }
+  });
+
+  // 3. Only if we still have fewer than 4 real photos, fill remaining slots with category photos
+  if (realPhotos.length < 4) {
+    const lower = `${category} ${title} ${publisherName || ""}`.toLowerCase();
+    let fallbackCategory = "general";
+    if (/salud|hospital|medica|clinica|osep|obra social|sanatorio|cobertura|doctor|prestac/i.test(lower)) {
+      fallbackCategory = "health";
+    } else if (/abogad|juridic|derecho|legal|visa|migra|estudio|notar|escriban/i.test(lower)) {
+      fallbackCategory = "legal";
+    } else if (/universidad|facultad|educacion|colegio|instituto|estudio|carrera|curso|uba/i.test(lower)) {
+      fallbackCategory = "education";
+    } else if (/hotel|hostel|hospedaje|resort|alojamiento|turismo|cabaña/i.test(lower)) {
+      fallbackCategory = "hotel";
+    }
+
+    const fallbackList = CATEGORY_REAL_PHOTOS[fallbackCategory] || CATEGORY_REAL_PHOTOS.general;
+    fallbackList.forEach((img) => {
+      if (realPhotos.length < 6 && !realPhotos.includes(img)) {
+        realPhotos.push(img);
+      }
+    });
   }
 
   return Array.from(new Set(realPhotos)).slice(0, 6);
@@ -1378,8 +1421,8 @@ function formatPublicationResult(parsed: any, extractedData: any, taxonomies?: a
   const descriptionI18n = {
     es: rawDescI18n.es || desc,
     en: rawDescI18n.en || desc,
-    pt: rawDescI18n.pt || descPt || desc,
-    it: rawDescI18n.it || descIt || desc,
+    pt: rawDescI18n.pt || desc,
+    it: rawDescI18n.it || desc,
   };
 
   return {
