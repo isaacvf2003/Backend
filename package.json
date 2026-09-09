@@ -11,7 +11,7 @@
     "prisma:migrate": "prisma migrate deploy --schema=prisma/schema.prisma",
     "prisma:migrate:dev": "prisma migrate dev --schema=prisma/schema.prisma",
     "db:seed": "node prisma/seed.js",
-    "vercel-build": "prisma generate --schema=prisma/schema.prisma && prisma migrate deploy --schema=prisma/schema.prisma && next build"
+    "vercel-build": "prisma generate --schema=prisma/schema.prisma && next build"
   },
   "dependencies": {
     "@prisma/client": "^6.13.0",
