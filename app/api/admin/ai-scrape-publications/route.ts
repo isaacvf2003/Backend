@@ -1421,7 +1421,12 @@ export async function POST(req: Request) {
     const results: ScrapedPublication[] = [];
 
     for (const url of targetUrls) {
-      const extracted = await fetchPageContent(url);
+      let extracted: any = { url, title: "", textContent: "", htmlContent: "", images: [], metaTags: {} };
+      try {
+        extracted = await fetchPageContent(url);
+      } catch (err: any) {
+        console.error(`Fetch page error for ${url}:`, err?.message);
+      }
 
       let pub: ScrapedPublication;
       try {
@@ -1435,22 +1440,26 @@ export async function POST(req: Request) {
           pub = createFallbackPublication(extracted, taxonomies);
         }
       } catch (err: any) {
-        console.error(`AI processing error for ${url}:`, err.message);
+        console.error(`AI processing error for ${url}:`, err?.message);
         pub = createFallbackPublication(extracted, taxonomies);
       }
 
-      // Guarantee authentic place photos and official logo
-      const enrichedPhotos = await enrichPlacePhotosIfNecessary(
-        pub.title,
-        pub.city,
-        pub.images && pub.images.length > 0 ? pub.images : extracted.images,
-        pub.category
-      );
+      try {
+        // Guarantee authentic place photos and official logo
+        const enrichedPhotos = await enrichPlacePhotosIfNecessary(
+          pub.title,
+          pub.city,
+          pub.images && pub.images.length > 0 ? pub.images : extracted.images,
+          pub.category
+        );
 
-      pub.images = enrichedPhotos;
+        pub.images = enrichedPhotos;
 
-      if (!pub.providerLogo || pub.providerLogo.endsWith(".svg") || BAD_IMAGE_PATTERN.test(pub.providerLogo)) {
-        pub.providerLogo = extracted.detectedLogo || resolveOfficialLogo("", url, []);
+        if (!pub.providerLogo || pub.providerLogo.endsWith(".svg") || BAD_IMAGE_PATTERN.test(pub.providerLogo)) {
+          pub.providerLogo = extracted.detectedLogo || resolveOfficialLogo("", url, []);
+        }
+      } catch (enrichErr: any) {
+        console.error(`Enrichment error for ${url}:`, enrichErr?.message);
       }
 
       results.push(pub);
