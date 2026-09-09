@@ -209,27 +209,52 @@ function extractJsonLdMedia(html: string, sourceUrl: string): { jsonLdLogos: str
   return { jsonLdLogos, jsonLdImages };
 }
 
+async function fetchWikimediaLogo(titleOrQuery: string): Promise<string> {
+  try {
+    const cleanQuery = `${titleOrQuery} logo`.replace(/[^\w\s-áéíóúñÁÉÍÓÚÑ]/gi, "").trim();
+    if (!cleanQuery) return "";
+    const url = `https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=${encodeURIComponent(cleanQuery)}&gsrlimit=5&prop=pageimages&pithumbsize=500&format=json&origin=*`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(3000) });
+    if (!res.ok) return "";
+    const data = await res.json();
+    const pages = data.query?.pages;
+    if (!pages) return "";
+    for (const pageId of Object.keys(pages)) {
+      const source = pages[pageId]?.thumbnail?.source;
+      if (source && isValidLogoUrl(source)) {
+        return source;
+      }
+    }
+  } catch (e) {}
+  return "";
+}
+
 function resolveOfficialLogo(html: string, sourceUrl: string, jsonLdLogos: string[]): string {
   let hostname = "";
   try {
     hostname = new URL(sourceUrl).hostname.replace(/^www\./, "");
   } catch {}
 
-  // 1. <img> tag with logo in class, id, alt, or src (e.g. sh-standard-logo, logo.svg)
-  const imgLogoMatch =
-    html.match(/<img[^>]+?(?:class|id|alt|src)=["'][^"']*(?:sh-standard-logo|header-logo|site-logo|navbar-logo|brand-logo|\blogo\b)[^"']*["'][^>]+?src=["']([^"']+)["']/i) ||
-    html.match(/<img[^>]+?src=["']([^"']+)["'][^>]+?(?:class|id|alt)=["'][^"']*(?:logo|brand)[^"']*["']/i) ||
-    html.match(/<img[^>]+?src=["']([^"']*logo[^"']*\.(?:svg|png|jpg|webp))["'][^>]*>/i);
+  // 1. Search for explicit logo img tags in HTML (support custom-logo, wp-custom-logo, navbar-brand, header-logo, etc.)
+  const logoPatterns = [
+    /<img[^>]+?(?:class|id|alt)=["'][^"']*(?:custom-logo|wp-custom-logo|header-logo|site-logo|navbar-logo|brand-logo|\blogo\b|\bbrand\b)[^"']*["'][^>]+?src=["']([^"']+)["']/i,
+    /<img[^>]+?src=["']([^"']+)["'][^>]+?(?:class|id|alt)=["'][^"']*(?:custom-logo|wp-custom-logo|header-logo|site-logo|navbar-logo|brand-logo|\blogo\b|\bbrand\b)[^"']/i,
+    /<a[^>]+?(?:class|id)=["'][^"']*(?:navbar-brand|logo|brand)[^"']*["'][^>]*>\s*<img[^>]+?src=["']([^"']+)["']/i,
+    /<img[^>]+?src=["']([^"']*(?:logo|brand)[^"']*\.(?:svg|png|jpg|jpeg|webp))["']/i,
+  ];
 
-  if (imgLogoMatch && imgLogoMatch[1]) {
-    const valid = makeUrlAbsolute(imgLogoMatch[1], sourceUrl);
-    if (valid && /^https?:\/\//i.test(valid)) return valid;
+  for (const pattern of logoPatterns) {
+    const m = html.match(pattern);
+    if (m && m[1]) {
+      const valid = makeUrlAbsolute(m[1], sourceUrl);
+      if (isValidLogoUrl(valid)) return valid;
+    }
   }
 
   // 2. JSON-LD logo
   for (const l of jsonLdLogos) {
     const valid = makeUrlAbsolute(l, sourceUrl);
-    if (valid && /^https?:\/\//i.test(valid)) return valid;
+    if (isValidLogoUrl(valid)) return valid;
   }
 
   // 3. OpenGraph logo / meta logo
@@ -238,7 +263,7 @@ function resolveOfficialLogo(html: string, sourceUrl: string, jsonLdLogos: strin
     html.match(/<meta[^>]*?content=["']([^"']+)["'][^>]*?(?:name|property)=["'](?:og:logo|logo)["']/i);
   if (ogLogoMatch && ogLogoMatch[1]) {
     const valid = makeUrlAbsolute(ogLogoMatch[1], sourceUrl);
-    if (valid && /^https?:\/\//i.test(valid)) return valid;
+    if (isValidLogoUrl(valid)) return valid;
   }
 
   // 4. apple-touch-icon / high-res favicon from HTML
@@ -247,7 +272,7 @@ function resolveOfficialLogo(html: string, sourceUrl: string, jsonLdLogos: strin
     html.match(/<link[^>]*?href=["']([^"']+)["'][^>]*?rel=["'](?:apple-touch-icon|apple-touch-icon-precomposed)["']/i);
   if (touchIconMatch && touchIconMatch[1]) {
     const valid = makeUrlAbsolute(touchIconMatch[1], sourceUrl);
-    if (valid && /^https?:\/\//i.test(valid)) return valid;
+    if (isValidLogoUrl(valid)) return valid;
   }
 
   // 5. Clearbit Logo API
@@ -255,7 +280,7 @@ function resolveOfficialLogo(html: string, sourceUrl: string, jsonLdLogos: strin
     return `https://logo.clearbit.com/${hostname}`;
   }
 
-  // 6. Google High-Res Favicon API
+  // 6. Google High-Res Favicon API (256px)
   if (hostname) {
     return `https://t2.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&url=https://${hostname}&size=256`;
   }
@@ -1497,7 +1522,8 @@ export async function POST(req: Request) {
         pub.images = enrichedPhotos;
 
         if (!isValidLogoUrl(pub.providerLogo)) {
-          pub.providerLogo = (isValidLogoUrl(extracted.detectedLogo) ? extracted.detectedLogo : "") || resolveOfficialLogo(extracted.htmlContent || "", url, []);
+          const wikiLogo = await fetchWikimediaLogo(pub.title || pub.publisherName || pub.city);
+          pub.providerLogo = (isValidLogoUrl(extracted.detectedLogo) ? extracted.detectedLogo : "") || wikiLogo || resolveOfficialLogo(extracted.htmlContent || "", url, []);
         }
       } catch (enrichErr: any) {
         console.error(`Enrichment error for ${url}:`, enrichErr?.message);
