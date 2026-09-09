@@ -1149,6 +1149,13 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
 <p>⚠️ <strong>Exclusiones:</strong> Consultar alcance de honorarios profesionales, aranceles administrativos y plazos judiciales o notariales antes de contratar.</p>
 `;
 
+  let descEn = `
+<p><strong>Validity:</strong> Active; website updated with 2025/2026 content · <strong>Price:</strong> Upon request.</p>
+<p>💡 <strong>Value Proposition:</strong> Professional advisory services and legal/technical representation in ${location.city}. <strong>Target Audience:</strong> Individuals, companies, professionals, investors, and foreigners. <strong>Required Documents:</strong> ID, passport, or background records depending on procedure/consultation. <strong>Length of Stay:</strong> Temporary or permanent depending on process.</p>
+<p>⭐ <strong>Differentiator:</strong> <em>Service languages:</em> Spanish, English. <em>International experience:</em> Comprehensive advice for international clients, corporate and immigration procedures. <em>Differentiator vs. alternatives:</em> Personalized attention, confidentiality, and thorough follow-up.</p>
+<p>⚠️ <strong>Exclusions:</strong> Consult scope of professional fees, administrative fees, and judicial or notarization deadlines before contracting.</p>
+`;
+
   let descPt = `
 <p><strong>Validade:</strong> Ativo; site atualizado com conteúdos 2025/2026 · <strong>Preço:</strong> Sob consulta.</p>
 <p>💡 <strong>Proposta de valor:</strong> Serviços profissionais de assessoria e representação jurídica e técnica em ${location.city}. <strong>Para quem?:</strong> Pessoas físicas, empresas, profissionais, investidores e estrangeiros. <strong>Documentação necessária:</strong> RG, passaporte ou histórico conforme o processo. <strong>Permanência:</strong> Temporária ou permanente dependendo do processo.</p>
