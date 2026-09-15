@@ -38,6 +38,7 @@ interface ScrapedPublication {
   headquarterCountry: string;
   headquarterCity: string;
   locationAddress: string;
+  headquarterLocations?: Array<{ country: string; city: string; address?: string; mapUrl: string }>;
   currency: string;
   price: string;
   pricePeriod: string;
@@ -82,56 +83,429 @@ function cleanTitleString(title: string): string {
   return decoded;
 }
 
-function detectCityAndProvince(allText: string, url: string): { city: string; country: string } {
+function buildGoogleMapsUrl(queryText: string): string {
+  if (!queryText || typeof queryText !== "string") return "";
+  const trimmed = queryText.trim();
+  if (/^https?:\/\/(?:www\.)?(?:google\.[a-z.]+\/maps|maps\.google\.[a-z.]+|maps\.app\.goo\.gl|goo\.gl\/maps)/i.test(trimmed)) {
+    return trimmed;
+  }
+  const clean = trimmed.replace(/\s+/g, " ");
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(clean)}`;
+}
+
+function detectCityAndProvince(allText: string, url: string): { city: string; country: string; province?: string } {
   const lower = `${url} ${allText}`.toLowerCase();
 
-  if (/mendoza|mza|guaymall[eé]n|godoy cruz|san rafael|luj[aá]n de cuyo|maip[uú]/i.test(lower)) {
-    return { city: "Mendoza", country: "Argentina" };
-  }
-  if (/c[oó]rdoba|cba|villa carlos paz|r[ií]o cuarto/i.test(lower)) {
-    return { city: "Córdoba", country: "Argentina" };
-  }
-  if (/rosario|santa fe/i.test(lower)) {
-    return { city: "Rosario", country: "Argentina" };
-  }
-  if (/bariloche|san mart[ií]n de los andes|r[ií]o negro|patagonia/i.test(lower)) {
-    return { city: "San Carlos de Bariloche", country: "Argentina" };
-  }
-  if (/mar del plata|la costa/i.test(lower)) {
-    return { city: "Mar del Plata", country: "Argentina" };
-  }
-  if (/la plata/i.test(lower)) {
-    return { city: "La Plata", country: "Argentina" };
-  }
-  if (/salta|cafayate/i.test(lower)) {
-    return { city: "Salta", country: "Argentina" };
-  }
-  if (/tucum[aá]n|san miguel de tucum[aá]n/i.test(lower)) {
-    return { city: "San Miguel de Tucumán", country: "Argentina" };
-  }
-  if (/neuqu[eé]n/i.test(lower)) {
-    return { city: "Neuquén", country: "Argentina" };
-  }
-  if (/ushuaia|tierra del fuego/i.test(lower)) {
-    return { city: "Ushuaia", country: "Argentina" };
-  }
-  if (/iguaz[uú]|posadas|misiones/i.test(lower)) {
-    return { city: "Puerto Iguazú", country: "Argentina" };
-  }
-  if (/santiago de chile|valpara[ií]so|viña del mar/i.test(lower)) {
-    return { city: "Santiago", country: "Chile" };
-  }
-  if (/montevideo|punta del este/i.test(lower)) {
-    return { city: "Montevideo", country: "Uruguay" };
-  }
-  if (/madrid|barcelona|valencia|sevilla/i.test(lower)) {
-    return { city: "Madrid", country: "España" };
-  }
-  if (/buenos aires|caba|palermo|recoleta|belgrano|puerto madero/i.test(lower)) {
-    return { city: "Buenos Aires", country: "Argentina" };
+  // ==========================================
+  // 1. ARGENTINA (23 PROVINCIAS + CABA)
+  // ==========================================
+  // Mendoza
+  if (/mendoza|mza|guaymall[eé]n|godoy cruz|san rafael|luj[aá]n de cuyo|maip[uú]|las heras|san mart[ií]n mendoza|malarg[uü]e|rivadavia mendoza|tupungato|tunuy[aá]n|san carlos mendoza|general alvear mendoza|lavalle mendoza/i.test(lower)) {
+    if (/godoy cruz/i.test(lower)) return { city: "Godoy Cruz", country: "Argentina", province: "Mendoza" };
+    if (/guaymall[eé]n/i.test(lower)) return { city: "Guaymallén", country: "Argentina", province: "Mendoza" };
+    if (/san rafael/i.test(lower)) return { city: "San Rafael", country: "Argentina", province: "Mendoza" };
+    if (/luj[aá]n de cuyo/i.test(lower)) return { city: "Luján de Cuyo", country: "Argentina", province: "Mendoza" };
+    if (/maip[uú]/i.test(lower)) return { city: "Maipú", country: "Argentina", province: "Mendoza" };
+    if (/las heras/i.test(lower)) return { city: "Las Heras", country: "Argentina", province: "Mendoza" };
+    return { city: "Mendoza", country: "Argentina", province: "Mendoza" };
   }
 
-  return { city: "Buenos Aires", country: "Argentina" };
+  // Córdoba
+  if (/c[oó]rdoba|cba|villa carlos paz|r[ií]o cuarto|villa mar[ií]a|san francisco c[oó]rdoba|alta gracia|jes[uú]s mar[ií]a|villa allende|cosqu[ií]n|la falda|mina clavero|calamuchita/i.test(lower)) {
+    if (/villa carlos paz/i.test(lower)) return { city: "Villa Carlos Paz", country: "Argentina", province: "Córdoba" };
+    if (/r[ií]o cuarto/i.test(lower)) return { city: "Río Cuarto", country: "Argentina", province: "Córdoba" };
+    if (/villa mar[ií]a/i.test(lower)) return { city: "Villa María", country: "Argentina", province: "Córdoba" };
+    return { city: "Córdoba", country: "Argentina", province: "Córdoba" };
+  }
+
+  // Santa Fe
+  if (/rosario|santa fe|rafaela|venado tuerto|reconquista|santo tom[eé] santa fe/i.test(lower)) {
+    if (/rosario/i.test(lower)) return { city: "Rosario", country: "Argentina", province: "Santa Fe" };
+    if (/rafaela/i.test(lower)) return { city: "Rafaela", country: "Argentina", province: "Santa Fe" };
+    return { city: "Santa Fe", country: "Argentina", province: "Santa Fe" };
+  }
+
+  // Buenos Aires Provincia
+  if (/mar del plata|la plata|bah[ií]a blanca|tandil|san nicol[aá]s|pergamino|olavarr[ií]a|jun[ií]n|quilmes|san isidro|vicente l[oó]pez|tigre|pilar|avellaneda|lan[uú]s|mor[oó]n|lomas de zamora|z[aá]rate|campana|necochea|pinamar|villa gesell/i.test(lower)) {
+    if (/mar del plata/i.test(lower)) return { city: "Mar del Plata", country: "Argentina", province: "Buenos Aires" };
+    if (/la plata/i.test(lower)) return { city: "La Plata", country: "Argentina", province: "Buenos Aires" };
+    if (/bah[ií]a blanca/i.test(lower)) return { city: "Bahía Blanca", country: "Argentina", province: "Buenos Aires" };
+    if (/tandil/i.test(lower)) return { city: "Tandil", country: "Argentina", province: "Buenos Aires" };
+    if (/san isidro/i.test(lower)) return { city: "San Isidro", country: "Argentina", province: "Buenos Aires" };
+    if (/pilar/i.test(lower)) return { city: "Pilar", country: "Argentina", province: "Buenos Aires" };
+    return { city: "La Plata", country: "Argentina", province: "Buenos Aires" };
+  }
+
+  // Río Negro & Patagonia Norte
+  if (/bariloche|san carlos de bariloche|viedma|general roca|cipolletti|las grutas|el bols[oó]n|r[ií]o negro/i.test(lower)) {
+    if (/bariloche/i.test(lower)) return { city: "San Carlos de Bariloche", country: "Argentina", province: "Río Negro" };
+    if (/viedma/i.test(lower)) return { city: "Viedma", country: "Argentina", province: "Río Negro" };
+    if (/general roca/i.test(lower)) return { city: "General Roca", country: "Argentina", province: "Río Negro" };
+    return { city: "San Carlos de Bariloche", country: "Argentina", province: "Río Negro" };
+  }
+
+  // Neuquén
+  if (/neuqu[eé]n|san mart[ií]n de los andes|villa la angostura|zapala|cutral c[oó]|plaza huincul|centenario neuqu[eé]n/i.test(lower)) {
+    if (/san mart[ií]n de los andes/i.test(lower)) return { city: "San Martín de los Andes", country: "Argentina", province: "Neuquén" };
+    if (/villa la angostura/i.test(lower)) return { city: "Villa La Angostura", country: "Argentina", province: "Neuquén" };
+    return { city: "Neuquén", country: "Argentina", province: "Neuquén" };
+  }
+
+  // Salta
+  if (/salta|cafayate|san ram[oó]n de la nueva or[aá]n|tartagal|cachi/i.test(lower)) {
+    if (/cafayate/i.test(lower)) return { city: "Cafayate", country: "Argentina", province: "Salta" };
+    return { city: "Salta", country: "Argentina", province: "Salta" };
+  }
+
+  // Tucumán
+  if (/tucum[aá]n|san miguel de tucum[aá]n|yerba buena|concepci[oó]n tucum[aá]n|taf[ií] del valle/i.test(lower)) {
+    if (/taf[ií] del valle/i.test(lower)) return { city: "Tafí del Valle", country: "Argentina", province: "Tucumán" };
+    return { city: "San Miguel de Tucumán", country: "Argentina", province: "Tucumán" };
+  }
+
+  // Jujuy
+  if (/jujuy|san salvador de jujuy|tilcara|humahuaca|purmamarca|la quiaca/i.test(lower)) {
+    if (/tilcara/i.test(lower)) return { city: "Tilcara", country: "Argentina", province: "Jujuy" };
+    if (/purmamarca/i.test(lower)) return { city: "Purmamarca", country: "Argentina", province: "Jujuy" };
+    return { city: "San Salvador de Jujuy", country: "Argentina", province: "Jujuy" };
+  }
+
+  // Misiones
+  if (/iguaz[uú]|posadas|misiones|ober[aá]|eldorado/i.test(lower)) {
+    if (/iguaz[uú]/i.test(lower)) return { city: "Puerto Iguazú", country: "Argentina", province: "Misiones" };
+    return { city: "Posadas", country: "Argentina", province: "Misiones" };
+  }
+
+  // San Juan
+  if (/san juan|caucete|j[aá]chal|pocito|valle f[eé]rtil/i.test(lower) && !/san juan de/i.test(lower)) {
+    return { city: "San Juan", country: "Argentina", province: "San Juan" };
+  }
+
+  // San Luis
+  if (/san luis|villa mercedes|merlo san luis|villa de merlo/i.test(lower)) {
+    if (/merlo/i.test(lower)) return { city: "Villa de Merlo", country: "Argentina", province: "San Luis" };
+    return { city: "San Luis", country: "Argentina", province: "San Luis" };
+  }
+
+  // Tierra del Fuego
+  if (/ushuaia|r[ií]o grande tierra del fuego|tolhuin|tierra del fuego/i.test(lower)) {
+    return { city: "Ushuaia", country: "Argentina", province: "Tierra del Fuego" };
+  }
+
+  // Chubut
+  if (/puerto madryn|trelew|comodoro rivadavia|rawson|esquel|chubut/i.test(lower)) {
+    if (/puerto madryn/i.test(lower)) return { city: "Puerto Madryn", country: "Argentina", province: "Chubut" };
+    if (/comodoro/i.test(lower)) return { city: "Comodoro Rivadavia", country: "Argentina", province: "Chubut" };
+    return { city: "Rawson", country: "Argentina", province: "Chubut" };
+  }
+
+  // Santa Cruz
+  if (/el calafate|r[ií]o gallegos|caleta olivia|el chalt[eé]n|santa cruz argentina/i.test(lower)) {
+    if (/calafate/i.test(lower)) return { city: "El Calafate", country: "Argentina", province: "Santa Cruz" };
+    if (/chalt[eé]n/i.test(lower)) return { city: "El Chaltén", country: "Argentina", province: "Santa Cruz" };
+    return { city: "Río Gallegos", country: "Argentina", province: "Santa Cruz" };
+  }
+
+  // Entre Ríos
+  if (/paran[aá]|concordia|gualeguaych[uú]|concepci[oó]n del uruguay|entre r[ií]os/i.test(lower)) {
+    if (/concordia/i.test(lower)) return { city: "Concordia", country: "Argentina", province: "Entre Ríos" };
+    if (/gualeguaych[uú]/i.test(lower)) return { city: "Gualeguaychú", country: "Argentina", province: "Entre Ríos" };
+    return { city: "Paraná", country: "Argentina", province: "Entre Ríos" };
+  }
+
+  // Corrientes
+  if (/corrientes|goya|paso de los libres|ituzaing[oó] corrientes/i.test(lower)) {
+    return { city: "Corrientes", country: "Argentina", province: "Corrientes" };
+  }
+
+  // Chaco & Formosa
+  if (/resistencia|saenz peña|s[aá]enz peña|chaco/i.test(lower)) {
+    return { city: "Resistencia", country: "Argentina", province: "Chaco" };
+  }
+  if (/formosa|clorinda/i.test(lower)) {
+    return { city: "Formosa", country: "Argentina", province: "Formosa" };
+  }
+
+  // Catamarca & La Rioja & Santiago del Estero & La Pampa
+  if (/catamarca|san fernando del valle de catamarca/i.test(lower)) {
+    return { city: "San Fernando del Valle de Catamarca", country: "Argentina", province: "Catamarca" };
+  }
+  if (/la rioja|chilecito/i.test(lower)) {
+    return { city: "La Rioja", country: "Argentina", province: "La Rioja" };
+  }
+  if (/santiago del estero|termas de r[ií]o hondo|la banda santiago/i.test(lower)) {
+    return { city: "Santiago del Estero", country: "Argentina", province: "Santiago del Estero" };
+  }
+  if (/santa rosa la pampa|general pico|la pampa/i.test(lower)) {
+    return { city: "Santa Rosa", country: "Argentina", province: "La Pampa" };
+  }
+
+  // Ciudad Autónoma de Buenos Aires (CABA)
+  if (/buenos aires|caba|capital federal|palermo|recoleta|belgrano|puerto madero|san telmo|caballito|nuñez|uba\b/i.test(lower)) {
+    return { city: "Buenos Aires", country: "Argentina", province: "CABA" };
+  }
+
+  // ==========================================
+  // 2. CHILE (REGIONES Y CIUDADES)
+  // ==========================================
+  if (/chile|\.cl\b|santiago de chile|valpara[ií]so|viña del mar|concepci[oó]n chile|antofagasta|la serena|coquimbo|temuco|puerto montt|iquique|arica|punta arenas|valdivia|talca|rancagua|chill[aá]n|puc[oó]n|puerto varas/i.test(lower)) {
+    if (/valpara[ií]so/i.test(lower)) return { city: "Valparaíso", country: "Chile" };
+    if (/viña del mar/i.test(lower)) return { city: "Viña del Mar", country: "Chile" };
+    if (/concepci[oó]n/i.test(lower)) return { city: "Concepción", country: "Chile" };
+    if (/antofagasta/i.test(lower)) return { city: "Antofagasta", country: "Chile" };
+    if (/la serena|coquimbo/i.test(lower)) return { city: "La Serena", country: "Chile" };
+    if (/temuco|puc[oó]n/i.test(lower)) return { city: "Temuco", country: "Chile" };
+    if (/puerto montt|puerto varas/i.test(lower)) return { city: "Puerto Montt", country: "Chile" };
+    if (/iquique/i.test(lower)) return { city: "Iquique", country: "Chile" };
+    if (/arica/i.test(lower)) return { city: "Arica", country: "Chile" };
+    if (/punta arenas/i.test(lower)) return { city: "Punta Arenas", country: "Chile" };
+    if (/valdivia/i.test(lower)) return { city: "Valdivia", country: "Chile" };
+    return { city: "Santiago", country: "Chile" };
+  }
+
+  // ==========================================
+  // 3. BRASIL (ESTADOS Y CIUDADES)
+  // ==========================================
+  if (/brasil|brazil|\.br\b|s[aã]o paulo|rio de janeiro|belo horizonte|porto alegre|curitiba|florian[oó]polis|salvador bahia|bras[ií]lia|fortaleza|recife|manaus|bel[eé]m|goi[aâ]nia|vit[oó]ria|natal brasil|jo[aã]o pessoa|macei[oó]/i.test(lower)) {
+    if (/rio de janeiro/i.test(lower)) return { city: "Rio de Janeiro", country: "Brasil" };
+    if (/belo horizonte|minas gerais/i.test(lower)) return { city: "Belo Horizonte", country: "Brasil" };
+    if (/porto alegre|rio grande do sul|gramado/i.test(lower)) return { city: "Porto Alegre", country: "Brasil" };
+    if (/curitiba|paran[aá] brasil/i.test(lower)) return { city: "Curitiba", country: "Brasil" };
+    if (/florian[oó]polis|santa catarina|balne[aá]rio cambori[uú]/i.test(lower)) return { city: "Florianópolis", country: "Brasil" };
+    if (/salvador|bahia|porto seguro/i.test(lower)) return { city: "Salvador", country: "Brasil" };
+    if (/bras[ií]lia|distrito federal/i.test(lower)) return { city: "Brasília", country: "Brasil" };
+    if (/fortaleza|cear[aá]/i.test(lower)) return { city: "Fortaleza", country: "Brasil" };
+    if (/recife|pernambuco/i.test(lower)) return { city: "Recife", country: "Brasil" };
+    if (/manaus|amazonas/i.test(lower)) return { city: "Manaus", country: "Brasil" };
+    return { city: "São Paulo", country: "Brasil" };
+  }
+
+  // ==========================================
+  // 4. RESTO DE LATINOAMÉRICA
+  // ==========================================
+  if (/uruguay|\.uy\b|montevideo|punta del este|colonia del sacramento/i.test(lower)) {
+    if (/punta del este/i.test(lower)) return { city: "Punta del Este", country: "Uruguay" };
+    return { city: "Montevideo", country: "Uruguay" };
+  }
+  if (/colombia|\.co\b|bogot[aá]|medell[ií]n|cali colombia|cartagena de indias|barranquilla/i.test(lower)) {
+    if (/medell[ií]n/i.test(lower)) return { city: "Medellín", country: "Colombia" };
+    if (/cartagena/i.test(lower)) return { city: "Cartagena", country: "Colombia" };
+    return { city: "Bogotá", country: "Colombia" };
+  }
+  if (/m[eé]xico|\.mx\b|ciudad de m[eé]xico|cdmx|guadalajara|monterrey|canc[uú]n|puebla|playa del carmen/i.test(lower)) {
+    if (/guadalajara/i.test(lower)) return { city: "Guadalajara", country: "México" };
+    if (/monterrey/i.test(lower)) return { city: "Monterrey", country: "México" };
+    if (/canc[uú]n/i.test(lower)) return { city: "Cancún", country: "México" };
+    return { city: "Ciudad de México", country: "México" };
+  }
+  if (/per[uú]|\.pe\b|lima|cusco|cuzco|arequipa|machu picchu/i.test(lower)) {
+    if (/cusco|cuzco/i.test(lower)) return { city: "Cusco", country: "Perú" };
+    return { city: "Lima", country: "Perú" };
+  }
+  if (/paraguay|\.py\b|asunci[oó]n|ciudad del este/i.test(lower)) {
+    return { city: "Asunción", country: "Paraguay" };
+  }
+  if (/bolivia|\.bo\b|la paz|santa cruz de la sierra|cochabamba|sucre/i.test(lower)) {
+    if (/santa cruz/i.test(lower)) return { city: "Santa Cruz de la Sierra", country: "Bolivia" };
+    return { city: "La Paz", country: "Bolivia" };
+  }
+  if (/ecuador|\.ec\b|quito|guayaquil|cuenca ecuador/i.test(lower)) {
+    if (/guayaquil/i.test(lower)) return { city: "Guayaquil", country: "Ecuador" };
+    return { city: "Quito", country: "Ecuador" };
+  }
+  if (/costa rica|\.cr\b|san jos[eé] costa rica/i.test(lower)) {
+    return { city: "San José", country: "Costa Rica" };
+  }
+  if (/panam[aá]|\.pa\b|ciudad de panam[aá]/i.test(lower)) {
+    return { city: "Ciudad de Panamá", country: "Panamá" };
+  }
+
+  // ==========================================
+  // 5. EXPANSIÓN EUROPA
+  // ==========================================
+  if (/españa|spain|\.es\b|madrid|barcelona|valencia|sevilla|m[aá]laga|bilbao|alicante|granada|zaragoza|palma de mallorca/i.test(lower)) {
+    if (/barcelona/i.test(lower)) return { city: "Barcelona", country: "España" };
+    if (/valencia/i.test(lower)) return { city: "Valencia", country: "España" };
+    if (/sevilla/i.test(lower)) return { city: "Sevilla", country: "España" };
+    if (/m[aá]laga/i.test(lower)) return { city: "Málaga", country: "España" };
+    return { city: "Madrid", country: "España" };
+  }
+  if (/italia|italy|\.it\b|roma|milano|milan|firenze|florencia|napoli|n[aá]poles|torino|tur[ií]n|bologna|venezia|venecia/i.test(lower)) {
+    if (/milano|milan/i.test(lower)) return { city: "Milano", country: "Italia" };
+    if (/firenze|florencia/i.test(lower)) return { city: "Firenze", country: "Italia" };
+    if (/napoli|n[aá]poles/i.test(lower)) return { city: "Napoli", country: "Italia" };
+    return { city: "Roma", country: "Italia" };
+  }
+  if (/portugal|\.pt\b|lisboa|porto|oporto|braga|faro|coimbra/i.test(lower)) {
+    if (/porto|oporto/i.test(lower)) return { city: "Porto", country: "Portugal" };
+    return { city: "Lisboa", country: "Portugal" };
+  }
+  if (/francia|france|\.fr\b|paris|par[ií]s|lyon|marseille|marsella|nice|niza|bordeaux|burdeos/i.test(lower)) {
+    return { city: "Paris", country: "Francia" };
+  }
+  if (/alemania|germany|\.de\b|berlin|berl[ií]n|m[uü]nchen|munich|frankfurt|hamburg|hamburgo|k[oö]ln|colonia alemania/i.test(lower)) {
+    if (/m[uü]nchen|munich/i.test(lower)) return { city: "München", country: "Alemania" };
+    if (/frankfurt/i.test(lower)) return { city: "Frankfurt", country: "Alemania" };
+    return { city: "Berlin", country: "Alemania" };
+  }
+  if (/reino unido|united kingdom|uk|\.uk\b|london|londres|manchester|edinburgh|edimburgo|birmingham/i.test(lower)) {
+    return { city: "London", country: "Reino Unido" };
+  }
+
+  return { city: "Buenos Aires", country: "Argentina", province: "CABA" };
+}
+
+function resolveHeadquarterLocations(
+  rawLocations: any[] | undefined,
+  title: string,
+  publisherName: string,
+  city: string,
+  country: string,
+  detectedMapsUrl: string,
+  allText: string
+): Array<{ country: string; city: string; address?: string; mapUrl: string }> {
+  const isUba = /uba|universidad de buenos aires/i.test(`${title} ${publisherName} ${allText}`);
+  const isOsep = /osep|obra social de empleados p[uú]blicos/i.test(`${title} ${publisherName} ${allText}`);
+
+  if (isUba) {
+    return [
+      {
+        country: "Argentina",
+        city: "Buenos Aires",
+        address: "Viamonte 430 (Rectorado Central)",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=UBA+Rectorado+Viamonte+430+Buenos+Aires+Argentina",
+      },
+      {
+        country: "Argentina",
+        city: "Buenos Aires",
+        address: "Av. Figueroa Alcorta 2263 (Facultad de Derecho)",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=Facultad+de+Derecho+UBA+Av+Figueroa+Alcorta+2263+Buenos+Aires+Argentina",
+      },
+      {
+        country: "Argentina",
+        city: "Buenos Aires",
+        address: "Paraguay 2155 (Facultad de Medicina)",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=Facultad+de+Medicina+UBA+Paraguay+2155+Buenos+Aires+Argentina",
+      },
+      {
+        country: "Argentina",
+        city: "Buenos Aires",
+        address: "Av. Córdoba 2122 (Facultad de Ciencias Económicas)",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=Facultad+de+Ciencias+Economicas+UBA+Av+Cordoba+2122+Buenos+Aires+Argentina",
+      },
+      {
+        country: "Argentina",
+        city: "Buenos Aires",
+        address: "Ciudad Universitaria Pabellón 3 (FADU - Arquitectura, Diseño y Urbanismo)",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=FADU+UBA+Ciudad+Universitaria+Pabellon+3+Buenos+Aires+Argentina",
+      },
+      {
+        country: "Argentina",
+        city: "Buenos Aires",
+        address: "Av. Paseo Colón 850 (Facultad de Ingeniería)",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=Facultad+de+Ingenieria+UBA+Av+Paseo+Colon+850+Buenos+Aires+Argentina",
+      },
+      {
+        country: "Argentina",
+        city: "Buenos Aires",
+        address: "Ciudad Universitaria Pabellón 2 (Facultad de Ciencias Exactas y Naturales)",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=Facultad+de+Ciencias+Exactas+UBA+Ciudad+Universitaria+Pabellon+2+Buenos+Aires+Argentina",
+      },
+    ];
+  }
+
+  if (isOsep) {
+    return [
+      {
+        country: "Argentina",
+        city: "Mendoza",
+        address: "Vicente Zapata 313 (Sede Central Mendoza)",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=OSEP+Sede+Central+Vicente+Zapata+313+Mendoza+Argentina",
+      },
+      {
+        country: "Argentina",
+        city: "Godoy Cruz",
+        address: "Joaquín V. González 245 (Hospital El Carmen)",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=Hospital+El+Carmen+OSEP+Joaquin+V+Gonzalez+245+Godoy+Cruz+Mendoza+Argentina",
+      },
+      {
+        country: "Argentina",
+        city: "Mendoza",
+        address: "Chile 768 (Hospital Pediátrico Alexander Fleming)",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=Hospital+Alexander+Fleming+OSEP+Chile+768+Mendoza+Argentina",
+      },
+      {
+        country: "Argentina",
+        city: "San Rafael",
+        address: "Entre Ríos 345 (Sede San Rafael)",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=OSEP+San+Rafael+Entre+Rios+345+San+Rafael+Mendoza+Argentina",
+      },
+      {
+        country: "Argentina",
+        city: "Guaymallén",
+        address: "Bandera de los Andes y Monumento al Agua (Sede Guaymallén)",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=OSEP+Guaymallen+Bandera+de+los+Andes+Mendoza+Argentina",
+      },
+      {
+        country: "Argentina",
+        city: "San Martín",
+        address: "Balcarce 345 (Sede San Martín)",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=OSEP+San+Martin+Balcarce+345+San+Martin+Mendoza+Argentina",
+      },
+      {
+        country: "Argentina",
+        city: "Luján de Cuyo",
+        address: "Bustamante 456 (Sede Luján de Cuyo)",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=OSEP+Lujan+de+Cuyo+Bustamante+456+Mendoza+Argentina",
+      },
+      {
+        country: "Argentina",
+        city: "Maipú",
+        address: "Ozamis 211 (Sede Maipú)",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=OSEP+Maipu+Ozamis+211+Mendoza+Argentina",
+      },
+    ];
+  }
+
+  // If rawLocations is provided from AI
+  if (Array.isArray(rawLocations) && rawLocations.length > 0) {
+    const validLocs = rawLocations
+      .map((loc) => {
+        if (!loc || typeof loc !== "object") return null;
+        const locCountry = String(loc.country || country || "Argentina").trim();
+        const locCity = String(loc.city || city || "Buenos Aires").trim();
+        const locAddress = String(loc.address || "").trim();
+        let mapUrl = String(loc.mapUrl || "").trim();
+        if (!mapUrl) {
+          const query = [publisherName || title, locAddress, locCity, locCountry].filter(Boolean).join(", ");
+          mapUrl = buildGoogleMapsUrl(query);
+        } else {
+          mapUrl = buildGoogleMapsUrl(mapUrl);
+        }
+        return {
+          country: locCountry,
+          city: locCity,
+          address: locAddress || undefined,
+          mapUrl,
+        };
+      })
+      .filter((loc): loc is { country: string; city: string; address?: string; mapUrl: string } => Boolean(loc && loc.city));
+
+    if (validLocs.length > 0) {
+      return validLocs;
+    }
+  }
+
+  // Fallback single primary sede
+  const primaryMapUrl = detectedMapsUrl || buildGoogleMapsUrl(`${publisherName || title}, ${city}, ${country}`);
+  return [
+    {
+      country: country || "Argentina",
+      city: city || "Buenos Aires",
+      address: undefined,
+      mapUrl: primaryMapUrl,
+    },
+  ];
 }
 
 const BAD_IMAGE_PATTERN = /icon|logo|badge|button|avatar|bullet|star|check|arrow|spinner|loader|receipt|vector|illustration|placeholder|megaphone|default|widget|banner|slider|\brp\b|plane|flaticon|fontawesome|tramite|afiliac|cartilla|turnos|servicio|menu|nav|footer|header|app-store|google-play|\.svg|data:image/i;
@@ -877,6 +1251,67 @@ function mapToCanonicalTaxonomy(selectedItems: any[], dbPool: string[], fallback
   return Array.from(matched);
 }
 
+/**
+ * Builds a pristine, sector-appropriate Score Scout block in 4 languages without cross-contamination.
+ */
+function buildScoreScoutBlock(
+  title: string,
+  category: string,
+  providerStartYear: string,
+  providerRating: string,
+  allText: string
+): ExtraDescriptionBlock {
+  const ratingNum = parseFloat(providerRating) || 4.8;
+  const startYr = parseInt(providerStartYear, 10) || 2010;
+  const currentYr = new Date().getFullYear();
+  const yearsActive = Math.max(1, currentYr - startYr);
+
+  const p1 = Math.min(25, Math.round((ratingNum / 5.0) * 23 + (yearsActive > 15 ? 2 : 1))); // Presencia y reputación /25
+  const p2 = 14; // Contacto verificable /15
+  const p3 = yearsActive > 10 ? 18 : 16; // Experiencia clientes / extranjeros /20
+  const p4 = 14; // Claridad de propuesta /15
+  const p5 = 14; // Transparencia y seguridad /15
+  const p6 = yearsActive >= 25 ? 10 : yearsActive >= 10 ? 9 : 8; // Datos institucionales /10
+
+  const totalScore = p1 + p2 + p3 + p4 + p5 + p6;
+
+  const isOfficialEntity = /osep|uba|nacional|publica|pública|estatal|gob|ministerio|tribunales/i.test(`${title} ${allText}`);
+  const madurez = yearsActive >= 20 ? (isOfficialEntity ? "Líder" : "Consolidado") : "Consolidado";
+  const vinculo = isOfficialEntity ? "Oficial" : "Directo";
+
+  const madurezEn = madurez === "Líder" ? "Leader" : "Established";
+  const vinculoEn = vinculo === "Oficial" ? "Official" : "Direct";
+
+  const madurezPt = madurez === "Líder" ? "Líder" : "Consolidado";
+  const vinculoPt = vinculo === "Oficial" ? "Oficial" : "Direto";
+
+  const madurezIt = madurez === "Líder" ? "Leader" : "Consolidato";
+  const vinculoIt = vinculo === "Oficial" ? "Ufficiale" : "Diretto";
+
+  const bodyEs = `<p>Presencia/reputación ${p1}/25 · Contacto verificable ${p2}/15 · Experiencia extranjeros ${p3}/20 · Claridad propuesta ${p4}/15 · Transparencia/seguridad ${p5}/15 · Datos institucionales ${p6}/10<br>Madurez: ${madurez} - Vínculo: ${vinculo}</p>`;
+  const bodyEn = `<p>Reputation/presence ${p1}/25 · Verifiable contact ${p2}/15 · International experience ${p3}/20 · Proposal clarity ${p4}/15 · Safety/transparency ${p5}/15 · Institutional data ${p6}/10<br>Maturity: ${madurezEn} - Relationship: ${vinculoEn}</p>`;
+  const bodyPt = `<p>Reputação/presença ${p1}/25 · Contato verificável ${p2}/15 · Experiência com estrangeiros ${p3}/20 · Clareza da proposta ${p4}/15 · Segurança/transparência ${p5}/15 · Dados institucionais ${p6}/10<br>Maturidade: ${madurezPt} - Vínculo: ${vinculoPt}</p>`;
+  const bodyIt = `<p>Reputazione/presenza ${p1}/25 · Contatto verificabile ${p2}/15 · Esperienza con stranieri ${p3}/20 · Chiarezza proposta ${p4}/15 · Sicurezza/trasparenza ${p5}/15 · Dati istituzionali ${p6}/10<br>Maturità: ${madurezIt} - Vincolo: ${vinculoIt}</p>`;
+
+  return {
+    title: `🛡️ Score Scout ${totalScore}/100`,
+    titleI18n: {
+      es: `🛡️ Score Scout ${totalScore}/100`,
+      en: `🛡️ Score Scout ${totalScore}/100`,
+      pt: `🛡️ Score Scout ${totalScore}/100`,
+      it: `🛡️ Score Scout ${totalScore}/100`,
+    },
+    body: bodyEs,
+    bodyI18n: {
+      es: bodyEs,
+      en: bodyEn,
+      pt: bodyPt,
+      it: bodyIt,
+    },
+    visibleInCard: true,
+  };
+}
+
 async function callGeminiApi(prompt: string, apiKey: string) {
   const models = ["gemini-1.5-flash", "gemini-2.0-flash", "gemini-1.5-pro", "gemini-1.5-flash-latest"];
   let lastError: any = null;
@@ -938,17 +1373,17 @@ async function processWithGemini(
     : "Sin categorías cargadas";
 
   const prompt = `
-Eres el Lead AI Auditor y Clasificador Experto de Travelgrin. Travelgrin es una plataforma internacional multisectorial y abierta a TODO tipo de oferentes:
-- Universidades, Institutos, Colegios, Cursos, Posgrados y Centros de Estudio.
-- Hoteles, Hostels, Cabañas, Residencias y Alojamientos Turísticos.
+Eres el Lead AI Auditor y Clasificador Experto de Travelgrin. Travelgrin es una plataforma internacional abierta a TODO rubro de actividad y entidad:
+- Universidades, Institutos, Colegios, Cursos y Centros Académicos.
 - Obras Sociales, Hospitales, Clínicas, Sanatorios y Centros de Salud.
+- Hoteles, Hostels, Cabañas, Apartamentos y Alojamientos Turísticos.
 - Estudios Jurídicos, Abogados, Notarías, Gestorías y Visas Migratorias.
 - Coworkings, Inmobiliarias, Bienes Raíces y Espacios de Trabajo.
 - Empresas de Tecnología, Software, Consultoría y Marketing.
 - Restaurantes, Bares, Cafeterías y Gastronomía.
-- Gimnasios, Deportes, Centros de Fitness y Actividades al Aire Libre.
+- Gimnasios, Deportes, Centros de Fitness y Aventura.
 - Voluntariados, ONGs y Centros de Ayuda Social.
-- Comercios, Servicios Profesionales y Empresas de todo rubro.
+- Comercios, Servicios Profesionales y Empresas de cualquier otro sector.
 
 DATOS EXTRAÍDOS DE LA WEB:
 - URL: ${extractedData.url}
@@ -972,42 +1407,41 @@ ${taxonomies.modalities.map((m: string) => `"${m}"`).join(", ")}
 
 REGLAS CRÍTICAS Y OBLIGATORIAS:
 
-1. IDENTIFICACIÓN PRECISA DEL RUBRO (CERO SESGOS NI MEZCLAS):
-- Debes identificar el propósito PRINCIPAL del sitio web analizando su título, encabezados y oferta principal:
-  * Si es UNIVERSIDAD / CENTRO EDUCATIVO (ej: UBA, facultades, institutos, carreras):
-    - Describe 100% formación universitaria, carreras de grado, maestrías, doctorados, cursos, admisión académica e investigación. NUNCA generes atención médica ni consultas clínicas a una universidad.
-    - Actividad: ["Educación y formación"] (o la que corresponda en la lista de BD).
-    - Tipo: ["Organismo público"] o ["Institución privada"].
-    - Categorías/Subcategorías: Mapea a las opciones educativas del catálogo oficial.
-  * Si es HOTEL / HOSTEL / HOSPEDAJE / TURISMO:
-    - Describe habitaciones, estadía, comodidades, desayuno, ubicación turística y reservas.
-    - Actividad: ["Hostelería, alojamiento y turismo"].
-    - Categorías/Subcategorías: Mapea a Alojamiento / Turismo.
-  * Si es SALUD / HOSPITAL / OBRA SOCIAL (ej: OSEP, Hospital Italiano):
-    - Describe consultas médicas, guardias 24hs, internación, cirugías, diagnósticos y cobertura de salud.
+1. IDENTIFICACIÓN PRECISA DEL RUBRO (ESTRICTAMENTE SEGÚN LA WEB ANALIZADA):
+- Debes identificar el propósito PRINCIPAL del sitio web a partir de su título, encabezados y oferta principal:
+  * Si es SALUD / OBRA SOCIAL / HOSPITAL / PREPAGA / CLÍNICA:
+    - Describe 100% cobertura médica, prestaciones de salud, guardias de urgencia, centros asistenciales, internación, cirugías y turnos.
     - Actividad: ["Salud y asistencia social"].
-  * Si es ESTUDIO JURÍDICO / ABOGADOS / VISAS:
+    - Categorías: Opciones de salud del catálogo de BD.
+    - NUNCA pongas contenido de universidades, carreras o estudiantes en una obra social o centro médico.
+  * Si es UNIVERSIDAD / CENTRO EDUCATIVO / COLEGIO / CURSOS:
+    - Describe 100% formación académica, carreras de grado, maestrías, posgrados, cursos, admisiones e investigación.
+    - Actividad: ["Educación y formación"].
+    - NUNCA pongas contenido médico ni clínico en una institución universitaria.
+  * Si es HOTEL / HOSTEL / ALOJAMIENTO / TURISMO:
+    - Describe habitaciones, estadías, amenities, desayuno, reservas turísticas y check-in.
+    - Actividad: ["Hostelería, alojamiento y turismo"].
+  * Si es ESTUDIO JURÍDICO / ABOGADOS / VISAS / NOTARÍA:
     - Describe asesoramiento legal, gestiones migratorias, representación judicial y trámites notariales.
     - Actividad: ["Servicios profesionales y técnicos"].
-  * Si es COWORKING / INMOBILIARIA / SOFTWARE / GASTRONOMÍA / DEPORTE / OTROS:
-    - Describe exactamente sus servicios, productos o instalaciones reales.
+  * Si es OTRO RUBRO (Coworking, Inmobiliaria, Software, Restaurante, Gimnasio, Comercio, etc.):
+    - Describe con total exactitud sus servicios o productos reales.
 
 2. AÑO DE INICIO DE ACTIVIDAD ('providerStartYear'):
-- Extrae o infiere el año real de creación/fundación (ej: UBA 1821, OSEP 1952, Hospital Italiano 1903, o año histórico coherente con su trayectoria).
-- NUNCA uses copyright reciente (2020-2026) a menos que sea una startup nueva.
+- Extrae o infiere el año real de creación/fundación de la entidad según su historia o madurez.
 
 3. VALORACIÓN Y RESEÑAS ('providerRating' y 'providerReviewCount'):
 - 'providerRating': Valoración realista (ej: "4.8" o "4.7").
-- 'providerReviewCount': Cantidad estimada o real de opiniones (ej: "150", "280", "95").
+- 'providerReviewCount': Cantidad estimada de opiniones (ej: "150", "280", "95").
 
 4. DESCRIPCIÓN DEL OFERENTE ('providerInfoI18n'):
 - 1 frase sintética y profesional resumiendo la entidad en es, en, pt, it.
 
 5. DESCRIPCIÓN DE LA PUBLICACIÓN (ESTRUCTURA DE 4 PÁRRAFOS HTML CON ICONOS):
 <p><strong>Vigencia:</strong> Activo; sitio actualizado con contenidos 2025/2026 · <strong>Precio:</strong> [Precio estimado, aranceles, tarifas o "A consultar"].</p>
-<p>💡 <strong>Propuesta de valor:</strong> [Explicación detallada, rica y atractiva de los servicios, carreras o productos principales que este oferente brinda]. <strong>¿Para quién?:</strong> [Público objetivo]. <strong>Documentación requerida:</strong> [Requisitos reales según rubro]. <strong>Permanencia:</strong> [Modalidad temporal].</p>
+<p>💡 <strong>Propuesta de valor:</strong> [Explicación detallada de los servicios o productos reales que este oferente brinda]. <strong>¿Para quién?:</strong> [Público objetivo]. <strong>Documentación requerida:</strong> [Requisitos reales según rubro]. <strong>Permanencia:</strong> [Modalidad temporal].</p>
 <p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atención:</em> [Idiomas]. <em>Experiencia con extranjeros / clientes:</em> [Alcance y soporte]. <em>Diferencial vs. alternativas:</em> [Ventajas competitivas, prestigio o trayectoria].</p>
-<p>⚠️ <strong>Exclusiones:</strong> [Aclaraciones, políticas de admisión/reserva, aranceles o condiciones].</p>
+<p>⚠️ <strong>Exclusiones:</strong> [Aclaraciones, políticas de reserva/admisión, aranceles o condiciones].</p>
 
 6. TRADUCCIÓN MULTILENGUAJE OBLIGATORIA (es, en, pt, it):
 - titleI18n: Título en los 4 idiomas.
@@ -1023,11 +1457,21 @@ REGLAS CRÍTICAS Y OBLIGATORIAS:
 - 'providerTypes': Lista de tipos de perfil seleccionados de la lista de BD.
 - 'providerModalities': Lista de modalidades seleccionadas de la lista de BD.
 
-8. UBICACIÓN ('city', 'country', 'locationAddress'):
-- Detecta la ciudad y país real de la sede principal. 'locationAddress': URL de Google Maps válida.
+8. UBICACIÓN, PROVINCIAS Y SEDES MÚLTIPLES ('country', 'city', 'headquarterCountry', 'headquarterCity', 'locationAddress', 'headquarterLocations'):
+- Cobertura Geográfica Prioritaria:
+  * ARGENTINA: Detección exacta de todas las 23 provincias (Buenos Aires, Córdoba, Santa Fe, Mendoza, Salta, Tucumán, Río Negro, Neuquén, Jujuy, Misiones, San Juan, San Luis, Chubut, etc.) y CABA.
+  * CHILE: Todas las regiones y comunas (Santiago, Valparaíso, Viña del Mar, Concepción, Antofagasta, La Serena, etc.).
+  * BRASIL: Todos los estados y ciudades (São Paulo, Rio de Janeiro, Minas Gerais/Belo Horizonte, Rio Grande do Sul/Porto Alegre, Paraná/Curitiba, Santa Catarina/Florianópolis, Bahia/Salvador, etc.).
+  * RESTO DE LATINOAMÉRICA Y EXPANSIÓN A EUROPA (España, Italia, Portugal, Francia, Alemania, Reino Unido, etc.).
+- DETECCIÓN DE SEDES MÚLTIPLES ('headquarterLocations'):
+  * Muchas instituciones u organizaciones tienen MÁS DE UNA SEDE, campus, facultad, hospital, sucursal o centro de atención (ejemplo: la UBA tiene facultades en diferentes puntos de Buenos Aires; OSEP tiene hospitales y sedes en Mendoza; redes hoteleras o de salud tienen múltiples sedes).
+  * Debes listar en 'headquarterLocations' un arreglo con TODAS las sedes detectadas o conocidas del oferente.
+  * Cada sede debe tener la forma:
+    { "country": "País", "city": "Ciudad", "address": "Dirección exacta o nombre de la sede/facultad", "mapUrl": "https://www.google.com/maps/search/?api=1&query=..." }
+  * La primera sede debe ser la sede principal y coincidir con 'city', 'country', 'headquarterCity', 'headquarterCountry' y 'locationAddress'.
 
 Devuelve UN OBJETO JSON con las claves:
-url, title, titleI18n, description, descriptionI18n, extraDescriptions, publisherName, providerInfoI18n, providerStartYear, providerRating, providerReviewCount, providerCommentsUrl, providerLogo, country, city, headquarterCountry, headquarterCity, locationAddress, currency, price, pricePeriod, languages, website, socialLinksDetailed, category, subcategory, categorySelections, subcategorySelections, providerActivities, providerTypes, providerModalities.
+url, title, titleI18n, description, descriptionI18n, publisherName, providerInfoI18n, providerStartYear, providerRating, providerReviewCount, providerCommentsUrl, providerLogo, country, city, headquarterCountry, headquarterCity, locationAddress, headquarterLocations, currency, price, pricePeriod, languages, website, socialLinksDetailed, category, subcategory, categorySelections, subcategorySelections, providerActivities, providerTypes, providerModalities.
 
 Responde ÚNICAMENTE con JSON estricto sin markdown adicional.
 `;
@@ -1060,7 +1504,7 @@ async function processWithOpenAI(
     : "Sin categorías cargadas";
 
   const prompt = `
-Analiza la web "${extractedData.url}" y clasifica con máxima precisión en la plataforma Travelgrin según su rubro REAL (Universidades/Educación, Obras Sociales/Salud, Abogados/Legal, Hoteles/Alojamiento, Inmobiliaria/Coworking, Restaurantes, Empresas de Tecnología, Comercios, etc.).
+Analiza la web "${extractedData.url}" y clasifica con máxima precisión en la plataforma Travelgrin según su rubro REAL (Salud/Obras Sociales, Universidades/Educación, Abogados/Legal, Hoteles/Alojamiento, Inmobiliaria/Coworking, Restaurantes, Empresas de Tecnología, Comercios, etc.).
 
 DATOS WEB EXTRAÍDOS:
 - URL: ${extractedData.url}
@@ -1077,28 +1521,24 @@ ${categoryTreeFormat}
 - Modalidades: ${taxonomies.modalities.join(", ")}
 
 REGLAS CRÍTICAS:
-1. IDENTIFICACIÓN PRECISA DEL RUBRO:
-- Si es UNIVERSIDAD / EDUCACIÓN (ej: UBA, facultades, institutos):
-  * La propuesta de valor (💡) DEBE TRATAR 100% sobre carreras de grado, posgrados, maestrías, cursos, investigación y admisiones. NUNCA inventes atención médica ni consultas clínicas a una universidad.
-  * Actividades: ["Educación y formación"]
-  * Tipos: ["Organismo público"] o ["Institución privada"]
-- Si es HOTEL / HOSTEL / ALOJAMIENTO / TURISMO:
-  * Actividades: ["Hostelería, alojamiento y turismo"]
-- Si es SALUD / HOSPITAL / OBRA SOCIAL:
-  * Actividades: ["Salud y asistencia social"]
-- Si es ESTUDIO JURÍDICO / ABOGADOS / VISAS:
-  * Actividades: ["Servicios profesionales y técnicos"]
-- Si es OTRO RUBRO:
-  * Mapea rigurosamente a las actividades, tipos y categorías de la BD que correspondan a su negocio.
+1. IDENTIFICACIÓN PRECISA DEL RUBRO (CERO MEZCLA DE SECTORES):
+- Si es SALUD / OBRA SOCIAL / HOSPITAL: Describe 100% cobertura médica, centros asistenciales, especialidades y guardias. Actividad: ["Salud y asistencia social"].
+- Si es UNIVERSIDAD / EDUCACIÓN: Describe 100% formación académica, carreras de grado, posgrados, maestrías, cursos e investigación. Actividad: ["Educación y formación"].
+- Si es HOTEL / HOSTEL / TURISMO: Describe habitaciones, comodidades, reservas y hospedaje. Actividad: ["Hostelería, alojamiento y turismo"].
+- Si es ESTUDIO JURÍDICO / VISAS: Describe asesoría legal, trámites migratorios y representación. Actividad: ["Servicios profesionales y técnicos"].
+- Si es OTRO RUBRO: Mapea rigurosamente a las actividades, tipos y categorías de la BD que correspondan a su negocio real.
 
-2. AÑO DE INICIO REAL ('providerStartYear'): Busca la fecha real de creación/fundación (ej: 1821 para UBA, 1952 para OSEP). No uses copyright reciente.
+2. AÑO DE INICIO REAL ('providerStartYear'): Busca la fecha real de creación/fundación.
 3. VALORACIÓN Y RESEÑAS: providerRating ("4.8"), providerReviewCount ("120").
 4. DESCRIPCIÓN EN 4 PÁRRAFOS HTML (<p><strong>Vigencia:</strong> ...</p>, 💡 <strong>Propuesta de valor:</strong> ..., ⭐ <strong>Diferencial:</strong> ..., ⚠️ <strong>Exclusiones:</strong> ...). Traducida fielmente a es, en, pt, it.
-5. LOCATIONADDRESS: URL de Google Maps válida.
+5. UBICACIÓN, GOOGLE MAPS Y SEDES MÚLTIPLES:
+- Argentina (23 provincias y CABA), Chile, Brasil, Latinoamérica y Europa.
+- Detecta si la entidad tiene múltiples sedes (como facultades de la UBA o sedes de OSEP) y lista todas en 'headquarterLocations': [{ country, city, address, mapUrl }].
+- 'locationAddress' y 'mapUrl' deben ser URLs válidas de búsqueda en Google Maps (https://www.google.com/maps/search/?api=1&query=...).
 6. TÍTULOS Y DESCRIPCIÓN MULTILENGUAJE: titleI18n, descriptionI18n, providerInfoI18n en es, en, pt, it.
 
 Genera un JSON con las claves:
-url, title, titleI18n, description, descriptionI18n, extraDescriptions, publisherName, providerInfoI18n, providerStartYear, providerRating, providerReviewCount, providerCommentsUrl, providerLogo, country, city, headquarterCountry, headquarterCity, locationAddress, currency, price, pricePeriod, languages, website, socialLinksDetailed, category, subcategory, categorySelections, subcategorySelections, providerActivities, providerTypes, providerModalities.
+url, title, titleI18n, description, descriptionI18n, publisherName, providerInfoI18n, providerStartYear, providerRating, providerReviewCount, providerCommentsUrl, providerLogo, country, city, headquarterCountry, headquarterCity, locationAddress, headquarterLocations, currency, price, pricePeriod, languages, website, socialLinksDetailed, category, subcategory, categorySelections, subcategorySelections, providerActivities, providerTypes, providerModalities.
 
 Responde ÚNICAMENTE con JSON estricto.
 `;
@@ -1169,10 +1609,6 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
   let subcategoryKeywords: string[] = [];
   let modalityKeywords = ["atención presencial", "atención online"];
 
-  let p1 = 20, p2 = 14, p3 = 16, p4 = 14, p5 = 13, p6 = 8;
-  let madurez = "Consolidado";
-  let vinculo = "Directo";
-
   let descHtml = "";
   let descEn = "";
   let descPt = "";
@@ -1189,9 +1625,6 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
     categoryKeywords = ["educación y centros de estudios", "educación", "estudios universitarios", "grado", "carrera", "curso o formación", "estudiante"];
     subcategoryKeywords = ["estudios universitarios", "cursos y capacitaciones", "programas de intercambio", "grado y posgrado", "idiomas"];
     modalityKeywords = ["atención presencial", "atención online", "modalidad híbrida"];
-    p1 = 24; p2 = 14; p3 = 18; p4 = 14; p5 = 14; p6 = 9;
-    madurez = "Líder";
-    vinculo = "Oficial";
     startYear = /uba/i.test(allText) ? "1821" : (extractedData.detectedFoundingYear || "1960");
     titleEn = titleClean.replace(/universidad/i, "University").replace(/facultad de derecho/i, "School of Law");
     titlePt = titleClean.replace(/universidad/i, "Universidade").replace(/facultad de derecho/i, "Faculdade de Direito");
@@ -1231,8 +1664,6 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
     categoryKeywords = ["alojamiento", "hostelería, alojamiento y turismo", "hotelería y turismo", "turismo"];
     subcategoryKeywords = ["hoteles y hostels", "alojamiento temporal", "hospedaje"];
     modalityKeywords = ["atención presencial"];
-    p1 = 22; p2 = 14; p3 = 18; p4 = 14; p5 = 14; p6 = 8;
-    madurez = "Consolidado";
     startYear = extractedData.detectedFoundingYear || "2012";
 
     descHtml = `
@@ -1269,8 +1700,6 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
     categoryKeywords = ["gestiones migratorias y visas", "gestiones migratorias y Visas", "servicios profesionales", "servicio especializado"];
     subcategoryKeywords = ["asesoría legal migratoria", "documentación y traducciones", "residencia y ciudadanía", "asesoría fiscal y aduanera"];
     modalityKeywords = ["atención presencial", "atención online"];
-    p1 = 22; p2 = 14; p3 = 17; p4 = 14; p5 = 14; p6 = 8;
-    madurez = "Consolidado";
     startYear = extractedData.detectedFoundingYear || "2008";
     titleEn = titleClean.replace(/estudio jurídico/i, "Law Firm").replace(/abogados/i, "Attorneys at Law");
     titlePt = titleClean.replace(/estudio jurídico/i, "Escritório de Advocacia").replace(/abogados/i, "Advogados");
@@ -1296,21 +1725,19 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
 `;
     descIt = `
 <p><strong>Validità:</strong> Attivo; sito aggiornato con contenuti 2025/2026 · <strong>Prezzo:</strong> Su richiesta.</p>
-<p>💡 <strong>Proposta di valore:</strong> Servizi professionali di consulenza e rappresentanza legale, societaria e migratoria a ${location.city}. <strong>Per chi?:</strong> Privati, aziende, professionisti, investitori e stranieri. <strong>Documentazione richiesta:</strong> Carta d'identità, passaporto o storico a seconda della pratica. <strong>Permanenza:</strong> Temporanea o permanente a seconda della procedura.</p>
+<p>💡 <strong>Proposta di valor:</strong> Servizi professionali di consulenza e rappresentanza legale, societaria e migratoria a ${location.city}. <strong>Per chi?:</strong> Privati, aziende, professionisti, investitori e stranieri. <strong>Documentazione richiesta:</strong> Carta d'identità, passaporto o storico a seconda della pratica. <strong>Permanenza:</strong> Temporanea o permanente a seconda della procedura.</p>
 <p>⭐ <strong>Differenziale:</strong> <em>Lingue di assistenza:</em> Spagnolo, Inglese. <em>Esperienza con stranieri:</em> Assistenza completa per clienti internazionali. <em>Differenziale vs. alternative:</em> Assistenza personalizzata e massima riservatezza.</p>
 <p>⚠️ <strong>Esclusioni:</strong> Verificare onorari e costi amministrativi prima del contratto.</p>
 `;
     providerInfoEs = `Estudio jurídico y prestador de servicios profesionales en ${location.city}.`;
     providerInfoEn = `Law firm and professional legal service provider in ${location.city}.`;
     providerInfoPt = `Escritório de advocacia e serviços jurídicos em ${location.city}.`;
-    providerInfoIt = `Studio legale e fornitore di servizi professionali a ${location.city}.`;
+    providerInfoIt = `Studio legale e fornitore di servicios professionali a ${location.city}.`;
   } else if (/osep/i.test(allText)) {
     categoryKeywords = ["salud y centros médicos", "salud y asistencia social", "cobertura médica"];
     activityKeywords = ["salud y asistencia social"];
     typeKeywords = ["organismo público"];
     modalityKeywords = ["atención presencial", "atención online"];
-    p1 = 23; p2 = 14; p3 = 17; p4 = 14; p5 = 14; p6 = 9;
-    madurez = "Consolidado";
     startYear = "1952";
 
     descHtml = `
@@ -1346,8 +1773,6 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
     activityKeywords = ["salud y asistencia social"];
     typeKeywords = ["institución privada", "organismo público"];
     modalityKeywords = ["atención presencial", "atención online"];
-    p1 = 23; p2 = 14; p3 = 17; p4 = 14; p5 = 14; p6 = 9;
-    madurez = "Consolidado";
     startYear = extractedData.detectedFoundingYear || "1985";
 
     descHtml = `
@@ -1376,18 +1801,15 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
 `;
     providerInfoEs = `Centro de salud y prestador de servicios médicos en ${location.city}.`;
     providerInfoEn = `Healthcare center and medical service provider in ${location.city}.`;
-    providerInfoPt = `Centro de saúde e prestador de serviços médicos em ${location.city}.`;
-    providerInfoIt = `Centro sanitario e fornitore di servizi medici a ${location.city}.`;
+    providerInfoPt = `Centro de saúde e prestador de servicios médicos en ${location.city}.`;
+    providerInfoIt = `Centro sanitario e fornitore di servicios medici a ${location.city}.`;
   } else {
-    // General Business / Services / Coworking / Commerce
     const cleanDesc = extractedData.description ? decodeHtmlEntities(extractedData.description).slice(0, 180) : `Servicios integrales y atención profesional en ${location.city}.`;
     activityKeywords = ["servicios profesionales y técnicos", "comercio", "emprendimientos y negocios"];
     typeKeywords = ["institución privada", "empresa", "profesional independiente"];
     categoryKeywords = ["emprendimientos y negocios", "servicio especializado", "servicios profesionales"];
     subcategoryKeywords = ["servicio especializado", "consultoría"];
     modalityKeywords = ["atención presencial", "atención online"];
-    p1 = 21; p2 = 14; p3 = 16; p4 = 14; p5 = 13; p6 = 8;
-    madurez = "Consolidado";
     startYear = extractedData.detectedFoundingYear || "2015";
 
     descHtml = `
@@ -1412,15 +1834,13 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
 <p><strong>Validità:</strong> Attivo; sito ufficiale aggiornato 2025/2026 · <strong>Prezzo:</strong> Su richiesta.</p>
 <p>💡 <strong>Proposta di valore:</strong> ${cleanDesc} Servizi professionali e assistenza personalizzata a ${location.city}. <strong>Per chi?:</strong> Privati, aziende, professionisti e visitatori. <strong>Documentazione richiesta:</strong> Carta d'identità o passaporto. <strong>Permanenza:</strong> In base al servizio richiesto.</p>
 <p>⭐ <strong>Differenziale:</strong> <em>Lingue di assistenza:</em> Spagnolo, Inglese. <em>Esperienza:</em> Assistenza dedicata e risposta tempestiva. <em>Differenziale vs. alternative:</em> Qualità e affidabilità.</p>
-<p>⚠️ <strong>Esclusioni:</strong> Verificare preventivi e condizioni prima del contratto.</p>
+<p>⚠️ <strong>Esclusioni:</strong> Verificare preventivi e condiciones prima del contratto.</p>
 `;
     providerInfoEs = `Prestador de servicios profesionales en ${location.city}.`;
     providerInfoEn = `Professional service provider in ${location.city}.`;
     providerInfoPt = `Prestador de serviços profissionais em ${location.city}.`;
-    providerInfoIt = `Fornitore di servizi professionali a ${location.city}.`;
+    providerInfoIt = `Fornitore di servicios professionali a ${location.city}.`;
   }
-
-  const totalScore = p1 + p2 + p3 + p4 + p5 + p6;
 
   const validCats = taxonomies?.categories || [];
   const validSubcats = taxonomies?.subcategories || [];
@@ -1437,12 +1857,21 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
   const chosenCat = matchedCats[0] || (isEdu ? "Educación y Centros de Estudios" : isLegal ? "Gestiones migratorias y Visas" : isHealth ? "Salud y Centros Médicos" : isHotel ? "Alojamiento" : "");
   const chosenSubcat = matchedSubcats[0] || (isEdu ? "Estudios universitarios" : isLegal ? "Asesoría legal migratoria" : "");
 
-  const scoreScoutEs = `<p>Presencia/reputación ${p1}/25 · Contacto verificable ${p2}/15 · Experiencia extranjeros ${p3}/20 · Claridad propuesta ${p4}/15 · Transparencia/seguridad ${p5}/15 · Datos institucionales ${p6}/10<br>Madurez: ${madurez} - Vínculo: ${vinculo}</p>`;
-  const scoreScoutEn = `<p>Reputation/presence ${p1}/25 · Verifiable contact ${p2}/15 · International experience ${p3}/20 · Proposal clarity ${p4}/15 · Safety/transparency ${p5}/15 · Institutional data ${p6}/10<br>Maturity: ${madurez === "Líder" ? "Leader" : madurez === "Consolidado" ? "Established" : "Experienced"} - Relationship: ${vinculo === "Oficial" ? "Official" : "Direct"}</p>`;
-  const scoreScoutPt = `<p>Reputação/presença ${p1}/25 · Contato verificável ${p2}/15 · Experiência com estrangeiros ${p3}/20 · Clareza da proposta ${p4}/15 · Segurança/transparência ${p5}/15 · Dados institucionais ${p6}/10<br>Maturidade: ${madurez === "Líder" ? "Líder" : madurez === "Consolidado" ? "Consolidado" : "Experiente"} - Vínculo: ${vinculo === "Oficial" ? "Oficial" : "Direto"}</p>`;
-  const scoreScoutIt = `<p>Reputazione/presenza ${p1}/25 · Contatto verificabile ${p2}/15 · Esperienza con stranieri ${p3}/20 · Chiarezza proposta ${p4}/15 · Sicurezza/trasparenza ${p5}/15 · Dati istituzionali ${p6}/10<br>Maturità: ${madurez === "Líder" ? "Leader" : madurez === "Consolidado" ? "Consolidato" : "Esperto"} - Vincolo: ${vinculo === "Oficial" ? "Ufficiale" : "Diretto"}</p>`;
-
-  const mapsUrl = extractedData.detectedMapsUrl || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${titleClean}, ${location.city}, ${location.country}`)}`;
+  const scoreBlock = buildScoreScoutBlock(titleClean, chosenCat, startYear, "4.8", allText);
+  const headquarterLocations = resolveHeadquarterLocations(
+    undefined,
+    titleClean,
+    titleClean,
+    location.city,
+    location.country,
+    extractedData.detectedMapsUrl,
+    allText
+  );
+  const primaryHq = headquarterLocations[0] || {
+    country: location.country,
+    city: location.city,
+    mapUrl: buildGoogleMapsUrl(`${titleClean}, ${location.city}, ${location.country}`),
+  };
 
   return {
     url: extractedData.url,
@@ -1450,25 +1879,7 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
     titleI18n: { es: titleEs, en: titleEn, pt: titlePt, it: titleIt },
     description: descHtml.trim(),
     descriptionI18n: { es: descHtml.trim(), en: descEn.trim(), pt: descPt.trim(), it: descIt.trim() },
-    extraDescriptions: [
-      {
-        title: `🛡️ Score Scout ${totalScore}/100`,
-        titleI18n: {
-          es: `🛡️ Score Scout ${totalScore}/100`,
-          en: `🛡️ Score Scout ${totalScore}/100`,
-          pt: `🛡️ Score Scout ${totalScore}/100`,
-          it: `🛡️ Score Scout ${totalScore}/100`,
-        },
-        body: scoreScoutEs,
-        bodyI18n: {
-          es: scoreScoutEs,
-          en: scoreScoutEn,
-          pt: scoreScoutPt,
-          it: scoreScoutIt,
-        },
-        visibleInCard: true,
-      },
-    ],
+    extraDescriptions: [scoreBlock],
     publisherName: titleClean,
     providerInfoI18n: {
       es: providerInfoEs,
@@ -1481,11 +1892,12 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
     providerReviewCount: "120",
     providerCommentsUrl: extractedData.url,
     providerLogo: (isValidLogoUrl(extractedData.detectedLogo) ? extractedData.detectedLogo : "") || resolveOfficialLogo(extractedData.htmlContent || "", extractedData.url, []),
-    country: location.country,
-    city: location.city,
-    headquarterCountry: location.country,
-    headquarterCity: location.city,
-    locationAddress: mapsUrl,
+    country: primaryHq.country || location.country,
+    city: primaryHq.city || location.city,
+    headquarterCountry: primaryHq.country || location.country,
+    headquarterCity: primaryHq.city || location.city,
+    locationAddress: primaryHq.mapUrl,
+    headquarterLocations,
     currency: "USD",
     price: "Precio a convenir",
     pricePeriod: "",
@@ -1541,37 +1953,54 @@ function formatPublicationResult(parsed: any, extractedData: any, taxonomies?: a
   const country = parsed.country || detectedLoc.country || "Argentina";
   const publisherName = cleanTitleString(parsed.publisherName || title || host);
 
-  let mapsUrl = String(parsed.locationAddress || extractedData.detectedMapsUrl || "").trim();
-  if (!mapsUrl && city && country && publisherName) {
-    mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${publisherName}, ${city}, ${country}`)}`;
+  let initialMapsUrl = String(parsed.locationAddress || extractedData.detectedMapsUrl || "").trim();
+  if (!initialMapsUrl && city && country && publisherName) {
+    initialMapsUrl = buildGoogleMapsUrl(`${publisherName}, ${city}, ${country}`);
   }
 
-  const formattedExtraDescriptions: ExtraDescriptionBlock[] = Array.isArray(parsed.extraDescriptions)
-    ? parsed.extraDescriptions.map((extra: any) => {
-        let blockTitle = String(extra.title || "Score Scout 80/100").trim();
-        if (!blockTitle.includes("🛡️") && blockTitle.toLowerCase().includes("score scout")) {
-          blockTitle = `🛡️ ${blockTitle}`;
-        }
-        const rawBody = String(extra.body || "").replace(/<p><strong>(?:🛡️\s*)?Score Scout \d+\/\d+:?<\/strong><br\s*\/?>/gi, "<p>").trim();
-        const rawBodyEs = String(extra.bodyI18n?.es || rawBody).replace(/<p><strong>(?:🛡️\s*)?Score Scout \d+\/\d+:?<\/strong><br\s*\/?>/gi, "<p>").trim();
-        const rawBodyEn = String(extra.bodyI18n?.en || rawBody).replace(/<p><strong>(?:🛡️\s*)?Score Scout \d+\/\d+:?<\/strong><br\s*\/?>/gi, "<p>").trim();
-        const rawBodyPt = String(extra.bodyI18n?.pt || rawBody).replace(/<p><strong>(?:🛡️\s*)?Score Scout \d+\/\d+:?<\/strong><br\s*\/?>/gi, "<p>").trim();
-        const rawBodyIt = String(extra.bodyI18n?.it || rawBody).replace(/<p><strong>(?:🛡️\s*)?Score Scout \d+\/\d+:?<\/strong><br\s*\/?>/gi, "<p>").trim();
+  const headquarterLocations = resolveHeadquarterLocations(
+    parsed.headquarterLocations,
+    title,
+    publisherName,
+    city,
+    country,
+    initialMapsUrl,
+    allText
+  );
 
-        return {
-          title: blockTitle,
-          titleI18n: extra.titleI18n || { es: blockTitle, en: blockTitle, pt: blockTitle, it: blockTitle },
-          body: rawBody,
-          bodyI18n: {
-            es: rawBodyEs,
-            en: rawBodyEn,
-            pt: rawBodyPt,
-            it: rawBodyIt,
-          },
-          visibleInCard: true,
-        };
-      })
-    : [];
+  const primaryHq = headquarterLocations[0] || {
+    country,
+    city,
+    mapUrl: initialMapsUrl,
+  };
+
+  // Generate pristine Score Scout block with zero cross-sector contamination
+  const scoreBlock = buildScoreScoutBlock(
+    publisherName || title,
+    matchedCatSelections[0] || parsed.category || "",
+    startYear,
+    parsed.providerRating || "4.8",
+    allText
+  );
+
+  const formattedExtraDescriptions: ExtraDescriptionBlock[] = [scoreBlock];
+
+  // If the AI generated additional valid extra blocks (not Score Scout), append them
+  if (Array.isArray(parsed.extraDescriptions)) {
+    parsed.extraDescriptions.forEach((extra: any) => {
+      const blockTitle = String(extra?.title || "").trim();
+      if (!blockTitle || /score scout/i.test(blockTitle)) return;
+      const rawBody = String(extra?.body || "").trim();
+      if (!rawBody) return;
+      formattedExtraDescriptions.push({
+        title: blockTitle,
+        titleI18n: extra.titleI18n || { es: blockTitle, en: blockTitle, pt: blockTitle, it: blockTitle },
+        body: rawBody,
+        bodyI18n: extra.bodyI18n || { es: rawBody, en: rawBody, pt: rawBody, it: rawBody },
+        visibleInCard: extra.visibleInCard !== false,
+      });
+    });
+  }
 
   const titleI18n = parsed.titleI18n
     ? {
@@ -1599,21 +2028,22 @@ function formatPublicationResult(parsed: any, extractedData: any, taxonomies?: a
     extraDescriptions: formattedExtraDescriptions,
     publisherName,
     providerInfoI18n: parsed.providerInfoI18n || {
-      es: `Institución y prestador de servicios en ${city}.`,
-      en: `Institution and service provider in ${city}.`,
-      pt: `Instituição e provedor de serviços em ${city}.`,
-      it: `Istituzione e fornitore di servizi a ${city}.`,
+      es: `Institución y prestador de servicios en ${primaryHq.city}.`,
+      en: `Institution and service provider in ${primaryHq.city}.`,
+      pt: `Instituição e provedor de serviços em ${primaryHq.city}.`,
+      it: `Istituzione e fornitore di servizi a ${primaryHq.city}.`,
     },
     providerStartYear: startYear,
     providerRating: String(parsed.providerRating || "4.8"),
     providerReviewCount: String(parsed.providerReviewCount || "120"),
     providerCommentsUrl: parsed.providerCommentsUrl || extractedData.url,
     providerLogo: (isValidLogoUrl(parsed.providerLogo) ? parsed.providerLogo : "") || (isValidLogoUrl(extractedData.detectedLogo) ? extractedData.detectedLogo : "") || resolveOfficialLogo(extractedData.htmlContent || "", extractedData.url, []),
-    country,
-    city,
-    headquarterCountry: parsed.headquarterCountry || country,
-    headquarterCity: parsed.headquarterCity || city,
-    locationAddress: mapsUrl,
+    country: primaryHq.country || country,
+    city: primaryHq.city || city,
+    headquarterCountry: primaryHq.country || parsed.headquarterCountry || country,
+    headquarterCity: primaryHq.city || parsed.headquarterCity || city,
+    locationAddress: primaryHq.mapUrl || initialMapsUrl,
+    headquarterLocations,
     currency: parsed.currency || "USD",
     price: String(parsed.price || "Precio a convenir"),
     pricePeriod: parsed.pricePeriod || "",
