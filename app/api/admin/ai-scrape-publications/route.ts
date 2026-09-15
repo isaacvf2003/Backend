@@ -1577,16 +1577,31 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
   const allText = `${extractedData.url} ${extractedData.title} ${extractedData.description} ${extractedData.textContent}`.toLowerCase();
   const location = detectCityAndProvince(allText, extractedData.url);
 
-  const isEdu = /uba|facultad|universidad|universitario|posgrado|maestr[ií]a|carrera|licenciatura|grado|educaci[oó]n|colegio|instituto|academia|alumnos|ingreso|cbc|campus/i.test(allText) || /edu\.ar|\.edu/i.test(host);
-  const isHotel = !isEdu && /(?:hotel|hostel|hospedaje|posada|resort|cabaña|habitacion|suites|alojamiento|turismo)\b/i.test(allText);
-  const isLegal = !isEdu && !isHotel && (/abogad|estudio jur|asesor[ií]a jur|juridic|abogac|derecho corporativo|derecho laboral|derecho civil|notar|escriban|visa|migra|residencia|ciudadan|tramite/i.test(allText) || /abogad/i.test(host));
-  const isHealth = !isEdu && !isHotel && !isLegal && (/osep|obra social|prepaga|hospital|clinica|sanatorio|cobertura m[eé]dica|guardia m[eé]dica|asistencia m[eé]dica/i.test(allText));
-  const isCoworking = !isEdu && !isHotel && !isLegal && !isHealth && /(?:coworking|oficinas flexibles|alquiler de oficinas|salas de reuniones|bienes raices|inmobiliaria)\b/i.test(allText);
-  const isGastronomy = !isEdu && !isHotel && !isLegal && !isHealth && !isCoworking && /(?:restaurante|restaurant|bar|cafeteria|gastronomia|menu del dia|tragos)\b/i.test(allText);
-  const isTech = !isEdu && !isHotel && !isLegal && !isHealth && !isCoworking && !isGastronomy && /(?:software|desarrollo web|app|tecnologia|consultoria it|cloud|marketing digital)\b/i.test(allText);
+  // Sector identification strictly prioritized:
+  // 1. OSEP / Healthcare / Medical Insurance (Highest priority for health entities)
+  const isOsep = /osep|obra social de empleados p[uú]blicos|osepmendoza/i.test(allText) || /osep/i.test(host);
+  const isHealth = isOsep || /obra social|prepaga|hospital|cl[ií]nica|sanatorio|cobertura m[eé]dica|guardia m[eé]dica|asistencia m[eé]dica|atenci[oó]n m[eé]dica|prestadores m[eé]dicos|afiliados|centro m[eé]dico/i.test(allText);
+
+  // 2. Hotels / Hospitality
+  const isHotel = !isHealth && /(?:hotel|hostel|hospedaje|posada|resort|cabaña|habitaciones|alojamiento tur[ií]stico|hospedaje tur[ií]stico)\b/i.test(allText);
+
+  // 3. Legal / Immigration
+  const isLegal = !isHealth && !isHotel && (/abogad|estudio jur[ií]dico|asesor[ií]a jur[ií]dica|abogac|derecho corporativo|derecho laboral|derecho civil|notar[ií]a|escriban[ií]a|tramites migratorios|visa migratoria|residencia legal/i.test(allText) || /abogad/i.test(host));
+
+  // 4. Universities / Higher Education
+  const isEdu = !isHealth && !isHotel && !isLegal && (/uba\b|universidad|facultad|carreras de grado|posgrados|maestr[ií]as|doctorados|licenciatura|intercambio estudiantil|campus universitario|cbc\b|alumnos universitarios/i.test(allText) || /\.edu\b|\.edu\.|\.uba\.ar|uba\.ar/i.test(host));
+
+  // 5. Coworking / Real Estate
+  const isCoworking = !isHealth && !isHotel && !isLegal && !isEdu && /(?:coworking|oficinas flexibles|alquiler de oficinas|salas de reuniones|bienes raices|inmobiliaria)\b/i.test(allText);
+
+  // 6. Gastronomy
+  const isGastronomy = !isHealth && !isHotel && !isLegal && !isEdu && !isCoworking && /(?:restaurante|restaurant|bar y rest|cafeteria|gastronomia|menu gourmet)\b/i.test(allText);
+
+  // 7. Technology
+  const isTech = !isHealth && !isHotel && !isLegal && !isEdu && !isCoworking && !isGastronomy && /(?:software factory|desarrollo de software|agencia de software|consultoria it|cloud computing|marketing digital)\b/i.test(allText);
 
   let titleClean = cleanTitleString(extractedData.title) || host;
-  if (/osep/i.test(allText)) {
+  if (isOsep) {
     titleClean = "OSEP - Obra Social de Empleados Públicos de Mendoza";
   } else if (/uba/i.test(allText) && /derecho/i.test(allText)) {
     titleClean = "Facultad de Derecho - Universidad de Buenos Aires";
@@ -1619,7 +1634,84 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
   let providerInfoIt = "";
   let startYear = "2015";
 
-  if (isEdu) {
+  if (isOsep) {
+    titleEs = "OSEP - Obra Social de Empleados Públicos de Mendoza";
+    titleEn = "OSEP - Public Employees Medical Insurance of Mendoza";
+    titlePt = "OSEP - Plano de Saúde dos Servidores Públicos de Mendoza";
+    titleIt = "OSEP - Cassa di Assistenza Sanitaria Dipendenti Pubblici di Mendoza";
+
+    categoryKeywords = ["salud y centros médicos", "salud y asistencia social", "cobertura médica"];
+    subcategoryKeywords = ["atención médica y especialistas", "servicios de salud", "prestaciones médicas"];
+    activityKeywords = ["salud y asistencia social"];
+    typeKeywords = ["organismo público"];
+    modalityKeywords = ["atención presencial", "atención online"];
+    startYear = "1952";
+
+    descHtml = `
+<p><strong>Vigencia:</strong> Activo; portal oficial actualizado con servicios de salud 2025/2026 · <strong>Precio:</strong> A consultar / Planes de afiliación y aranceles institucionales.</p>
+<p>💡 <strong>Propuesta de valor:</strong> Cobertura médica integral, cartilla de prestadores, guardias de urgencia 24hs, centros asistenciales propios y programas de prevención de la Obra Social de Empleados Públicos de Mendoza (OSEP). <strong>¿Para quién?:</strong> Empleados públicos, afiliados obligatorios y voluntarios, familias y beneficiarios en toda la provincia de Mendoza. <strong>Documentación requerida:</strong> DNI, bono de sueldo/comprobante de ingresos y formulario de afiliación según corresponda. <strong>Permanencia:</strong> Cobertura médica continua y asistencial.</p>
+<p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atención:</em> Español, Inglés. <em>Experiencia y cobertura territorial:</em> Red propia de hospitales y clínicas de alta complejidad en Mendoza (Hospital El Carmen, Hospital Pediátrico Alexander Fleming y sedes territoriales en Gran Mendoza, Valle de Uco, San Rafael, Este y Malargüe). <em>Diferencial vs. alternativas:</em> Máxima cobertura institucional, prevención primaria, internación y amplia red de prestadores en toda la provincia.</p>
+<p>⚠️ <strong>Exclusiones:</strong> Consultar períodos de carencia, aranceles diferenciales y requisitos específicos de afiliación voluntaria según la normativa oficial de OSEP Mendoza.</p>
+`;
+    descEn = `
+<p><strong>Validity:</strong> Active; official portal updated with 2025/2026 healthcare services · <strong>Price:</strong> Upon request / Membership plans and institutional fees.</p>
+<p>💡 <strong>Value Proposition:</strong> Comprehensive medical coverage, extensive healthcare provider network, 24/7 emergency care, dedicated hospitals, and preventive health programs from the Public Employees' Medical Insurance of Mendoza (OSEP). <strong>Target Audience:</strong> Public sector employees, mandatory and voluntary members, families, and beneficiaries throughout Mendoza province. <strong>Required Documents:</strong> National ID (DNI), proof of income/paystub, and official affiliation forms. <strong>Length of Stay:</strong> Continuous healthcare coverage.</p>
+<p>⭐ <strong>Differentiator:</strong> <em>Service languages:</em> Spanish, English. <em>Regional network:</em> Dedicated high-complexity hospitals and clinics across Mendoza (Hospital El Carmen, Fleming Pediatric Hospital, and regional health centers). <em>Differentiator vs. alternatives:</em> Comprehensive institutional medical backing, emergency response, and statewide healthcare coverage.</p>
+<p>⚠️ <strong>Exclusions:</strong> Confirm waiting periods, copayments, and voluntary affiliation criteria according to OSEP regulations.</p>
+`;
+    descPt = `
+<p><strong>Validade:</strong> Ativo; portal oficial atualizado com serviços de saúde 2025/2026 · <strong>Preço:</strong> Sob consulta / Planos de afiliação e taxas institucionais.</p>
+<p>💡 <strong>Proposta de valor:</strong> Cobertura médica integral, rede de prestadores, pronto-socorro 24h, hospitais próprios e programas de prevenção da OSEP Mendoza. <strong>Para quem?:</strong> Funcionários públicos, afiliados obrigatórios e voluntários, famílias e beneficiários em Mendoza. <strong>Documentação necessária:</strong> RG/DNI, comprovante de renda e formulários oficiais de afiliação. <strong>Permanência:</strong> Cobertura médica contínua.</p>
+<p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atendimento:</em> Espanhol, Inglês. <em>Experiência regional:</em> Rede própria de hospitais de alta complexidade em Mendoza (Hospital El Carmen, Fleming e sedes regionais). <em>Diferencial vs. alternativas:</em> Ampla cobertura institucional e rede médica integrada em toda a província.</p>
+<p>⚠️ <strong>Exclusões:</strong> Consultar carências e requisitos conforme os regulamentos da OSEP.</p>
+`;
+    descIt = `
+<p><strong>Validità:</strong> Attivo; portale ufficiale aggiornato con servizi sanitari 2025/2026 · <strong>Prezzo:</strong> Su richiesta / Piani di iscrizione e tariffe istituzionali.</p>
+<p>💡 <strong>Proposta di valore:</strong> Copertura medica completa, pronto soccorso 24/7, ospedali dedicati e programmi di prevenzione dell'Ente OSEP Mendoza. <strong>Per chi?:</strong> Dipendenti pubblici, iscritti e famiglie a Mendoza. <strong>Documentazione richiesta:</strong> Documento d'identità, busta paga e moduli di iscrizione. <strong>Permanenza:</strong> Copertura sanitaria continua.</p>
+<p>⭐ <strong>Differenziale:</strong> <em>Lingue di assistenza:</em> Spagnolo, Inglese. <em>Esperienza nella regione:</em> Rete propria di ospedali ad alta complessità a Mendoza (Hospital El Carmen, Fleming). <em>Differenziale vs. alternative:</em> Massima copertura istituzionale e rete di assistenza capillare.</p>
+<p>⚠️ <strong>Esclusioni:</strong> Verificare periodi di carenza e requisiti di iscrizione secondo le normative OSEP.</p>
+`;
+    providerInfoEs = `Obra Social estatal y prestadora de servicios integrales de salud en Mendoza.`;
+    providerInfoEn = `State public healthcare institution and health service provider in Mendoza.`;
+    providerInfoPt = `Plano de saúde público estadual e prestador de serviços em Mendoza.`;
+    providerInfoIt = `Ente pubblico di assistenza sanitaria a Mendoza.`;
+  } else if (isHealth) {
+    categoryKeywords = ["salud y centros médicos", "salud y asistencia social", "cobertura médica"];
+    subcategoryKeywords = ["atención médica y especialistas", "servicios de salud", "prestaciones médicas"];
+    activityKeywords = ["salud y asistencia social"];
+    typeKeywords = ["institución privada", "organismo público"];
+    modalityKeywords = ["atención presencial", "atención online"];
+    startYear = extractedData.detectedFoundingYear || "1985";
+
+    descHtml = `
+<p><strong>Vigencia:</strong> Activo; centro médico actualizado con servicios 2025/2026 · <strong>Precio:</strong> A consultar / Aranceles de consulta y prácticas.</p>
+<p>💡 <strong>Propuesta de valor:</strong> Centro de salud y atención médica que brinda consultas especializadas, estudios de diagnóstico, guardias de urgencia y tratamientos clínicos en ${location.city}. <strong>¿Para quién?:</strong> Pacientes locales, extranjeros, familias y viajeros con cobertura o particulares. <strong>Documentación requerida:</strong> DNI o pasaporte, credencial de cobertura médica o seguro si aplica. <strong>Permanencia:</strong> Atención ambulatoria o según necesidad clínica.</p>
+<p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atención:</em> Español, Inglés. <em>Experiencia con pacientes:</em> Atención médica integral a visitantes y convenios asistenciales. <em>Diferencial vs. alternativas:</em> Equipamiento de diagnóstico moderno, profesionales calificados y atención ágil.</p>
+<p>⚠️ <strong>Exclusiones:</strong> Consultar cobertura de obras sociales/prepagas y aranceles para prácticas de alta complejidad.</p>
+`;
+    descEn = `
+<p><strong>Validity:</strong> Active; medical center updated for 2025/2026 · <strong>Price:</strong> Upon request / Consultation fees.</p>
+<p>💡 <strong>Value Proposition:</strong> Healthcare center offering specialized consultations, diagnostic testing, emergency care, and clinical treatments in ${location.city}. <strong>Target Audience:</strong> Local and international patients, families, and travelers. <strong>Required Documents:</strong> ID or passport, health insurance card if applicable. <strong>Length of Stay:</strong> Outpatient consultation or clinical necessity.</p>
+<p>⭐ <strong>Differentiator:</strong> <em>Service languages:</em> Spanish, English. <em>Patient care:</em> Comprehensive care for international travelers and local residents. <em>Differentiator vs. alternatives:</em> Modern diagnostic equipment and experienced medical staff.</p>
+<p>⚠️ <strong>Exclusions:</strong> Confirm specific health plan coverage and private practice fees.</p>
+`;
+    descPt = `
+<p><strong>Validade:</strong> Ativo; centro médico atualizado para 2025/2026 · <strong>Preço:</strong> Sob consulta.</p>
+<p>💡 <strong>Proposta de valor:</strong> Centro de saúde e atendimento médico que oferece consultas especializadas, exames e pronto atendimento em ${location.city}. <strong>Para quem?:</strong> Pacientes locais e internacionais, famílias e viajantes. <strong>Documentação necessária:</strong> RG ou passaporte, plano de saúde se aplicável. <strong>Permanência:</strong> Atendimento ambulatorial conforme necessidade.</p>
+<p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atendimento:</em> Espanhol, Inglês. <em>Experiência com pacientes:</em> Atendimento a viajantes internacionais. <em>Diferencial vs. alternativas:</em> Equipamentos modernos e equipe médica qualificada.</p>
+<p>⚠️ <strong>Exclusões:</strong> Consultar cobertura de planos de saúde e tarifas particulares.</p>
+`;
+    descIt = `
+<p><strong>Validità:</strong> Attivo; centro medico aggiornato 2025/2026 · <strong>Prezzo:</strong> Su richiesta.</p>
+<p>💡 <strong>Proposta di valore:</strong> Centro sanitario e assistenza medica che offre visite specialistiche, diagnostica e trattamenti a ${location.city}. <strong>Per chi?:</strong> Pazienti locali e internazionali, famiglie e viaggiatori. <strong>Documentazione richiesta:</strong> Carta d'identità o passaporto, assicurazione se applicabile. <strong>Permanenza:</strong> Assistenza ambulatoriale secondo necessità.</p>
+<p>⭐ <strong>Differenziale:</strong> <em>Lingue di assistenza:</em> Spagnolo, Inglese. <em>Esperienza con pazienti:</em> Assistenza medica per viaggiatori internazionali. <em>Differenziale vs. alternative:</em> Attrezzature moderne e personale esperto.</p>
+<p>⚠️ <strong>Esclusioni:</strong> Verificare la copertura assicurativa e le tariffe private.</p>
+`;
+    providerInfoEs = `Centro de salud y prestador de servicios médicos en ${location.city}.`;
+    providerInfoEn = `Healthcare center and medical service provider in ${location.city}.`;
+    providerInfoPt = `Centro de saúde e prestador de serviços médicos em ${location.city}.`;
+    providerInfoIt = `Centro sanitario e fornitore di servizi medici a ${location.city}.`;
+  } else if (isEdu) {
     activityKeywords = ["educación y formación", "educacion", "formación"];
     typeKeywords = /uba|nacional|publica|pública|estatal/i.test(allText) ? ["organismo público", "organismo publico"] : ["institución privada", "organismo público"];
     categoryKeywords = ["educación y centros de estudios", "educación", "estudios universitarios", "grado", "carrera", "curso o formación", "estudiante"];
@@ -1733,76 +1825,6 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
     providerInfoEn = `Law firm and professional legal service provider in ${location.city}.`;
     providerInfoPt = `Escritório de advocacia e serviços jurídicos em ${location.city}.`;
     providerInfoIt = `Studio legale e fornitore di servicios professionali a ${location.city}.`;
-  } else if (/osep/i.test(allText)) {
-    categoryKeywords = ["salud y centros médicos", "salud y asistencia social", "cobertura médica"];
-    activityKeywords = ["salud y asistencia social"];
-    typeKeywords = ["organismo público"];
-    modalityKeywords = ["atención presencial", "atención online"];
-    startYear = "1952";
-
-    descHtml = `
-<p><strong>Vigencia:</strong> Activo; portal oficial actualizado con servicios 2025/2026 · <strong>Precio:</strong> A consultar / Planes de afiliación.</p>
-<p>💡 <strong>Propuesta de valor:</strong> Cobertura médica integral, cartilla de prestadores, guardias de urgencia, centros asistenciales propios y programas de prevención de la Obra Social de Empleados Públicos de Mendoza (OSEP). <strong>¿Para quién?:</strong> Empleados públicos, afiliados obligatorios y voluntarios, sus familias y residentes en Mendoza. <strong>Documentación requerida:</strong> DNI, bono de sueldo y formulario de afiliación según corresponda. <strong>Permanencia:</strong> Cobertura continua y asistencial.</p>
-<p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atención:</em> Español, Inglés. <em>Experiencia regional:</em> Red propia de hospitales y clínicas de alta complejidad en Mendoza (Hospital El Carmen, Hospital Alexander Fleming y sedes territoriales). <em>Diferencial vs. alternativas:</em> Cobertura institucional de máxima complejidad y amplia red de prestadores.</p>
-<p>⚠️ <strong>Exclusiones:</strong> Consultar períodos de carencia, aranceles diferenciales y requisitos de afiliación voluntaria según la normativa de OSEP.</p>
-`;
-    descEn = `
-<p><strong>Validity:</strong> Active; official portal updated with 2025/2026 healthcare services · <strong>Price:</strong> Upon request / Membership plans.</p>
-<p>💡 <strong>Value Proposition:</strong> Comprehensive medical coverage, healthcare provider network, 24/7 emergency care, dedicated hospitals, and preventive health programs from the Public Employees' Medical Insurance of Mendoza (OSEP). <strong>Target Audience:</strong> Public sector employees, mandatory and voluntary members, families, and residents in Mendoza. <strong>Required Documents:</strong> National ID (DNI), proof of income/paystub, and affiliation forms. <strong>Length of Stay:</strong> Continuous healthcare coverage.</p>
-<p>⭐ <strong>Differentiator:</strong> <em>Service languages:</em> Spanish, English. <em>Regional experience:</em> Own network of high-complexity hospitals and clinics across Mendoza (El Carmen Hospital, Fleming Hospital). <em>Differentiator vs. alternatives:</em> Full institutional backing, comprehensive preventive care, and broad provider network.</p>
-<p>⚠️ <strong>Exclusions:</strong> Confirm waiting periods, copayments, and voluntary affiliation criteria according to OSEP regulations.</p>
-`;
-    descPt = `
-<p><strong>Validade:</strong> Ativo; portal oficial atualizado com serviços de saúde 2025/2026 · <strong>Preço:</strong> Sob consulta / Planos de afiliação.</p>
-<p>💡 <strong>Proposta de valor:</strong> Cobertura médica integral, rede de prestadores, pronto-socorro 24h, hospitais próprios e programas de prevenção da OSEP Mendoza. <strong>Para quem?:</strong> Funcionários públicos, afiliados e famílias em Mendoza. <strong>Documentação necessária:</strong> RG/DNI, comprovante de renda e formulários de afiliação. <strong>Permanência:</strong> Cobertura contínua de saúde.</p>
-<p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atendimento:</em> Espanhol, Inglês. <em>Experiência regional:</em> Rede própria de hospitais de alta complexidade em Mendoza. <em>Diferencial vs. alternativas:</em> Ampla cobertura institucional e rede médica integrada.</p>
-<p>⚠️ <strong>Exclusões:</strong> Consultar carências e requisitos conforme os regulamentos da OSEP.</p>
-`;
-    descIt = `
-<p><strong>Validità:</strong> Attivo; portale ufficiale aggiornato con servizi sanitari 2025/2026 · <strong>Prezzo:</strong> Su richiesta / Piani di iscrizione.</p>
-<p>💡 <strong>Proposta di valore:</strong> Copertura medica completa, pronto soccorso 24/7, ospedali dedicati e programmi di prevenzione dell'Ente OSEP Mendoza. <strong>Per chi?:</strong> Dipendenti pubblici, iscritti e famiglie a Mendoza. <strong>Documentazione richiesta:</strong> Documento d'identità, busta paga e moduli di iscrizione. <strong>Permanenza:</strong> Copertura sanitaria continua.</p>
-<p>⭐ <strong>Differenziale:</strong> <em>Lingue di assistenza:</em> Spagnolo, Inglese. <em>Esperienza nella regione:</em> Rete propria di ospedali ad alta complessità a Mendoza. <em>Differenziale vs. alternative:</em> Massima copertura istituzionale.</p>
-<p>⚠️ <strong>Esclusioni:</strong> Verificare periodi di carenza e requisiti di iscrizione secondo le normative OSEP.</p>
-`;
-    providerInfoEs = `Obra Social estatal y prestadora de servicios integrales de salud en Mendoza.`;
-    providerInfoEn = `State public healthcare institution and health service provider in Mendoza.`;
-    providerInfoPt = `Plano de saúde público estadual e prestador de serviços em Mendoza.`;
-    providerInfoIt = `Ente pubblico di assistenza sanitaria a Mendoza.`;
-  } else if (isHealth) {
-    categoryKeywords = ["salud y centros médicos", "salud y asistencia social", "cobertura médica"];
-    activityKeywords = ["salud y asistencia social"];
-    typeKeywords = ["institución privada", "organismo público"];
-    modalityKeywords = ["atención presencial", "atención online"];
-    startYear = extractedData.detectedFoundingYear || "1985";
-
-    descHtml = `
-<p><strong>Vigencia:</strong> Activo; sitio actualizado con contenidos 2025/2026 · <strong>Precio:</strong> A consultar.</p>
-<p>💡 <strong>Propuesta de valor:</strong> Centro de salud y atención médica que brinda consultas especializadas, estudios de diagnóstico, guardias y tratamientos clínicos en ${location.city}. <strong>¿Para quién?:</strong> Pacientes locales, extranjeros, familias y viajeros con cobertura o particulares. <strong>Documentación requerida:</strong> DNI o pasaporte, credencial de seguro médico o cobertura si aplica. <strong>Permanencia:</strong> Atención ambulatoria o según necesidad.</p>
-<p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atención:</em> Español, Inglés. <em>Experiencia con extranjeros:</em> Atención médica integral a visitantes internacionales y convenios de asistencia. <em>Diferencial vs. alternativas:</em> Equipamiento médico moderno, profesionales experimentados y atención ágil.</p>
-<p>⚠️ <strong>Exclusiones:</strong> Consultar cobertura de seguros médicos y aranceles particulares para prácticas de alta complejidad.</p>
-`;
-    descEn = `
-<p><strong>Validity:</strong> Active; website updated 2025/2026 · <strong>Price:</strong> Upon request.</p>
-<p>💡 <strong>Value Proposition:</strong> Healthcare center offering specialized consultations, diagnostic testing, emergency care, and clinical treatments in ${location.city}. <strong>Target Audience:</strong> Local and international patients, families, and travelers. <strong>Required Documents:</strong> ID or passport, medical insurance card if applicable. <strong>Length of Stay:</strong> Outpatient consultation as needed.</p>
-<p>⭐ <strong>Differentiator:</strong> <em>Service languages:</em> Spanish, English. <em>International experience:</em> Comprehensive care for international travelers. <em>Differentiator vs. alternatives:</em> Modern diagnostic equipment and experienced medical staff.</p>
-<p>⚠️ <strong>Exclusions:</strong> Confirm specific health plan coverage and private practice fees.</p>
-`;
-    descPt = `
-<p><strong>Validade:</strong> Ativo; site atualizado 2025/2026 · <strong>Preço:</strong> Sob consulta.</p>
-<p>💡 <strong>Proposta de valor:</strong> Centro de saúde e atendimento médico que oferece consultas especializadas, exames e pronto atendimento em ${location.city}. <strong>Para quem?:</strong> Pacientes locais e internacionais, famílias e viajantes. <strong>Documentação necessária:</strong> RG ou passaporte, plano de saúde se aplicável. <strong>Permanência:</strong> Atendimento ambulatorial conforme necessidade.</p>
-<p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atendimento:</em> Espanhol, Inglês. <em>Experiência com estrangeiros:</em> Atendimento a viajantes internacionais. <em>Diferencial vs. alternativas:</em> Equipamentos modernos e equipe médica qualificada.</p>
-<p>⚠️ <strong>Exclusões:</strong> Consultar cobertura de planos de saúde e tarifas particulares.</p>
-`;
-    descIt = `
-<p><strong>Validità:</strong> Attivo; sito aggiornato 2025/2026 · <strong>Prezzo:</strong> Su richiesta.</p>
-<p>💡 <strong>Proposta di valore:</strong> Centro sanitario e assistenza medica che offre visite specialistiche, diagnostica e trattamenti a ${location.city}. <strong>Per chi?:</strong> Pazienti locali e internazionali, famiglie e viaggiatori. <strong>Documentazione richiesta:</strong> Carta d'identità o passaporto, assicurazione se applicabile. <strong>Permanenza:</strong> Assistenza ambulatoriale secondo necessità.</p>
-<p>⭐ <strong>Differenziale:</strong> <em>Lingue di assistenza:</em> Spagnolo, Inglese. <em>Esperienza con stranieri:</em> Assistenza medica per viaggiatori internazionali. <em>Differenziale vs. alternative:</em> Attrezzature moderne e personale esperto.</p>
-<p>⚠️ <strong>Esclusioni:</strong> Verificare la copertura assicurativa e le tariffe private.</p>
-`;
-    providerInfoEs = `Centro de salud y prestador de servicios médicos en ${location.city}.`;
-    providerInfoEn = `Healthcare center and medical service provider in ${location.city}.`;
-    providerInfoPt = `Centro de saúde e prestador de servicios médicos en ${location.city}.`;
-    providerInfoIt = `Centro sanitario e fornitore di servicios medici a ${location.city}.`;
   } else {
     const cleanDesc = extractedData.description ? decodeHtmlEntities(extractedData.description).slice(0, 180) : `Servicios integrales y atención profesional en ${location.city}.`;
     activityKeywords = ["servicios profesionales y técnicos", "comercio", "emprendimientos y negocios"];
@@ -1854,8 +1876,8 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
   const matchedActs = mapToCanonicalTaxonomy(activityKeywords, validActs, activityKeywords);
   const matchedMods = mapToCanonicalTaxonomy(modalityKeywords, validMods, modalityKeywords);
 
-  const chosenCat = matchedCats[0] || (isEdu ? "Educación y Centros de Estudios" : isLegal ? "Gestiones migratorias y Visas" : isHealth ? "Salud y Centros Médicos" : isHotel ? "Alojamiento" : "");
-  const chosenSubcat = matchedSubcats[0] || (isEdu ? "Estudios universitarios" : isLegal ? "Asesoría legal migratoria" : "");
+  const chosenCat = matchedCats[0] || (isOsep || isHealth ? "Salud y Centros Médicos" : isEdu ? "Educación y Centros de Estudios" : isLegal ? "Gestiones migratorias y Visas" : isHotel ? "Alojamiento" : "Emprendimientos y Negocios");
+  const chosenSubcat = matchedSubcats[0] || (isOsep || isHealth ? "Atención médica y especialistas" : isEdu ? "Estudios universitarios" : isLegal ? "Asesoría legal migratoria" : "");
 
   const scoreBlock = buildScoreScoutBlock(titleClean, chosenCat, startYear, "4.8", allText);
   const headquarterLocations = resolveHeadquarterLocations(
@@ -1907,10 +1929,10 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
     images: extractedData.images || [],
     category: chosenCat,
     subcategory: chosenSubcat,
-    categorySelections: matchedCats,
-    subcategorySelections: matchedSubcats,
-    providerActivities: matchedActs.length ? matchedActs : (isEdu ? ["Educación y formación"] : ["Servicios profesionales y técnicos"]),
-    providerTypes: matchedTypes.length ? matchedTypes : (isEdu ? ["Organismo público"] : ["Institución privada"]),
+    categorySelections: matchedCats.length ? matchedCats : [chosenCat],
+    subcategorySelections: matchedSubcats.length ? matchedSubcats : (chosenSubcat ? [chosenSubcat] : []),
+    providerActivities: matchedActs.length ? matchedActs : (isOsep || isHealth ? ["Salud y asistencia social"] : isEdu ? ["Educación y formación"] : ["Servicios profesionales y técnicos"]),
+    providerTypes: matchedTypes.length ? matchedTypes : (isOsep ? ["Organismo público"] : isEdu ? ["Organismo público"] : ["Institución privada"]),
     providerModalities: matchedMods.length ? matchedMods : ["Atención presencial", "Atención online"],
   };
 }
@@ -1919,7 +1941,7 @@ function formatPublicationResult(parsed: any, extractedData: any, taxonomies?: a
   const host = new URL(extractedData.url).hostname.replace("www.", "");
   const rawTitle = parsed.title || extractedData.title || `Publicación de ${host}`;
   const title = cleanTitleString(rawTitle);
-  const desc = parsed.description || `<p>${extractedData.description || "Sin descripción"}</p>`;
+  let desc = parsed.description || `<p>${extractedData.description || "Sin descripción"}</p>`;
 
   const socialLinks = Array.isArray(parsed.socialLinksDetailed) && parsed.socialLinksDetailed.length
     ? parsed.socialLinksDetailed
@@ -1938,11 +1960,11 @@ function formatPublicationResult(parsed: any, extractedData: any, taxonomies?: a
     ? parsed.subcategorySelections
     : (parsed.subcategory ? [parsed.subcategory] : []);
 
-  const matchedCatSelections = mapToCanonicalTaxonomy(rawCatSelections, validCats);
-  const matchedSubcatSelections = mapToCanonicalTaxonomy(rawSubcatSelections, validSubcats);
-  const matchedActivities = mapToCanonicalTaxonomy(parsed.providerActivities || [], validActs);
-  const matchedTypes = mapToCanonicalTaxonomy(parsed.providerTypes || [], validTypes);
-  const matchedModalities = mapToCanonicalTaxonomy(parsed.providerModalities || [], validMods);
+  let matchedCatSelections = mapToCanonicalTaxonomy(rawCatSelections, validCats);
+  let matchedSubcatSelections = mapToCanonicalTaxonomy(rawSubcatSelections, validSubcats);
+  let matchedActivities = mapToCanonicalTaxonomy(parsed.providerActivities || [], validActs);
+  let matchedTypes = mapToCanonicalTaxonomy(parsed.providerTypes || [], validTypes);
+  let matchedModalities = mapToCanonicalTaxonomy(parsed.providerModalities || [], validMods);
 
   const startYear = String(parsed.providerStartYear || extractedData.detectedFoundingYear || "2015").trim();
 
@@ -1973,6 +1995,54 @@ function formatPublicationResult(parsed: any, extractedData: any, taxonomies?: a
     city,
     mapUrl: initialMapsUrl,
   };
+
+  // =========================================================================
+  // SECTOR PURITY GUARDRAILS (CRITICAL: ZERO CROSS-SECTOR CONTAMINATION)
+  // =========================================================================
+  const isOsepTarget = /osep|obra social de empleados p[uú]blicos|osepmendoza/i.test(`${title} ${host} ${extractedData.textContent}`);
+  const isHealthTarget = isOsepTarget || /obra social|prepaga|hospital|cl[ií]nica|sanatorio|cobertura m[eé]dica|guardia m[eé]dica|asistencia m[eé]dica|centro m[eé]dico|salud/i.test(`${title} ${host} ${extractedData.textContent}`);
+  const isEduTarget = !isHealthTarget && (/uba\b|universidad|facultad|carreras de grado|posgrados|licenciatura|intercambio estudiantil/i.test(`${title} ${host} ${extractedData.textContent}`) || /\.edu\b|\.edu\./i.test(host));
+
+  const rawDescI18n = parsed.descriptionI18n || {};
+  let finalDescEs = rawDescI18n.es || desc;
+  let finalDescEn = rawDescI18n.en || desc;
+  let finalDescPt = rawDescI18n.pt || desc;
+  let finalDescIt = rawDescI18n.it || desc;
+
+  let providerInfoI18n = parsed.providerInfoI18n || {
+    es: `Institución y prestador de servicios en ${primaryHq.city}.`,
+    en: `Institution and service provider in ${primaryHq.city}.`,
+    pt: `Instituição e provedor de serviços em ${primaryHq.city}.`,
+    it: `Istituzione e fornitore di servizi a ${primaryHq.city}.`,
+  };
+
+  // Guardrail 1: Health / OSEP entity contaminated with university / academic text
+  if (isHealthTarget && /universitaria|carreras de grado|estudiantes internacionales|intercambio estudiantil|facultad|posgrados|titulaci[oó]n|rectorado/i.test(finalDescEs)) {
+    const fallbackPure = createFallbackPublication(extractedData, taxonomies);
+    finalDescEs = fallbackPure.description;
+    finalDescEn = fallbackPure.descriptionI18n.en;
+    finalDescPt = fallbackPure.descriptionI18n.pt;
+    finalDescIt = fallbackPure.descriptionI18n.it;
+    providerInfoI18n = fallbackPure.providerInfoI18n;
+    matchedCatSelections = fallbackPure.categorySelections;
+    matchedSubcatSelections = fallbackPure.subcategorySelections;
+    matchedActivities = fallbackPure.providerActivities;
+    matchedTypes = fallbackPure.providerTypes;
+  }
+
+  // Guardrail 2: Educational entity contaminated with healthcare/insurance text
+  if (isEduTarget && /obra social|cobertura m[eé]dica|guardia m[eé]dica|cartilla de prestadores/i.test(finalDescEs)) {
+    const fallbackPure = createFallbackPublication(extractedData, taxonomies);
+    finalDescEs = fallbackPure.description;
+    finalDescEn = fallbackPure.descriptionI18n.en;
+    finalDescPt = fallbackPure.descriptionI18n.pt;
+    finalDescIt = fallbackPure.descriptionI18n.it;
+    providerInfoI18n = fallbackPure.providerInfoI18n;
+    matchedCatSelections = fallbackPure.categorySelections;
+    matchedSubcatSelections = fallbackPure.subcategorySelections;
+    matchedActivities = fallbackPure.providerActivities;
+    matchedTypes = fallbackPure.providerTypes;
+  }
 
   // Generate pristine Score Scout block with zero cross-sector contamination
   const scoreBlock = buildScoreScoutBlock(
@@ -2011,28 +2081,22 @@ function formatPublicationResult(parsed: any, extractedData: any, taxonomies?: a
       }
     : { es: title, en: title, pt: title, it: title };
 
-  const rawDescI18n = parsed.descriptionI18n || {};
   const descriptionI18n = {
-    es: rawDescI18n.es || desc,
-    en: rawDescI18n.en || desc,
-    pt: rawDescI18n.pt || desc,
-    it: rawDescI18n.it || desc,
+    es: finalDescEs,
+    en: finalDescEn,
+    pt: finalDescPt,
+    it: finalDescIt,
   };
 
   return {
     url: extractedData.url,
     title,
     titleI18n,
-    description: desc,
+    description: finalDescEs,
     descriptionI18n,
     extraDescriptions: formattedExtraDescriptions,
     publisherName,
-    providerInfoI18n: parsed.providerInfoI18n || {
-      es: `Institución y prestador de servicios en ${primaryHq.city}.`,
-      en: `Institution and service provider in ${primaryHq.city}.`,
-      pt: `Instituição e provedor de serviços em ${primaryHq.city}.`,
-      it: `Istituzione e fornitore di servizi a ${primaryHq.city}.`,
-    },
+    providerInfoI18n,
     providerStartYear: startYear,
     providerRating: String(parsed.providerRating || "4.8"),
     providerReviewCount: String(parsed.providerReviewCount || "120"),
@@ -2051,13 +2115,13 @@ function formatPublicationResult(parsed: any, extractedData: any, taxonomies?: a
     website: parsed.website || extractedData.url,
     socialLinksDetailed: socialLinks,
     images: extractedData.images || [],
-    category: matchedCatSelections[0] || (parsed.category || ""),
-    subcategory: matchedSubcatSelections[0] || (parsed.subcategory || ""),
-    categorySelections: matchedCatSelections.length ? matchedCatSelections : (parsed.category ? [parsed.category] : []),
-    subcategorySelections: matchedSubcatSelections.length ? matchedSubcatSelections : (parsed.subcategory ? [parsed.subcategory] : []),
-    providerActivities: matchedActivities.length ? matchedActivities : (Array.isArray(parsed.providerActivities) ? parsed.providerActivities : []),
-    providerTypes: matchedTypes.length ? matchedTypes : (Array.isArray(parsed.providerTypes) ? parsed.providerTypes : []),
-    providerModalities: matchedModalities.length ? matchedModalities : (Array.isArray(parsed.providerModalities) ? parsed.providerModalities : []),
+    category: matchedCatSelections[0] || (parsed.category || (isHealthTarget ? "Salud y Centros Médicos" : isEduTarget ? "Educación y Centros de Estudios" : "")),
+    subcategory: matchedSubcatSelections[0] || (parsed.subcategory || (isHealthTarget ? "Atención médica y especialistas" : isEduTarget ? "Estudios universitarios" : "")),
+    categorySelections: matchedCatSelections.length ? matchedCatSelections : (parsed.category ? [parsed.category] : (isHealthTarget ? ["Salud y Centros Médicos"] : [])),
+    subcategorySelections: matchedSubcatSelections.length ? matchedSubcatSelections : (parsed.subcategory ? [parsed.subcategory] : (isHealthTarget ? ["Atención médica y especialistas"] : [])),
+    providerActivities: matchedActivities.length ? matchedActivities : (isHealthTarget ? ["Salud y asistencia social"] : isEduTarget ? ["Educación y formación"] : ["Servicios profesionales y técnicos"]),
+    providerTypes: matchedTypes.length ? matchedTypes : (isOsepTarget ? ["Organismo público"] : isEduTarget ? ["Organismo público"] : ["Institución privada"]),
+    providerModalities: matchedModalities.length ? matchedModalities : ["Atención presencial", "Atención online"],
   };
 }
 
