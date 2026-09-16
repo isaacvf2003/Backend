@@ -1167,7 +1167,20 @@ async function getAvailableSystemTaxonomies() {
       }
     });
 
-    const allMainCatNames = categoryMapWithTaxonomy.filter((c) => !c.parentId && c.resolvedTaxonomyType === "categoria").map((c) => c.description);
+    const baseFallbackCategories = [
+      "Salud y Centros Médicos",
+      "Educación y Centros de Estudios",
+      "Gestiones migratorias y Visas",
+      "Emprendimientos y Negocios",
+      "Empleos Temporales",
+      "Voluntariados y Centros de Ayuda",
+      "Deportes y Entrenamientos",
+    ];
+
+    const allMainCatNames = [
+      ...categoryMapWithTaxonomy.filter((c) => !c.parentId && c.resolvedTaxonomyType === "categoria").map((c) => c.description),
+      ...baseFallbackCategories,
+    ];
     const allSubCatNames = categoryMapWithTaxonomy.filter((c) => c.parentId && c.resolvedTaxonomyType === "categoria").map((c) => c.description);
 
     return {
@@ -1876,8 +1889,29 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
   const matchedActs = mapToCanonicalTaxonomy(activityKeywords, validActs, activityKeywords);
   const matchedMods = mapToCanonicalTaxonomy(modalityKeywords, validMods, modalityKeywords);
 
-  const chosenCat = matchedCats[0] || (isOsep || isHealth ? "Salud y Centros Médicos" : isEdu ? "Educación y Centros de Estudios" : isLegal ? "Gestiones migratorias y Visas" : isHotel ? "Alojamiento" : "Emprendimientos y Negocios");
-  const chosenSubcat = matchedSubcats[0] || (isOsep || isHealth ? "Atención médica y especialistas" : isEdu ? "Estudios universitarios" : isLegal ? "Asesoría legal migratoria" : "");
+  const chosenCat =
+    matchedCats[0] ||
+    (isOsep || isHealth
+      ? validCats.find((c) => /salud|m[eé]dic|bienestar|asistencia/i.test(c)) || "Salud y Centros Médicos"
+      : isEdu
+      ? validCats.find((c) => /educaci|estudio|universidad|formaci/i.test(c)) || "Educación y Centros de Estudios"
+      : isLegal
+      ? validCats.find((c) => /gesti|visa|migra|legal|profesional|derecho/i.test(c)) || "Gestiones migratorias y Visas"
+      : isHotel
+      ? validCats.find((c) => /alojamiento|hotel|turismo|hospedaje/i.test(c)) || "Alojamiento"
+      : validCats.find((c) => /emprend|negocio|servicio/i.test(c)) || validCats[0] || "Emprendimientos y Negocios");
+
+  const chosenSubcat =
+    matchedSubcats[0] ||
+    (isOsep || isHealth
+      ? validSubcats.find((s) => /m[eé]dic|atenci[oó]n|especialista|salud|prestaci/i.test(s)) || "Atención médica y especialistas"
+      : isEdu
+      ? validSubcats.find((s) => /universitari|grado|carrera|posgrado|intercambio|curso/i.test(s)) || "Estudios universitarios"
+      : isLegal
+      ? validSubcats.find((s) => /legal|migratori|documentaci|residencia/i.test(s)) || "Asesoría legal migratoria"
+      : isHotel
+      ? validSubcats.find((s) => /hotel|hostel|temporal|hospedaje/i.test(s)) || "Hoteles y hostels"
+      : validSubcats[0] || "");
 
   const scoreBlock = buildScoreScoutBlock(titleClean, chosenCat, startYear, "4.8", allText);
   const headquarterLocations = resolveHeadquarterLocations(
@@ -2002,6 +2036,46 @@ function formatPublicationResult(parsed: any, extractedData: any, taxonomies?: a
   const isOsepTarget = /osep|obra social de empleados p[uú]blicos|osepmendoza/i.test(`${title} ${host} ${extractedData.textContent}`);
   const isHealthTarget = isOsepTarget || /obra social|prepaga|hospital|cl[ií]nica|sanatorio|cobertura m[eé]dica|guardia m[eé]dica|asistencia m[eé]dica|centro m[eé]dico|salud/i.test(`${title} ${host} ${extractedData.textContent}`);
   const isEduTarget = !isHealthTarget && (/uba\b|universidad|facultad|carreras de grado|posgrados|licenciatura|intercambio estudiantil/i.test(`${title} ${host} ${extractedData.textContent}`) || /\.edu\b|\.edu\./i.test(host));
+
+  // Category fallback if empty
+  if (!matchedCatSelections.length) {
+    if (isHealthTarget) {
+      matchedCatSelections = mapToCanonicalTaxonomy(["Salud y Centros Médicos", "Salud"], validCats, ["Salud y Centros Médicos"]);
+      if (!matchedSubcatSelections.length) matchedSubcatSelections = mapToCanonicalTaxonomy(["Atención médica y especialistas", "Servicios de salud"], validSubcats);
+    } else if (isEduTarget) {
+      matchedCatSelections = mapToCanonicalTaxonomy(["Educación y Centros de Estudios", "Educación"], validCats, ["Educación y Centros de Estudios"]);
+      if (!matchedSubcatSelections.length) matchedSubcatSelections = mapToCanonicalTaxonomy(["Estudios universitarios", "Cursos y capacitaciones"], validSubcats);
+    } else if (/visa|migra|abogad|legal|jur[ií]dic/i.test(allText)) {
+      matchedCatSelections = mapToCanonicalTaxonomy(["Gestiones migratorias y Visas", "Visas"], validCats, ["Gestiones migratorias y Visas"]);
+    } else if (/hotel|hostel|alojamiento|turismo/i.test(allText)) {
+      matchedCatSelections = mapToCanonicalTaxonomy(["Emprendimientos y Negocios", "Servicios"], validCats, ["Emprendimientos y Negocios"]);
+    } else if (/voluntari/i.test(allText)) {
+      matchedCatSelections = mapToCanonicalTaxonomy(["Voluntariados y Centros de Ayuda"], validCats, ["Voluntariados y Centros de Ayuda"]);
+    } else if (/empleo|trabajo/i.test(allText)) {
+      matchedCatSelections = mapToCanonicalTaxonomy(["Empleos Temporales"], validCats, ["Empleos Temporales"]);
+    } else if (/deporte|fitness|gimnasio/i.test(allText)) {
+      matchedCatSelections = mapToCanonicalTaxonomy(["Deportes y Entrenamientos"], validCats, ["Deportes y Entrenamientos"]);
+    }
+  }
+
+  if (!matchedCatSelections.length && validCats.length > 0) {
+    matchedCatSelections = [validCats[0]];
+  }
+
+  if (!matchedActivities.length) {
+    if (isHealthTarget) matchedActivities = ["Salud y asistencia social"];
+    else if (isEduTarget) matchedActivities = ["Educación y formación"];
+    else if (/hotel|hostel|turismo/i.test(allText)) matchedActivities = ["Hostelería, alojamiento y turismo"];
+    else matchedActivities = ["Servicios profesionales y técnicos"];
+  }
+
+  if (!matchedTypes.length) {
+    matchedTypes = isOsepTarget || /uba|nacional|publica|pública|estatal/i.test(allText) ? ["Organismo público"] : ["Institución privada"];
+  }
+
+  if (!matchedModalities.length) {
+    matchedModalities = ["Atención presencial", "Atención online"];
+  }
 
   const rawDescI18n = parsed.descriptionI18n || {};
   let finalDescEs = rawDescI18n.es || desc;
