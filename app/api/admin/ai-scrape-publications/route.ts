@@ -112,6 +112,7 @@ function detectCityAndProvince(allText: string, url: string): { city: string; co
 
   // Córdoba
   if (/c[oó]rdoba|cba|villa carlos paz|r[ií]o cuarto|villa mar[ií]a|san francisco c[oó]rdoba|alta gracia|jes[uú]s mar[ií]a|villa allende|cosqu[ií]n|la falda|mina clavero|calamuchita/i.test(lower)) {
+    if (/c[oó]rdoba/i.test(lower) && !/r[ií]o cuarto\s*(?:solo|exclusivo)/i.test(lower)) return { city: "Córdoba", country: "Argentina", province: "Córdoba" };
     if (/villa carlos paz/i.test(lower)) return { city: "Villa Carlos Paz", country: "Argentina", province: "Córdoba" };
     if (/r[ií]o cuarto/i.test(lower)) return { city: "Río Cuarto", country: "Argentina", province: "Córdoba" };
     if (/villa mar[ií]a/i.test(lower)) return { city: "Villa María", country: "Argentina", province: "Córdoba" };
@@ -366,6 +367,36 @@ function resolveHeadquarterLocations(
 ): Array<{ country: string; city: string; address?: string; mapUrl: string }> {
   const isUba = /uba|universidad de buenos aires/i.test(`${title} ${publisherName} ${allText}`);
   const isOsep = /osep|obra social de empleados p[uú]blicos/i.test(`${title} ${publisherName} ${allText}`);
+  const isSiglo21 = /siglo\s*21|21\.edu\.ar/i.test(`${title} ${publisherName} ${allText}`);
+
+  if (isSiglo21) {
+    return [
+      {
+        country: "Argentina",
+        city: "Córdoba",
+        address: "Calle De los Latinos 8555 (Campus Principal Córdoba)",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Siglo+21+Campus+Cordoba+De+los+Latinos+8555+Cordoba+Argentina",
+      },
+      {
+        country: "Argentina",
+        city: "Córdoba",
+        address: "Ituzaingó 484 (Sede Nueva Córdoba)",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Siglo+21+Sede+Nueva+Cordoba+Ituzaingo+484+Cordoba+Argentina",
+      },
+      {
+        country: "Argentina",
+        city: "Buenos Aires",
+        address: "Av. del Libertador 107 (Sede Vicente López - Buenos Aires)",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Siglo+21+Sede+Buenos+Aires+Av+del+Libertador+107+Vicente+Lopez+Argentina",
+      },
+      {
+        country: "Argentina",
+        city: "Río Cuarto",
+        address: "Centro de Aprendizaje Universitario (CAU) Río Cuarto",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Siglo+21+Rio+Cuarto+Cordoba+Argentina",
+      },
+    ];
+  }
 
   if (isUba) {
     return [
@@ -1595,14 +1626,16 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
   const isOsep = /osep|obra social de empleados p[uú]blicos|osepmendoza/i.test(allText) || /osep/i.test(host);
   const isHealth = isOsep || /obra social|prepaga|hospital|cl[ií]nica|sanatorio|cobertura m[eé]dica|guardia m[eé]dica|asistencia m[eé]dica|atenci[oó]n m[eé]dica|prestadores m[eé]dicos|afiliados|centro m[eé]dico/i.test(allText);
 
-  // 2. Hotels / Hospitality
-  const isHotel = !isHealth && /(?:hotel|hostel|hospedaje|posada|resort|cabaña|habitaciones|alojamiento tur[ií]stico|hospedaje tur[ií]stico)\b/i.test(allText);
+  // 2. Universities / Higher Education / Academics (Checked BEFORE legal/services, since universities offer law/business courses)
+  const isUba = /uba|universidad de buenos aires/i.test(allText) || /uba\.ar/i.test(host);
+  const isSiglo21 = /siglo\s*21|21\.edu\.ar/i.test(allText) || /21\.edu\.ar/i.test(host);
+  const isEdu = !isHealth && (/universidad|facultad|carreras de grado|posgrados|maestr[ií]as|doctorados|licenciatura|intercambio estudiantil|campus universitario|cbc\b|alumnos universitarios|instituto universitario|colegio universitario|educaci[oó]n superior|educacion superior|estudios universitarios|siglo\s*21/i.test(allText) || /\.edu\b|\.edu\.|\.uba\.ar|uba\.ar|21\.edu\.ar/i.test(host));
 
-  // 3. Legal / Immigration
-  const isLegal = !isHealth && !isHotel && (/abogad|estudio jur[ií]dico|asesor[ií]a jur[ií]dica|abogac|derecho corporativo|derecho laboral|derecho civil|notar[ií]a|escriban[ií]a|tramites migratorios|visa migratoria|residencia legal/i.test(allText) || /abogad/i.test(host));
+  // 3. Hotels / Hospitality / Tourism
+  const isHotel = !isHealth && !isEdu && /(?:hotel|hostel|hospedaje|posada|resort|cabaña|habitaciones|alojamiento tur[ií]stico|hospedaje tur[ií]stico)\b/i.test(allText);
 
-  // 4. Universities / Higher Education
-  const isEdu = !isHealth && !isHotel && !isLegal && (/uba\b|universidad|facultad|carreras de grado|posgrados|maestr[ií]as|doctorados|licenciatura|intercambio estudiantil|campus universitario|cbc\b|alumnos universitarios/i.test(allText) || /\.edu\b|\.edu\.|\.uba\.ar|uba\.ar/i.test(host));
+  // 4. Legal / Immigration / Law firms (Only for explicit law offices/immigration services)
+  const isLegal = !isHealth && !isEdu && !isHotel && (/(?:estudio jur[ií]dico|estudio de abogados|bufete de abogados|asesor[ií]a jur[ií]dica migratoria|abogados asociados|notar[ií]a|escriban[ií]a|estudio notarial|tr[aá]mites migratorios y visas|tramitaci[oó]n de visas)\b/i.test(allText) || /abogad/i.test(host));
 
   // 5. Coworking / Real Estate
   const isCoworking = !isHealth && !isHotel && !isLegal && !isEdu && /(?:coworking|oficinas flexibles|alquiler de oficinas|salas de reuniones|bienes raices|inmobiliaria)\b/i.test(allText);
@@ -1614,16 +1647,12 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
   const isTech = !isHealth && !isHotel && !isLegal && !isEdu && !isCoworking && !isGastronomy && /(?:software factory|desarrollo de software|agencia de software|consultoria it|cloud computing|marketing digital)\b/i.test(allText);
 
   let titleClean = cleanTitleString(extractedData.title) || host;
-  if (isOsep) {
+  if (isOsep && !/osep/i.test(titleClean)) {
     titleClean = "OSEP - Obra Social de Empleados Públicos de Mendoza";
-  } else if (/uba/i.test(allText) && /derecho/i.test(allText)) {
-    titleClean = "Facultad de Derecho - Universidad de Buenos Aires";
-  } else if (/uba/i.test(allText)) {
+  } else if (isSiglo21 && !/siglo 21/i.test(titleClean)) {
+    titleClean = "Universidad Siglo 21";
+  } else if (isUba && !/uba|universidad de buenos aires/i.test(titleClean)) {
     titleClean = "UBA - Universidad de Buenos Aires";
-  } else if (isLegal && /rsa/i.test(allText)) {
-    titleClean = "RSA Abogados - Estudio Jurídico";
-  } else if (isHealth && /italiano/i.test(allText)) {
-    titleClean = `Hospital Italiano de ${location.city}`;
   }
 
   let titleEs = titleClean;
@@ -1716,48 +1745,48 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
 `;
     descIt = `
 <p><strong>Validità:</strong> Attivo; centro medico aggiornato 2025/2026 · <strong>Prezzo:</strong> Su richiesta.</p>
-<p>💡 <strong>Proposta di valore:</strong> Centro sanitario e assistenza medica che offre visite specialistiche, diagnostica e trattamenti a ${location.city}. <strong>Per chi?:</strong> Pazienti locali e internazionali, famiglie e viaggiatori. <strong>Documentazione richiesta:</strong> Carta d'identità o passaporto, assicurazione se applicabile. <strong>Permanenza:</strong> Assistenza ambulatoriale secondo necessità.</p>
+<p>💡 <strong>Proposta de valor:</strong> Centro sanitario e assistenza medica che offre visite specialistiche, diagnostica e trattamenti a ${location.city}. <strong>Per chi?:</strong> Pazienti locali e internazionali, famiglie e viaggiatori. <strong>Documentazione richiesta:</strong> Carta d'identità o passaporto, assicurazione se applicabile. <strong>Permanenza:</strong> Assistenza ambulatoriale secondo necessità.</p>
 <p>⭐ <strong>Differenziale:</strong> <em>Lingue di assistenza:</em> Spagnolo, Inglese. <em>Esperienza con pazienti:</em> Assistenza medica per viaggiatori internazionali. <em>Differenziale vs. alternative:</em> Attrezzature moderne e personale esperto.</p>
 <p>⚠️ <strong>Esclusioni:</strong> Verificare la copertura assicurativa e le tariffe private.</p>
 `;
     providerInfoEs = `Centro de salud y prestador de servicios médicos en ${location.city}.`;
     providerInfoEn = `Healthcare center and medical service provider in ${location.city}.`;
     providerInfoPt = `Centro de saúde e prestador de serviços médicos em ${location.city}.`;
-    providerInfoIt = `Centro sanitario e fornitore di servizi medici a ${location.city}.`;
+    providerInfoIt = `Centro sanitario e fornitore di servicios medici a ${location.city}.`;
   } else if (isEdu) {
     activityKeywords = ["educación y formación", "educacion", "formación"];
-    typeKeywords = /uba|nacional|publica|pública|estatal/i.test(allText) ? ["organismo público", "organismo publico"] : ["institución privada", "organismo público"];
+    typeKeywords = /uba|nacional|publica|pública|estatal/i.test(allText) ? ["organismo público"] : ["institución privada"];
     categoryKeywords = ["educación y centros de estudios", "educación", "estudios universitarios", "grado", "carrera", "curso o formación", "estudiante"];
     subcategoryKeywords = ["estudios universitarios", "cursos y capacitaciones", "programas de intercambio", "grado y posgrado", "idiomas"];
     modalityKeywords = ["atención presencial", "atención online", "modalidad híbrida"];
-    startYear = /uba/i.test(allText) ? "1821" : (extractedData.detectedFoundingYear || "1960");
+    startYear = isSiglo21 ? "1995" : (/uba/i.test(allText) ? "1821" : (extractedData.detectedFoundingYear || "1990"));
     titleEn = titleClean.replace(/universidad/i, "University").replace(/facultad de derecho/i, "School of Law");
     titlePt = titleClean.replace(/universidad/i, "Universidade").replace(/facultad de derecho/i, "Faculdade de Direito");
     titleIt = titleClean.replace(/universidad/i, "Università").replace(/facultad de derecho/i, "Facoltà di Giurisprudenza");
 
     descHtml = `
-<p><strong>Vigencia:</strong> Activo; sitio institucional actualizado con programas 2025/2026 · <strong>Precio:</strong> A consultar / Aranceles según programa o grado gratuito.</p>
-<p>💡 <strong>Propuesta de valor:</strong> Institución universitaria y académica de nivel superior que ofrece carreras de grado, posgrados, maestrías, doctorados, diplomaturas, cursos de extensión e investigación en ${location.city}. <strong>¿Para quién?:</strong> Estudiantes locales e internacionales, egresados, profesionales e investigadores que buscan formación académica de prestigio. <strong>Documentación requerida:</strong> DNI o pasaporte, título secundario/universitario legalizado y trámites de convalidación académica según corresponda. <strong>Permanencia:</strong> Ciclos académicos semestrales, anuales o carreras de grado completo.</p>
-<p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atención:</em> Español, Inglés. <em>Experiencia con estudiantes internacionales:</em> Programas de intercambio estudiantil, becas internacionales y convenios de movilidad académica. <em>Diferencial vs. alternativas:</em> Alto prestigio académico internacional, excelencia docente e infraestructura universitaria de vanguardia.</p>
-<p>⚠️ <strong>Exclusiones:</strong> Consultar cronogramas oficiales de inscripción, fechas límite de admisión y cupos disponibles para postulantes extranjeros.</p>
+<p><strong>Vigencia:</strong> Activo; sitio institucional actualizado con programas 2025/2026 · <strong>Precio:</strong> A consultar / Aranceles según programa o grado universitario.</p>
+<p>💡 <strong>Propuesta de valor:</strong> Institución universitaria y académica de nivel superior que ofrece carreras de grado, posgrados, maestrías, doctorados, diplomaturas, cursos de extensión e investigación en ${location.city}. <strong>¿Para quién?:</strong> Estudiantes locales e internacionales, egresados, profesionales e investigadores que buscan formación académica de calidad. <strong>Documentación requerida:</strong> DNI o pasaporte, título secundario/universitario legalizado y trámites de admisión según corresponda. <strong>Permanencia:</strong> Ciclos académicos semestrales, anuales o carreras de grado completo presenciales y a distancia.</p>
+<p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atención:</em> Español, Inglés. <em>Experiencia con estudiantes internacionales:</em> Plataforma académica de vanguardia, campus moderno, programas de intercambio y convenios internacionales. <em>Diferencial vs. alternativas:</em> Alto prestigio académico, excelencia docente e inserción profesional de sus graduados.</p>
+<p>⚠️ <strong>Exclusiones:</strong> Consultar cronogramas oficiales de inscripción, fechas límite de admisión y aranceles según la modalidad elegida.</p>
 `;
     descEn = `
-<p><strong>Validity:</strong> Active; institutional portal updated with 2025/2026 programs · <strong>Price:</strong> Upon request / Academic fees or free tuition according to program.</p>
-<p>💡 <strong>Value Proposition:</strong> Higher education and academic institution offering undergraduate degrees, master's programs, doctorates, diplomas, extension courses, and scientific research in ${location.city}. <strong>Target Audience:</strong> Local and international students, graduates, professionals, and researchers seeking top-tier academic training. <strong>Required Documents:</strong> ID or passport, legalized high school or university diploma, and academic validation credentials. <strong>Length of Stay:</strong> Semester, annual, or full-degree academic cycles.</p>
-<p>⭐ <strong>Differentiator:</strong> <em>Service languages:</em> Spanish, English. <em>International student support:</em> Student exchange programs, international scholarships, and academic mobility agreements. <em>Differentiator vs. alternatives:</em> Recognized international prestige, renowned faculty, and extensive university infrastructure.</p>
-<p>⚠️ <strong>Exclusions:</strong> Check official enrollment deadlines, admission calendars, and specific quotas for foreign applicants.</p>
+<p><strong>Validity:</strong> Active; institutional portal updated with 2025/2026 programs · <strong>Price:</strong> Upon request / Academic fees according to degree program.</p>
+<p>💡 <strong>Value Proposition:</strong> Higher education and academic institution offering undergraduate degrees, master's programs, doctorates, diplomas, extension courses, and scientific research in ${location.city}. <strong>Target Audience:</strong> Local and international students, graduates, professionals, and researchers seeking top-tier academic training. <strong>Required Documents:</strong> ID or passport, legalized high school or university diploma, and academic credentials. <strong>Length of Stay:</strong> Semester, annual, or full-degree academic cycles.</p>
+<p>⭐ <strong>Differentiator:</strong> <em>Service languages:</em> Spanish, English. <em>International student support:</em> Modern virtual campus, student exchange programs, and professional networking agreements. <em>Differentiator vs. alternatives:</em> Recognized academic excellence, renowned faculty, and high graduate employability.</p>
+<p>⚠️ <strong>Exclusions:</strong> Check official enrollment deadlines, admission calendars, and specific fees for each study track.</p>
 `;
     descPt = `
-<p><strong>Validade:</strong> Ativo; portal institucional atualizado com programas 2025/2026 · <strong>Preço:</strong> Sob consulta / Tarifas acadêmicas ou gratuidade conforme o curso.</p>
-<p>💡 <strong>Proposta de valor:</strong> Instituição de ensino superior e pesquisa acadêmica que oferece cursos de graduação, pós-graduação, mestrados, doutorados, cursos de extensão e programas científicos em ${location.city}. <strong>Para quem?:</strong> Estudantes locais e internacionais, graduados, profissionais e pesquisadores que buscam formação de excelência. <strong>Documentação necessária:</strong> RG ou passaporte, histórico escolar legalizado e convalidação de estudos conforme necessário. <strong>Permanência:</strong> Ciclos semestrais, anuais ou curso de graduação completo.</p>
-<p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atendimento:</em> Espanhol, Inglês. <em>Experiência com estudantes estrangeiros:</em> Programas de intercâmbio, bolsas internacionais e convênios de mobilidade estudantil. <em>Diferencial vs. alternativas:</em> Alto prestígio acadêmico internacional, corpo docente qualificado e infraestrutura completa.</p>
-<p>⚠️ <strong>Exclusões:</strong> Consultar prazos oficiais de inscrição, calendários de matrícula e vagas para candidatos internacionais.</p>
+<p><strong>Validade:</strong> Ativo; portal institucional atualizado com programas 2025/2026 · <strong>Preço:</strong> Sob consulta / Tarifas acadêmicas conforme o curso.</p>
+<p>💡 <strong>Proposta de valor:</strong> Instituição de ensino superior e pesquisa acadêmica que oferece cursos de graduação, pós-graduação, mestrados, doutorados, cursos de extensão e programas científicos em ${location.city}. <strong>Para quem?:</strong> Estudantes locais e internacionais, graduados, profissionais e pesquisadores. <strong>Documentação necessária:</strong> RG ou passaporte, histórico escolar legalizado e requisitos de admissão. <strong>Permanência:</strong> Ciclos semestrais, anuais ou curso de graduação completo.</p>
+<p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atendimento:</em> Espanhol, Inglês. <em>Experiência com estudantes:</em> Campus moderno, plataforma online e convênios internacionais. <em>Diferencial vs. alternativas:</em> Alto prestígio acadêmico e corpo docente qualificado.</p>
+<p>⚠️ <strong>Exclusões:</strong> Consultar prazos oficiais de inscrição, calendários de matrícula e taxas acadêmicas.</p>
 `;
     descIt = `
 <p><strong>Validità:</strong> Attivo; portale istituzionale aggiornato con programmi 2025/2026 · <strong>Prezzo:</strong> Su richiesta / Tasse universitarie in base al programma.</p>
-<p>💡 <strong>Proposta di valore:</strong> Istituto di istruzione superiore e ricerca accademica che offre corsi di laurea, master, dottorati, corsi di formazione e programmi scientifici a ${location.city}. <strong>Per chi?:</strong> Studenti locali e internazionali, laureati, professionisti e ricercatori. <strong>Documentazione richiesta:</strong> Carta d'identità o passaporto, diploma legalizzato e convalida degli studi. <strong>Permanenza:</strong> Cicli semestrali, annuali o corso di laurea completo.</p>
-<p>⭐ <strong>Differenziale:</strong> <em>Lingue di assistenza:</em> Spagnolo, Inglese. <em>Supporto per studenti internazionali:</em> Programmi di scambio, borse di studio e accordi di mobilità accademica. <em>Differenziale vs. alternative:</em> Elevato prestigio internazionale, corpo docente di eccellenza e campus moderno.</p>
-<p>⚠️ <strong>Esclusioni:</strong> Verificare le scadenze ufficiali di iscrizione, i requisiti di ammissione e i posti riservati agli studenti stranieri.</p>
+<p>💡 <strong>Proposta di valore:</strong> Istituto di istruzione superiore e ricerca accademica che offre corsi di laurea, master, dottorati, corsi di formazione e programmi scientifici a ${location.city}. <strong>Per chi?:</strong> Studenti locali e internazionali, laureati, professionisti e ricercatori. <strong>Documentazione richiesta:</strong> Carta d'identità o passaporto, diploma legalizzato e requisiti di ammissione. <strong>Permanenza:</strong> Cicli semestrali, annuali o corso di laurea completo.</p>
+<p>⭐ <strong>Differenziale:</strong> <em>Lingue di assistenza:</em> Spagnolo, Inglese. <em>Supporto per studenti:</em> Campus moderno, piattaforma digitale e accordi accademici. <em>Differenziale vs. alternative:</em> Prestigio accademico e corpo docente di eccellenza.</p>
+<p>⚠️ <strong>Esclusioni:</strong> Verificare le scadenze ufficiali di iscrizione e le tariffe specifiche.</p>
 `;
     providerInfoEs = `Institución de educación superior, formación académica e investigación en ${location.city}.`;
     providerInfoEn = `Higher education institution, academic training and research in ${location.city}.`;
@@ -1867,7 +1896,7 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
 `;
     descIt = `
 <p><strong>Validità:</strong> Attivo; sito ufficiale aggiornato 2025/2026 · <strong>Prezzo:</strong> Su richiesta.</p>
-<p>💡 <strong>Proposta di valore:</strong> ${cleanDesc} Servizi professionali e assistenza personalizzata a ${location.city}. <strong>Per chi?:</strong> Privati, aziende, professionisti e visitatori. <strong>Documentazione richiesta:</strong> Carta d'identità o passaporto. <strong>Permanenza:</strong> In base al servizio richiesto.</p>
+<p>💡 <strong>Proposta de valor:</strong> ${cleanDesc} Servizi professionali e assistenza personalizzata a ${location.city}. <strong>Per chi?:</strong> Privati, aziende, professionisti e visitatori. <strong>Documentazione richiesta:</strong> Carta d'identità o passaporto. <strong>Permanenza:</strong> In base al servizio richiesto.</p>
 <p>⭐ <strong>Differenziale:</strong> <em>Lingue di assistenza:</em> Spagnolo, Inglese. <em>Esperienza:</em> Assistenza dedicata e risposta tempestiva. <em>Differenziale vs. alternative:</em> Qualità e affidabilità.</p>
 <p>⚠️ <strong>Esclusioni:</strong> Verificare preventivi e condiciones prima del contratto.</p>
 `;
@@ -1966,7 +1995,7 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
     categorySelections: matchedCats.length ? matchedCats : [chosenCat],
     subcategorySelections: matchedSubcats.length ? matchedSubcats : (chosenSubcat ? [chosenSubcat] : []),
     providerActivities: matchedActs.length ? matchedActs : (isOsep || isHealth ? ["Salud y asistencia social"] : isEdu ? ["Educación y formación"] : ["Servicios profesionales y técnicos"]),
-    providerTypes: matchedTypes.length ? matchedTypes : (isOsep ? ["Organismo público"] : isEdu ? ["Organismo público"] : ["Institución privada"]),
+    providerTypes: matchedTypes.length ? matchedTypes : (isOsep || (isEdu && /uba|nacional|publica|pública|estatal/i.test(allText)) ? ["Organismo público"] : ["Institución privada"]),
     providerModalities: matchedMods.length ? matchedMods : ["Atención presencial", "Atención online"],
   };
 }
@@ -2035,7 +2064,7 @@ function formatPublicationResult(parsed: any, extractedData: any, taxonomies?: a
   // =========================================================================
   const isOsepTarget = /osep|obra social de empleados p[uú]blicos|osepmendoza/i.test(`${title} ${host} ${extractedData.textContent}`);
   const isHealthTarget = isOsepTarget || /obra social|prepaga|hospital|cl[ií]nica|sanatorio|cobertura m[eé]dica|guardia m[eé]dica|asistencia m[eé]dica|centro m[eé]dico|salud/i.test(`${title} ${host} ${extractedData.textContent}`);
-  const isEduTarget = !isHealthTarget && (/uba\b|universidad|facultad|carreras de grado|posgrados|licenciatura|intercambio estudiantil/i.test(`${title} ${host} ${extractedData.textContent}`) || /\.edu\b|\.edu\./i.test(host));
+  const isEduTarget = !isHealthTarget && (/uba\b|universidad|facultad|carreras de grado|posgrados|licenciatura|intercambio estudiantil|campus universitario|siglo\s*21/i.test(`${title} ${host} ${extractedData.textContent}`) || /\.edu\b|\.edu\.|\.uba\.ar|uba\.ar|21\.edu\.ar/i.test(host));
 
   // Category fallback if empty
   if (!matchedCatSelections.length) {
@@ -2194,7 +2223,7 @@ function formatPublicationResult(parsed: any, extractedData: any, taxonomies?: a
     categorySelections: matchedCatSelections.length ? matchedCatSelections : (parsed.category ? [parsed.category] : (isHealthTarget ? ["Salud y Centros Médicos"] : [])),
     subcategorySelections: matchedSubcatSelections.length ? matchedSubcatSelections : (parsed.subcategory ? [parsed.subcategory] : (isHealthTarget ? ["Atención médica y especialistas"] : [])),
     providerActivities: matchedActivities.length ? matchedActivities : (isHealthTarget ? ["Salud y asistencia social"] : isEduTarget ? ["Educación y formación"] : ["Servicios profesionales y técnicos"]),
-    providerTypes: matchedTypes.length ? matchedTypes : (isOsepTarget ? ["Organismo público"] : isEduTarget ? ["Organismo público"] : ["Institución privada"]),
+    providerTypes: matchedTypes.length ? matchedTypes : (isOsepTarget || (isEduTarget && /uba|nacional|publica|pública|estatal/i.test(allText)) ? ["Organismo público"] : ["Institución privada"]),
     providerModalities: matchedModalities.length ? matchedModalities : ["Atención presencial", "Atención online"],
   };
 }
