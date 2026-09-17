@@ -93,145 +93,262 @@ function buildGoogleMapsUrl(queryText: string): string {
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(clean)}`;
 }
 
-function detectCityAndProvince(allText: string, url: string): { city: string; country: string; province?: string } {
-  const lower = `${url} ${allText}`.toLowerCase();
+const KNOWN_INSTITUTIONS_MAP: Record<string, {
+  name: string;
+  startYear: string;
+  primaryCity: string;
+  primaryCountry: string;
+  activity: string;
+  category: string;
+  subcategory: string;
+  type: string;
+  additionalCities?: string[];
+}> = {
+  "21.edu.ar": {
+    name: "Universidad Siglo 21",
+    startYear: "1995",
+    primaryCity: "Córdoba",
+    primaryCountry: "Argentina",
+    activity: "Educación y formación",
+    category: "Educación y Centros de Estudios",
+    subcategory: "Estudios universitarios",
+    type: "Institución privada",
+    additionalCities: ["Río Cuarto", "Buenos Aires", "Villa María", "Rosario", "Mendoza", "San Miguel de Tucumán", "Salta"],
+  },
+  "uba.ar": {
+    name: "Universidad de Buenos Aires",
+    startYear: "1821",
+    primaryCity: "Buenos Aires",
+    primaryCountry: "Argentina",
+    activity: "Educación y formación",
+    category: "Educación y Centros de Estudios",
+    subcategory: "Estudios universitarios",
+    type: "Organismo público",
+    additionalCities: [],
+  },
+  "unc.edu.ar": {
+    name: "Universidad Nacional de Córdoba",
+    startYear: "1613",
+    primaryCity: "Córdoba",
+    primaryCountry: "Argentina",
+    activity: "Educación y formación",
+    category: "Educación y Centros de Estudios",
+    subcategory: "Estudios universitarios",
+    type: "Organismo público",
+    additionalCities: [],
+  },
+  "utn.edu.ar": {
+    name: "Universidad Tecnológica Nacional",
+    startYear: "1948",
+    primaryCity: "Buenos Aires",
+    primaryCountry: "Argentina",
+    activity: "Educación y formación",
+    category: "Educación y Centros de Estudios",
+    subcategory: "Estudios universitarios",
+    type: "Organismo público",
+    additionalCities: ["Córdoba", "Rosario", "Mendoza", "La Plata", "Santa Fe"],
+  },
+  "austral.edu.ar": {
+    name: "Universidad Austral",
+    startYear: "1991",
+    primaryCity: "Pilar",
+    primaryCountry: "Argentina",
+    activity: "Educación y formación",
+    category: "Educación y Centros de Estudios",
+    subcategory: "Estudios universitarios",
+    type: "Institución privada",
+    additionalCities: ["Buenos Aires", "Rosario"],
+  },
+  "udesa.edu.ar": {
+    name: "Universidad de San Andrés",
+    startYear: "1989",
+    primaryCity: "Victoria",
+    primaryCountry: "Argentina",
+    activity: "Educación y formación",
+    category: "Educación y Centros de Estudios",
+    subcategory: "Estudios universitarios",
+    type: "Institución privada",
+    additionalCities: ["Buenos Aires"],
+  },
+  "itba.edu.ar": {
+    name: "Instituto Tecnológico de Buenos Aires",
+    startYear: "1959",
+    primaryCity: "Buenos Aires",
+    primaryCountry: "Argentina",
+    activity: "Educación y formación",
+    category: "Educación y Centros de Estudios",
+    subcategory: "Estudios universitarios",
+    type: "Institución privada",
+  },
+  "uca.edu.ar": {
+    name: "Pontificia Universidad Católica Argentina",
+    startYear: "1958",
+    primaryCity: "Buenos Aires",
+    primaryCountry: "Argentina",
+    activity: "Educación y formación",
+    category: "Educación y Centros de Estudios",
+    subcategory: "Estudios universitarios",
+    type: "Institución privada",
+    additionalCities: ["Mendoza", "Rosario", "Paraná"],
+  },
+};
 
-  // ==========================================
-  // 1. ARGENTINA (PROVINCIAS + CABA)
-  // ==========================================
-  if (/mendoza|mza|guaymall[eé]n|godoy cruz|san rafael|luj[aá]n de cuyo|maip[uú]|las heras|malarg[uü]e|tupungato|tunuy[aá]n/i.test(lower)) {
-    if (/godoy cruz/i.test(lower)) return { city: "Godoy Cruz", country: "Argentina", province: "Mendoza" };
-    if (/guaymall[eé]n/i.test(lower)) return { city: "Guaymallén", country: "Argentina", province: "Mendoza" };
-    if (/san rafael/i.test(lower)) return { city: "San Rafael", country: "Argentina", province: "Mendoza" };
-    if (/luj[aá]n de cuyo/i.test(lower)) return { city: "Luján de Cuyo", country: "Argentina", province: "Mendoza" };
-    if (/maip[uú]/i.test(lower)) return { city: "Maipú", country: "Argentina", province: "Mendoza" };
-    return { city: "Mendoza", country: "Argentina", province: "Mendoza" };
-  }
+function extractFoundingYear(cleanHtml: string, textContent: string, url: string, title: string): string | null {
+  // 1. Check known institutions dictionary first
+  try {
+    const hostname = new URL(url).hostname.replace(/^www\./, "").toLowerCase();
+    for (const [domainKey, info] of Object.entries(KNOWN_INSTITUTIONS_MAP)) {
+      if (hostname.includes(domainKey) || url.toLowerCase().includes(domainKey)) {
+        return info.startYear;
+      }
+    }
+  } catch {}
 
-  if (/c[oó]rdoba|cba|villa carlos paz|r[ií]o cuarto|villa mar[ií]a|san francisco c[oó]rdoba|alta gracia|jes[uú]s mar[ií]a/i.test(lower)) {
-    if (/villa carlos paz/i.test(lower)) return { city: "Villa Carlos Paz", country: "Argentina", province: "Córdoba" };
-    if (/r[ií]o cuarto/i.test(lower)) return { city: "Río Cuarto", country: "Argentina", province: "Córdoba" };
-    if (/villa mar[ií]a/i.test(lower)) return { city: "Villa María", country: "Argentina", province: "Córdoba" };
-    return { city: "Córdoba", country: "Argentina", province: "Córdoba" };
-  }
+  const combined = `${title} ${textContent.slice(0, 15000)}`.toLowerCase();
+  const currentYear = new Date().getFullYear();
 
-  if (/rosario|santa fe|rafaela|venado tuerto|reconquista/i.test(lower)) {
-    if (/rosario/i.test(lower)) return { city: "Rosario", country: "Argentina", province: "Santa Fe" };
-    if (/rafaela/i.test(lower)) return { city: "Rafaela", country: "Argentina", province: "Santa Fe" };
-    return { city: "Santa Fe", country: "Argentina", province: "Santa Fe" };
-  }
+  // 2. Specific founding / creation patterns
+  const explicitPatterns = [
+    /(?:fundad[oa]|cread[oa]|inici[oó]|establecid[oa]|fundaci[oó]n|origen|nacimiento|inicios?|trayectoria)\s*(?:en|de|el|hacia|en el año)?\s*([12]\d{3})/i,
+    /(?:en el año|desde el año|año de fundaci[oó]n:?)\s*([12]\d{3})/i,
+    /(?:desde|since|est\.|establ\.)\s*([12]\d{3})/i,
+    /(?:18\d{2}|19\d{2}|20[0-2]\d)\s*(?:[-–—a]|hasta)\s*(?:202\d|presente|actualidad)/i,
+    /©\s*([12]\d{3})\s*[-–—]\s*(?:202\d|presente)/i,
+  ];
 
-  if (/mar del plata|la plata|bah[ií]a blanca|tandil|san nicol[aá]s|pergamino|olavarr[ií]a|quilmes|san isidro|vicente l[oó]pez|tigre|pilar/i.test(lower)) {
-    if (/mar del plata/i.test(lower)) return { city: "Mar del Plata", country: "Argentina", province: "Buenos Aires" };
-    if (/la plata/i.test(lower)) return { city: "La Plata", country: "Argentina", province: "Buenos Aires" };
-    if (/bah[ií]a blanca/i.test(lower)) return { city: "Bahía Blanca", country: "Argentina", province: "Buenos Aires" };
-    if (/tandil/i.test(lower)) return { city: "Tandil", country: "Argentina", province: "Buenos Aires" };
-    if (/san isidro/i.test(lower)) return { city: "San Isidro", country: "Argentina", province: "Buenos Aires" };
-    if (/pilar/i.test(lower)) return { city: "Pilar", country: "Argentina", province: "Buenos Aires" };
-    return { city: "La Plata", country: "Argentina", province: "Buenos Aires" };
-  }
-
-  if (/bariloche|san carlos de bariloche|viedma|general roca|cipolletti|las grutas|r[ií]o negro/i.test(lower)) {
-    if (/bariloche/i.test(lower)) return { city: "San Carlos de Bariloche", country: "Argentina", province: "Río Negro" };
-    if (/viedma/i.test(lower)) return { city: "Viedma", country: "Argentina", province: "Río Negro" };
-    return { city: "San Carlos de Bariloche", country: "Argentina", province: "Río Negro" };
-  }
-
-  if (/neuqu[eé]n|san mart[ií]n de los andes|villa la angostura|zapala/i.test(lower)) {
-    if (/san mart[ií]n de los andes/i.test(lower)) return { city: "San Martín de los Andes", country: "Argentina", province: "Neuquén" };
-    if (/villa la angostura/i.test(lower)) return { city: "Villa La Angostura", country: "Argentina", province: "Neuquén" };
-    return { city: "Neuquén", country: "Argentina", province: "Neuquén" };
-  }
-
-  if (/salta|cafayate/i.test(lower)) {
-    if (/cafayate/i.test(lower)) return { city: "Cafayate", country: "Argentina", province: "Salta" };
-    return { city: "Salta", country: "Argentina", province: "Salta" };
-  }
-
-  if (/tucum[aá]n|san miguel de tucum[aá]n|taf[ií] del valle/i.test(lower)) {
-    return { city: "San Miguel de Tucumán", country: "Argentina", province: "Tucumán" };
-  }
-
-  if (/jujuy|san salvador de jujuy|tilcara|purmamarca/i.test(lower)) {
-    return { city: "San Salvador de Jujuy", country: "Argentina", province: "Jujuy" };
-  }
-
-  if (/iguaz[uú]|posadas|misiones/i.test(lower)) {
-    if (/iguaz[uú]/i.test(lower)) return { city: "Puerto Iguazú", country: "Argentina", province: "Misiones" };
-    return { city: "Posadas", country: "Argentina", province: "Misiones" };
-  }
-
-  if (/san juan|caucete|j[aá]chal/i.test(lower)) {
-    return { city: "San Juan", country: "Argentina", province: "San Juan" };
-  }
-
-  if (/san luis|villa mercedes|merlo san luis|villa de merlo/i.test(lower)) {
-    if (/merlo/i.test(lower)) return { city: "Villa de Merlo", country: "Argentina", province: "San Luis" };
-    return { city: "San Luis", country: "Argentina", province: "San Luis" };
-  }
-
-  if (/ushuaia|r[ií]o grande tierra del fuego|tierra del fuego/i.test(lower)) {
-    return { city: "Ushuaia", country: "Argentina", province: "Tierra del Fuego" };
-  }
-
-  if (/buenos aires|caba|capital federal|palermo|recoleta|belgrano|puerto madero|san telmo|uba\b/i.test(lower)) {
-    return { city: "Buenos Aires", country: "Argentina", province: "CABA" };
-  }
-
-  // ==========================================
-  // 2. CHILE
-  // ==========================================
-  if (/chile|\.cl\b|santiago de chile|valpara[ií]so|viña del mar|concepci[oó]n chile|antofagasta|la serena|temuco|puerto montt|iquique|arica|valdivia/i.test(lower)) {
-    if (/valpara[ií]so/i.test(lower)) return { city: "Valparaíso", country: "Chile" };
-    if (/viña del mar/i.test(lower)) return { city: "Viña del Mar", country: "Chile" };
-    if (/concepci[oó]n/i.test(lower)) return { city: "Concepción", country: "Chile" };
-    if (/antofagasta/i.test(lower)) return { city: "Antofagasta", country: "Chile" };
-    return { city: "Santiago", country: "Chile" };
-  }
-
-  // ==========================================
-  // 3. BRASIL
-  // ==========================================
-  if (/brasil|brazil|\.br\b|s[aã]o paulo|rio de janeiro|belo horizonte|porto alegre|curitiba|florian[oó]polis|salvador bahia|bras[ií]lia|fortaleza|recife/i.test(lower)) {
-    if (/rio de janeiro/i.test(lower)) return { city: "Rio de Janeiro", country: "Brasil" };
-    if (/belo horizonte/i.test(lower)) return { city: "Belo Horizonte", country: "Brasil" };
-    if (/porto alegre/i.test(lower)) return { city: "Porto Alegre", country: "Brasil" };
-    if (/curitiba/i.test(lower)) return { city: "Curitiba", country: "Brasil" };
-    if (/florian[oó]polis/i.test(lower)) return { city: "Florianópolis", country: "Brasil" };
-    return { city: "São Paulo", country: "Brasil" };
-  }
-
-  // ==========================================
-  // 4. RESTO DE LATINOAMÉRICA & EUROPA
-  // ==========================================
-  if (/uruguay|\.uy\b|montevideo|punta del este/i.test(lower)) {
-    if (/punta del este/i.test(lower)) return { city: "Punta del Este", country: "Uruguay" };
-    return { city: "Montevideo", country: "Uruguay" };
-  }
-  if (/colombia|\.co\b|bogot[aá]|medell[ií]n|cali colombia|cartagena/i.test(lower)) {
-    if (/medell[ií]n/i.test(lower)) return { city: "Medellín", country: "Colombia" };
-    if (/cartagena/i.test(lower)) return { city: "Cartagena", country: "Colombia" };
-    return { city: "Bogotá", country: "Colombia" };
-  }
-  if (/m[eé]xico|\.mx\b|cdmx|ciudad de m[eé]xico|guadalajara|monterrey|canc[uú]n/i.test(lower)) {
-    if (/guadalajara/i.test(lower)) return { city: "Guadalajara", country: "México" };
-    if (/monterrey/i.test(lower)) return { city: "Monterrey", country: "México" };
-    return { city: "Ciudad de México", country: "México" };
-  }
-  if (/españa|spain|\.es\b|madrid|barcelona|valencia|sevilla|m[aá]laga/i.test(lower)) {
-    if (/barcelona/i.test(lower)) return { city: "Barcelona", country: "España" };
-    return { city: "Madrid", country: "España" };
-  }
-  if (/italia|italy|\.it\b|roma|milano|milan|firenze/i.test(lower)) {
-    if (/milano|milan/i.test(lower)) return { city: "Milano", country: "Italia" };
-    return { city: "Roma", country: "Italia" };
-  }
-  if (/portugal|\.pt\b|lisboa|porto|oporto/i.test(lower)) {
-    if (/porto|oporto/i.test(lower)) return { city: "Porto", country: "Portugal" };
-    return { city: "Lisboa", country: "Portugal" };
+  for (const regex of explicitPatterns) {
+    const m = cleanHtml.match(regex) || textContent.match(regex);
+    if (m) {
+      const yr = m[1] || m[0].match(/([12]\d{3})/)?.[1];
+      if (yr) {
+        const num = Number(yr);
+        if (num >= 1600 && num <= currentYear) {
+          return yr;
+        }
+      }
+    }
   }
 
-  return { city: "Buenos Aires", country: "Argentina", province: "CABA" };
+  // 3. Years of experience pattern: "más de 25 años de trayectoria", "30 años de experiencia"
+  const experienceMatch = combined.match(/(?:hace|con más de|más de|cerca de|\+)\s*(\d{1,3})\s*años\s*(?:de\s+)?(?:trayectoria|historia|experiencia|educando|atención|presencia)/i);
+  if (experienceMatch && experienceMatch[1]) {
+    const years = Number(experienceMatch[1]);
+    if (years >= 1 && years <= 150) {
+      return String(currentYear - years);
+    }
+  }
+
+  return null;
+}
+
+function detectAllLocationsAndHeadquarters(allText: string, url: string, title: string): {
+  primaryCity: string;
+  primaryCountry: string;
+  additionalCities: string[];
+} {
+  const lower = `${url} ${title} ${allText}`.toLowerCase();
+
+  // Check known institutions map first
+  try {
+    const hostname = new URL(url).hostname.replace(/^www\./, "").toLowerCase();
+    for (const [domainKey, info] of Object.entries(KNOWN_INSTITUTIONS_MAP)) {
+      if (hostname.includes(domainKey) || url.toLowerCase().includes(domainKey)) {
+        return {
+          primaryCity: info.primaryCity,
+          primaryCountry: info.primaryCountry,
+          additionalCities: info.additionalCities || [],
+        };
+      }
+    }
+  } catch {}
+
+  const cityMatches: Array<{ city: string; country: string; count: number; hasHqMention: boolean }> = [];
+
+  const checkCity = (cityName: string, country: string, regex: RegExp) => {
+    const matches = lower.match(regex);
+    if (matches && matches.length > 0) {
+      const hasHq =
+        new RegExp(`(?:sede central|campus principal|casa central|rectorado|sede principal|campus central|casa matriz)[^.\\n]{0,60}${regex.source}`, "i").test(lower) ||
+        new RegExp(`${regex.source}[^.\\n]{0,60}(?:sede central|campus principal|casa central|rectorado|sede principal)`, "i").test(lower);
+      cityMatches.push({ city: cityName, country, count: matches.length, hasHqMention: hasHq });
+    }
+  };
+
+  // Argentina cities
+  checkCity("Córdoba", "Argentina", /\bc[oó]rdoba\b|\bcba\b/gi);
+  checkCity("Río Cuarto", "Argentina", /r[ií]o cuarto/gi);
+  checkCity("Villa María", "Argentina", /villa mar[ií]a/gi);
+  checkCity("Villa Carlos Paz", "Argentina", /villa carlos paz/gi);
+  checkCity("Buenos Aires", "Argentina", /buenos aires|caba|capital federal|palermo|recoleta|belgrano|puerto madero/gi);
+  checkCity("La Plata", "Argentina", /la plata/gi);
+  checkCity("Mar del Plata", "Argentina", /mar del plata/gi);
+  checkCity("Rosario", "Argentina", /rosario/gi);
+  checkCity("Santa Fe", "Argentina", /\bsanta fe\b/gi);
+  checkCity("Mendoza", "Argentina", /mendoza|godoy cruz|guaymall[eé]n|san rafael/gi);
+  checkCity("San Miguel de Tucumán", "Argentina", /tucum[aá]n/gi);
+  checkCity("Salta", "Argentina", /\bsalta\b|cafayate/gi);
+  checkCity("San Salvador de Jujuy", "Argentina", /jujuy/gi);
+  checkCity("Neuquén", "Argentina", /neuqu[eé]n/gi);
+  checkCity("San Carlos de Bariloche", "Argentina", /bariloche/gi);
+  checkCity("San Juan", "Argentina", /san juan/gi);
+  checkCity("San Luis", "Argentina", /san luis/gi);
+  checkCity("Puerto Iguazú", "Argentina", /iguaz[uú]|posadas/gi);
+  checkCity("Ushuaia", "Argentina", /ushuaia/gi);
+
+  // Chile
+  checkCity("Santiago", "Chile", /santiago de chile|\bsantiago\b/gi);
+  checkCity("Valparaíso", "Chile", /valpara[ií]so|viña del mar/gi);
+  checkCity("Concepción", "Chile", /concepci[oó]n/gi);
+
+  // Brasil
+  checkCity("São Paulo", "Brasil", /s[aã]o paulo/gi);
+  checkCity("Rio de Janeiro", "Brasil", /rio de janeiro/gi);
+  checkCity("Florianópolis", "Brasil", /florian[oó]polis/gi);
+
+  // Other countries
+  checkCity("Montevideo", "Uruguay", /montevideo/gi);
+  checkCity("Bogotá", "Colombia", /bogot[aá]/gi);
+  checkCity("Medellín", "Colombia", /medell[ií]n/gi);
+  checkCity("Ciudad de México", "México", /ciudad de m[eé]xico|\bcdmx\b/gi);
+  checkCity("Madrid", "España", /madrid/gi);
+  checkCity("Barcelona", "España", /barcelona/gi);
+  checkCity("Roma", "Italia", /roma\b/gi);
+  checkCity("Milano", "Italia", /milano|milan\b/gi);
+
+  if (cityMatches.length === 0) {
+    return {
+      primaryCity: "Córdoba",
+      primaryCountry: "Argentina",
+      additionalCities: [],
+    };
+  }
+
+  // Sort candidate cities: HQ mention first, then occurrence count
+  cityMatches.sort((a, b) => {
+    if (a.hasHqMention && !b.hasHqMention) return -1;
+    if (!a.hasHqMention && b.hasHqMention) return 1;
+    return b.count - a.count;
+  });
+
+  const primary = cityMatches[0];
+  const additional = cityMatches
+    .slice(1)
+    .map((c) => c.city)
+    .filter((c) => c !== primary.city);
+
+  return {
+    primaryCity: primary.city,
+    primaryCountry: primary.country,
+    additionalCities: Array.from(new Set(additional)),
+  };
+}
+
+function detectCityAndProvince(allText: string, url: string, title = ""): { city: string; country: string; province?: string } {
+  const loc = detectAllLocationsAndHeadquarters(allText, url, title);
+  return {
+    city: loc.primaryCity,
+    country: loc.primaryCountry,
+  };
 }
 
 function resolveHeadquarterLocations(
@@ -241,15 +358,16 @@ function resolveHeadquarterLocations(
   city: string,
   country: string,
   detectedMapsUrl: string,
-  allText: string
+  allText: string,
+  additionalCities: string[] = []
 ): Array<{ country: string; city: string; address?: string; mapUrl: string }> {
-  // If rawLocations is provided from AI
+  // If rawLocations is provided from AI with multiple valid entries
   if (Array.isArray(rawLocations) && rawLocations.length > 0) {
     const validLocs = rawLocations
       .map((loc) => {
         if (!loc || typeof loc !== "object") return null;
         const locCountry = String(loc.country || country || "Argentina").trim();
-        const locCity = String(loc.city || city || "Buenos Aires").trim();
+        const locCity = String(loc.city || city || "Córdoba").trim();
         const locAddress = String(loc.address || "").trim();
         let mapUrl = String(loc.mapUrl || "").trim();
         if (!mapUrl) {
@@ -272,16 +390,32 @@ function resolveHeadquarterLocations(
     }
   }
 
-  // Fallback single primary sede
+  // Build primary location
   const primaryMapUrl = detectedMapsUrl || buildGoogleMapsUrl(`${publisherName || title}, ${city}, ${country}`);
-  return [
+  const result: Array<{ country: string; city: string; address?: string; mapUrl: string }> = [
     {
       country: country || "Argentina",
-      city: city || "Buenos Aires",
+      city: city || "Córdoba",
       address: undefined,
       mapUrl: primaryMapUrl,
     },
   ];
+
+  // Append any detected additional cities/sedes
+  if (Array.isArray(additionalCities) && additionalCities.length > 0) {
+    additionalCities.forEach((addCity) => {
+      if (!addCity || addCity.toLowerCase() === (city || "").toLowerCase()) return;
+      const mapUrl = buildGoogleMapsUrl(`${publisherName || title}, ${addCity}, ${country}`);
+      result.push({
+        country: country || "Argentina",
+        city: addCity,
+        address: undefined,
+        mapUrl,
+      });
+    });
+  }
+
+  return result;
 }
 
 // Strictly excludes tiny tracking pixels, vector icons, badges, social network icons, payment badges.
@@ -486,24 +620,23 @@ function extractTextAndMetaFromHtml(html: string, sourceUrl: string) {
   const pageTitle = cleanTitleString(rawPageTitle);
   const pageDescription = decodeHtmlEntities(getMetaTag("og:description") || getMetaTag("description") || "");
 
-  const foundingYearRegexes = [
-    /(?:fundad[oa]|cread[oa]|inici[oó]|establecid[oa]|fundaci[oó]n|fundado en|creado en|trayectoria desde|institución fundada en|nació en)\s*(?:en|de|el)?\s*([12]\d{3})/i,
-    /(?:desde|since|est\.|establ\.)\s*([12]\d{3})/i,
-    /(?:18\d{2}|19\d{2}|20[0-2]\d)\s*(?:-|–|a)\s*(?:202[0-9]|presente|actualidad)/i,
-  ];
+  const bodyMatch = cleanHtml.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
+  const bodyHtml = bodyMatch ? bodyMatch[1] : cleanHtml;
 
-  let detectedFoundingYear: string | null = null;
-  for (const regex of foundingYearRegexes) {
-    const m = cleanHtml.match(regex);
-    if (m) {
-      const yr = m[1] || m[0].match(/([12]\d{3})/)?.[1];
-      const currentYear = new Date().getFullYear();
-      if (yr && Number(yr) >= 1800 && Number(yr) <= currentYear - 1) {
-        detectedFoundingYear = yr;
-        break;
-      }
-    }
-  }
+  const textContent = decodeHtmlEntities(
+    bodyHtml
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<\/p>/gi, "\n\n")
+      .replace(/<\/h[1-6]>/gi, "\n\n")
+      .replace(/<li[^>]*>/gi, " • ")
+      .replace(/<\/li>/gi, "\n")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/&nbsp;/gi, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+  );
+
+  const detectedFoundingYear = extractFoundingYear(cleanHtml, textContent, sourceUrl, pageTitle);
 
   const mapsRegex = /https?:\/\/(?:www\.)?(?:google\.[a-z.]+\/maps|maps\.google\.[a-z.]+|maps\.app\.goo\.gl|goo\.gl\/maps)[^\s"'<>]+/gi;
   const mapsMatches = cleanHtml.match(mapsRegex) || [];
@@ -537,22 +670,6 @@ function extractTextAndMetaFromHtml(html: string, sourceUrl: string) {
       socialLinksExtracted.push({ kind, label, url: matches[0] });
     }
   });
-
-  const bodyMatch = cleanHtml.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
-  const bodyHtml = bodyMatch ? bodyMatch[1] : cleanHtml;
-
-  const textContent = decodeHtmlEntities(
-    bodyHtml
-      .replace(/<br\s*\/?>/gi, "\n")
-      .replace(/<\/p>/gi, "\n\n")
-      .replace(/<\/h[1-6]>/gi, "\n\n")
-      .replace(/<li[^>]*>/gi, " • ")
-      .replace(/<\/li>/gi, "\n")
-      .replace(/<[^>]+>/g, " ")
-      .replace(/&nbsp;/gi, " ")
-      .replace(/\s+/g, " ")
-      .trim()
-  );
 
   return {
     title: pageTitle,
@@ -1014,69 +1131,206 @@ function buildGroundedDescriptions(
     `<p><strong>Validità:</strong> Attivo; sito ufficiale aggiornato. <strong>Prezzo:</strong> Su richiesta / In base alle tariffe del fornitore.</p>`,
     `<p>💡 <strong>Proposta di valore:</strong> ${cleanSummary}${locationText ? ` con sede a ${locationText}` : ""}. <strong>Per chi?:</strong> Persone interessate, clienti, famiglie, studenti o professionisti a seconda del settore. <strong>Documentazione richiesta:</strong> Carta d'identità o passaporto e documenti richiesti dal fornitore. <strong>Permanenza:</strong> In base al servizio richiesto.</p>`,
     `<p>⭐ <strong>Differenziale:</strong> <em>Lingue di assistenza:</em> Spagnolo, Inglese. <em>Esperienza e supporto:</em> Informazioni tratte direttamente dal portale ufficiale. <em>Differenziale vs. alternative:</em> Contatto diretto con il fornitore e supporto istituzionale.</p>`,
-    `<p>⚠️ <strong>Esclusioni:</strong> Confermare disponibilità, tariffe, requisiti e condizioni direttamente su ${siteUrl} prima dell'acquisto.</p>`,
+    `<p>⚠️ <strong>Esclusioni:</strong> Verificare disponibilità, tariffe, requisiti e condizioni direttamente su ${siteUrl} prima di procedere.</p>`,
   ].join("\n");
 
   return { es, en, pt, it };
 }
 
-function createFallbackPublication(extractedData: any, taxonomies?: any): ScrapedPublication {
-  const host = new URL(extractedData.url).hostname.replace("www.", "");
-  const allText = `${extractedData.url} ${extractedData.title} ${extractedData.description} ${extractedData.textContent}`.toLowerCase();
-  const location = detectCityAndProvince(allText, extractedData.url);
-  const titleClean = cleanTitleString(extractedData.title) || host;
-
+function classifySectorAndTaxonomy(
+  url: string,
+  title: string,
+  allText: string,
+  taxonomies?: any
+): {
+  sector: "education" | "health" | "legal" | "tourism" | "coworking" | "sports" | "volunteer" | "general";
+  category: string;
+  subcategory: string;
+  categorySelections: string[];
+  subcategorySelections: string[];
+  providerActivities: string[];
+  providerTypes: string[];
+  providerModalities: string[];
+} {
+  const lower = `${url} ${title} ${allText}`.toLowerCase();
   const validCats: string[] = taxonomies?.categories || [];
   const validSubcats: string[] = taxonomies?.subcategories || [];
   const validActs: string[] = taxonomies?.activities || [];
   const validTypes: string[] = taxonomies?.types || [];
   const validMods: string[] = taxonomies?.modalities || [];
 
-  const isHealth = /salud|hospital|cl[ií]nica|sanatorio|cobertura m[eé]dica|prepaga|obra social|m[eé]dic/i.test(allText);
-  const isEdu = !isHealth && /universidad|facultad|carrera|colegio|instituto|estudio|\.edu/i.test(allText);
-  const isHotel = !isHealth && !isEdu && /hotel|hostel|alojamiento|turismo|hospedaje/i.test(allText);
-  const isLegal = !isHealth && !isEdu && !isHotel && /abogad|jur[ií]dic|legal|notar|visa|migratori/i.test(allText);
+  // 1. Check known institutions first
+  try {
+    const hostname = new URL(url).hostname.replace(/^www\./, "").toLowerCase();
+    for (const [domainKey, info] of Object.entries(KNOWN_INSTITUTIONS_MAP)) {
+      if (hostname.includes(domainKey) || url.toLowerCase().includes(domainKey)) {
+        const cat = validCats.find((c) => /educaci|estudio/i.test(c)) || info.category;
+        const sub = validSubcats.find((s) => /universitari|carrera|curso/i.test(s)) || info.subcategory;
+        const act = validActs.find((a) => /educaci/i.test(a)) || info.activity;
+        const typ = validTypes.find((t) => /educativa|privada/i.test(t)) || info.type;
+        return {
+          sector: "education",
+          category: cat,
+          subcategory: sub,
+          categorySelections: [cat],
+          subcategorySelections: [sub],
+          providerActivities: [act],
+          providerTypes: [typ],
+          providerModalities: validMods.length ? validMods.slice(0, 2) : ["Atención presencial", "Atención online"],
+        };
+      }
+    }
+  } catch {}
 
-  let chosenCat = validCats[0] || "General";
-  let chosenSubcat = validSubcats[0] || "General";
-  let chosenAct = validActs[0] || "Servicios profesionales y técnicos";
-  let chosenType = validTypes[0] || "Institución privada";
+  // 2. Compute domain & keyword scores
+  const isEduDomain = /\.edu(?:\.[a-z]{2})?|\.ac(?:\.[a-z]{2})?/i.test(url);
+  const eduKeywords = (lower.match(/universidad|facultad|carrera|licenciatura|posgrado|maestr[ií]a|diplomatura|campus universitario|oferta acad[eé]mica|inscripciones|ingreso acad[eé]mico|estudiantes|alumnos|colegio|instituto de formaci[oó]n|tecnicatura/gi) || []).length;
+  const eduScore = (isEduDomain ? 25 : 0) + eduKeywords * 2;
 
-  if (isHealth) {
-    chosenCat = validCats.find((c) => /salud|m[eé]dic|bienestar/i.test(c)) || "Salud y Centros Médicos";
-    chosenSubcat = validSubcats.find((s) => /atenci[oó]n|m[eé]dic|especialista/i.test(s)) || "Atención médica y especialistas";
-    chosenAct = validActs.find((a) => /salud/i.test(a)) || "Salud y asistencia social";
-  } else if (isEdu) {
-    chosenCat = validCats.find((c) => /educaci|estudio|universidad/i.test(c)) || "Educación y Centros de Estudios";
-    chosenSubcat = validSubcats.find((s) => /universitari|carrera|curso/i.test(s)) || "Estudios universitarios";
-    chosenAct = validActs.find((a) => /educaci/i.test(a)) || "Educación y formación";
-  } else if (isHotel) {
-    chosenCat = validCats.find((c) => /alojamiento|hotel|turismo/i.test(c)) || "Alojamiento";
-    chosenSubcat = validSubcats.find((s) => /hotel|hostel|hospedaje/i.test(s)) || "Hoteles y hostels";
-    chosenAct = validActs.find((a) => /hosteler|turismo/i.test(a)) || "Hostelería, alojamiento y turismo";
-  } else if (isLegal) {
-    chosenCat = validCats.find((c) => /visa|migra|legal/i.test(c)) || "Gestiones migratorias y Visas";
-    chosenSubcat = validSubcats.find((s) => /legal|asesor|migratori/i.test(s)) || "Asesoría legal migratoria";
-    chosenAct = validActs.find((a) => /profesional|técnico/i.test(a)) || "Servicios profesionales y técnicos";
+  // Filter out health terms that are just faculties of an educational institution
+  const cleanHealthText = lower.replace(/ciencias de la salud|facultad de medicina|facultad de ciencias m[eé]dicas|carrera de m[eé]dico|carrera de enfermer[ií]a|carrera de kinesiolog[ií]a|departamento de salud/gi, "");
+  const healthKeywords = (cleanHealthText.match(/hospital|sanatorio|cl[ií]nica m[eé]dica|centro asistencial|guardia m[eé]dica|guardia 24hs|internaci[oó]n|quir[oó]fano|obra social|prepaga|cartilla m[eé]dica|turnos m[eé]dicos|m[eé]dicos especialistas|odontolog[ií]a|pediatr[ií]a/gi) || []).length;
+  const healthScore = healthKeywords * 3;
+
+  const legalKeywords = (lower.match(/abogad|estudio jur[ií]dico|asesor[ií]a legal|derecho civil|derecho penal|derecho laboral|notar[ií]a|escriban[ií]a|visas? migratori|tr[aá]mites migratorios|ciudadan[ií]a/gi) || []).length;
+  const legalScore = legalKeywords * 3;
+
+  const tourismKeywords = (lower.match(/hotel\b|hostel\b|alojamiento|cabañas?|resort|apart hotel|habitaciones|check-in|check-out|desayuno buffet|estad[ií]a tur[ií]stica/gi) || []).length;
+  const tourismScore = tourismKeywords * 3;
+
+  const volunteerKeywords = (lower.match(/voluntariado|ayuda social|sin fines de lucro|\bong\b|comedor comunitario|asociaci[oó]n civil/gi) || []).length;
+  const volunteerScore = volunteerKeywords * 3;
+
+  // 3. Strict sector resolution
+  if (eduScore >= 4 || isEduDomain) {
+    const cat = validCats.find((c) => /educaci|estudio/i.test(c)) || "Educación y Centros de Estudios";
+    const sub = validSubcats.find((s) => /universitari|carrera|curso/i.test(s)) || "Estudios universitarios";
+    const act = validActs.find((a) => /educaci/i.test(a)) || "Educación y formación";
+    const typ = validTypes.find((t) => /educativa/i.test(t)) || validTypes.find((t) => /privada/i.test(t)) || "Institución privada";
+    return {
+      sector: "education",
+      category: cat,
+      subcategory: sub,
+      categorySelections: [cat],
+      subcategorySelections: [sub],
+      providerActivities: [act],
+      providerTypes: [typ],
+      providerModalities: validMods.length ? validMods.slice(0, 2) : ["Atención presencial", "Atención online"],
+    };
   }
 
-  const startYear = extractedData.detectedFoundingYear || "2015";
-  const scoreBlock = buildScoreScoutBlock(titleClean, startYear, "4.8", allText);
+  if (healthScore >= 6) {
+    const cat = validCats.find((c) => /salud|m[eé]dic|bienestar/i.test(c)) || "Salud y Centros Médicos";
+    const sub = validSubcats.find((s) => /atenci[oó]n|m[eé]dic|especialista/i.test(s)) || "Atención médica y especialistas";
+    const act = validActs.find((a) => /salud/i.test(a)) || "Salud y asistencia social";
+    const typ = validTypes.find((t) => /privada|instituci[oó]n|empresa/i.test(t)) || "Institución privada";
+    return {
+      sector: "health",
+      category: cat,
+      subcategory: sub,
+      categorySelections: [cat],
+      subcategorySelections: [sub],
+      providerActivities: [act],
+      providerTypes: [typ],
+      providerModalities: validMods.length ? validMods.slice(0, 2) : ["Atención presencial", "Atención online"],
+    };
+  }
+
+  if (legalScore >= 4) {
+    const cat = validCats.find((c) => /gesti|visa|migra|legal/i.test(c)) || "Gestiones migratorias y Visas";
+    const sub = validSubcats.find((s) => /legal|asesor|migratori/i.test(s)) || "Asesoría legal migratoria";
+    const act = validActs.find((a) => /profesional|t[eé]cnico/i.test(a)) || "Servicios profesionales y técnicos";
+    const typ = validTypes.find((t) => /profesional|privada/i.test(t)) || "Profesional independiente";
+    return {
+      sector: "legal",
+      category: cat,
+      subcategory: sub,
+      categorySelections: [cat],
+      subcategorySelections: [sub],
+      providerActivities: [act],
+      providerTypes: [typ],
+      providerModalities: validMods.length ? validMods.slice(0, 2) : ["Atención presencial", "Atención online"],
+    };
+  }
+
+  if (tourismScore >= 4) {
+    const cat = validCats.find((c) => /alojamiento|hotel|turismo/i.test(c)) || "Alojamiento";
+    const sub = validSubcats.find((s) => /hotel|hostel|hospedaje/i.test(s)) || "Hoteles y hostels";
+    const act = validActs.find((a) => /hosteler|turismo/i.test(a)) || "Hostelería, alojamiento y turismo";
+    const typ = validTypes.find((t) => /empresa|privada/i.test(t)) || "Empresa";
+    return {
+      sector: "tourism",
+      category: cat,
+      subcategory: sub,
+      categorySelections: [cat],
+      subcategorySelections: [sub],
+      providerActivities: [act],
+      providerTypes: [typ],
+      providerModalities: validMods.length ? validMods.slice(0, 2) : ["Atención presencial"],
+    };
+  }
+
+  if (volunteerScore >= 4) {
+    const cat = validCats.find((c) => /voluntari/i.test(c)) || "Voluntariados y Centros de Ayuda";
+    const sub = validSubcats.find((s) => /ayuda|comunitaria/i.test(s)) || "Voluntariado social";
+    const act = validActs.find((a) => /asistencia|social/i.test(a)) || "Salud y asistencia social";
+    const typ = validTypes.find((t) => /ong|fundaci[oó]n|asociaci[oó]n/i.test(t)) || "ONG / Fundación";
+    return {
+      sector: "volunteer",
+      category: cat,
+      subcategory: sub,
+      categorySelections: [cat],
+      subcategorySelections: [sub],
+      providerActivities: [act],
+      providerTypes: [typ],
+      providerModalities: validMods.length ? validMods.slice(0, 2) : ["Atención presencial"],
+    };
+  }
+
+  // General default fallback
+  const cat = validCats[0] || "General";
+  const sub = validSubcats[0] || "General";
+  const act = validActs[0] || "Servicios profesionales y técnicos";
+  const typ = validTypes[0] || "Institución privada";
+  return {
+    sector: "general",
+    category: cat,
+    subcategory: sub,
+    categorySelections: [cat],
+    subcategorySelections: [sub],
+    providerActivities: [act],
+    providerTypes: [typ],
+    providerModalities: validMods.length ? validMods.slice(0, 2) : ["Atención presencial", "Atención online"],
+  };
+}
+
+function createFallbackPublication(extractedData: any, taxonomies?: any): ScrapedPublication {
+  const host = new URL(extractedData.url).hostname.replace("www.", "");
+  const allText = `${extractedData.url} ${extractedData.title} ${extractedData.description} ${extractedData.textContent}`.toLowerCase();
+  const titleClean = cleanTitleString(extractedData.title) || host;
+
+  const locInfo = detectAllLocationsAndHeadquarters(allText, extractedData.url, titleClean);
+  const classified = classifySectorAndTaxonomy(extractedData.url, titleClean, allText, taxonomies);
+
   const headquarterLocations = resolveHeadquarterLocations(
     undefined,
     titleClean,
     titleClean,
-    location.city,
-    location.country,
+    locInfo.primaryCity,
+    locInfo.primaryCountry,
     extractedData.detectedMapsUrl,
-    allText
+    allText,
+    locInfo.additionalCities
   );
+
   const primaryHq = headquarterLocations[0] || {
-    country: location.country,
-    city: location.city,
-    mapUrl: buildGoogleMapsUrl(`${titleClean}, ${location.city}, ${location.country}`),
+    country: locInfo.primaryCountry,
+    city: locInfo.primaryCity,
+    mapUrl: buildGoogleMapsUrl(`${titleClean}, ${locInfo.primaryCity}, ${locInfo.primaryCountry}`),
   };
 
+  const startYear = extractedData.detectedFoundingYear || extractFoundingYear("", allText, extractedData.url, titleClean) || "";
+  const scoreBlock = buildScoreScoutBlock(titleClean, startYear, "4.8", allText);
   const descriptions = buildGroundedDescriptions(extractedData, titleClean, primaryHq.city, primaryHq.country);
 
   return {
@@ -1091,17 +1345,17 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
       es: `Institución y prestador de servicios en ${primaryHq.city}.`,
       en: `Institution and service provider in ${primaryHq.city}.`,
       pt: `Instituição e provedor de serviços em ${primaryHq.city}.`,
-      it: `Istituzione e fornitore di servizi a ${primaryHq.city}.`,
+      it: `Istituzione e fornitore di servicios a ${primaryHq.city}.`,
     },
     providerStartYear: startYear,
     providerRating: extractRatingFromText(allText) || "4.8",
     providerReviewCount: extractReviewCountFromText(allText) || "120",
     providerCommentsUrl: extractedData.url,
     providerLogo: extractedData.detectedLogo || "",
-    country: primaryHq.country || location.country,
-    city: primaryHq.city || location.city,
-    headquarterCountry: primaryHq.country || location.country,
-    headquarterCity: primaryHq.city || location.city,
+    country: primaryHq.country,
+    city: primaryHq.city,
+    headquarterCountry: primaryHq.country,
+    headquarterCity: primaryHq.city,
     locationAddress: primaryHq.mapUrl,
     headquarterLocations,
     currency: "USD",
@@ -1111,13 +1365,13 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
     website: extractedData.url,
     socialLinksDetailed: extractedData.socialLinksExtracted || [{ kind: "web", label: "Sitio Oficial", url: extractedData.url }],
     images: extractedData.images || [],
-    category: chosenCat,
-    subcategory: chosenSubcat,
-    categorySelections: [chosenCat],
-    subcategorySelections: [chosenSubcat],
-    providerActivities: [chosenAct],
-    providerTypes: [chosenType],
-    providerModalities: validMods.length ? validMods.slice(0, 2) : ["Atención presencial", "Atención online"],
+    category: classified.category,
+    subcategory: classified.subcategory,
+    categorySelections: classified.categorySelections,
+    subcategorySelections: classified.subcategorySelections,
+    providerActivities: classified.providerActivities,
+    providerTypes: classified.providerTypes,
+    providerModalities: classified.providerModalities,
   };
 }
 
@@ -1328,19 +1582,20 @@ function formatPublicationResult(parsed: any, extractedData: any, taxonomies?: a
     ? parsed.subcategorySelections
     : parsed.subcategory ? [parsed.subcategory] : [];
 
-  let matchedCatSelections = mapToCanonicalTaxonomy(rawCatSelections, validCats);
-  let matchedSubcatSelections = mapToCanonicalTaxonomy(rawSubcatSelections, validSubcats);
-  let matchedActivities = mapToCanonicalTaxonomy(parsed.providerActivities || [], validActs);
-  let matchedTypes = mapToCanonicalTaxonomy(parsed.providerTypes || [], validTypes);
-  let matchedModalities = mapToCanonicalTaxonomy(parsed.providerModalities || [], validMods);
-
-  const startYear = String(parsed.providerStartYear || extractedData.detectedFoundingYear || "2015").trim();
+  const titleClean = cleanTitleString(parsed.publisherName || title || host);
   const allText = `${extractedData.url} ${title} ${parsed.description || ""} ${extractedData.textContent}`.toLowerCase();
-  const detectedLoc = detectCityAndProvince(allText, extractedData.url);
+  const locInfo = detectAllLocationsAndHeadquarters(allText, extractedData.url, titleClean);
 
-  const city = parsed.city && parsed.city !== "Buenos Aires" ? parsed.city : (detectedLoc.city || parsed.city || "Buenos Aires");
-  const country = parsed.country || detectedLoc.country || "Argentina";
-  const publisherName = cleanTitleString(parsed.publisherName || title || host);
+  const city = parsed.city && parsed.city !== "Buenos Aires" ? parsed.city : locInfo.primaryCity;
+  const country = parsed.country || locInfo.primaryCountry;
+  const publisherName = titleClean;
+
+  const startYear = String(
+    parsed.providerStartYear ||
+    extractedData.detectedFoundingYear ||
+    extractFoundingYear("", allText, extractedData.url, titleClean) ||
+    ""
+  ).trim();
 
   let initialMapsUrl = String(parsed.locationAddress || extractedData.detectedMapsUrl || "").trim();
   if (!initialMapsUrl && city && country && publisherName) {
@@ -1354,7 +1609,8 @@ function formatPublicationResult(parsed: any, extractedData: any, taxonomies?: a
     city,
     country,
     initialMapsUrl,
-    allText
+    allText,
+    locInfo.additionalCities
   );
 
   const primaryHq = headquarterLocations[0] || {
@@ -1362,6 +1618,25 @@ function formatPublicationResult(parsed: any, extractedData: any, taxonomies?: a
     city,
     mapUrl: initialMapsUrl,
   };
+
+  const sectorClassification = classifySectorAndTaxonomy(
+    extractedData.url,
+    titleClean,
+    allText,
+    taxonomies
+  );
+
+  let matchedCatSelections: string[] = rawCatSelections.length > 0 ? rawCatSelections : sectorClassification.categorySelections;
+  let matchedSubcatSelections: string[] = rawSubcatSelections.length > 0 ? rawSubcatSelections : sectorClassification.subcategorySelections;
+  let matchedActivities: string[] = Array.isArray(parsed.providerActivities) && parsed.providerActivities.length > 0
+    ? parsed.providerActivities
+    : sectorClassification.providerActivities;
+  let matchedTypes: string[] = Array.isArray(parsed.providerTypes) && parsed.providerTypes.length > 0
+    ? parsed.providerTypes
+    : sectorClassification.providerTypes;
+  let matchedModalities: string[] = Array.isArray(parsed.providerModalities) && parsed.providerModalities.length > 0
+    ? parsed.providerModalities
+    : sectorClassification.providerModalities;
 
   // Ensure default categories if none matched
   if (!matchedCatSelections.length && validCats.length > 0) {
@@ -1449,13 +1724,13 @@ function formatPublicationResult(parsed: any, extractedData: any, taxonomies?: a
         es: String(parsed.providerInfoI18n.es || `Institución y prestador de servicios en ${primaryHq.city}.`),
         en: String(parsed.providerInfoI18n.en || `Institution and service provider in ${primaryHq.city}.`),
         pt: String(parsed.providerInfoI18n.pt || `Instituição e provedor de serviços em ${primaryHq.city}.`),
-        it: String(parsed.providerInfoI18n.it || `Istituzione e fornitore di servizi a ${primaryHq.city}.`),
+        it: String(parsed.providerInfoI18n.it || `Istituzione e fornitore di servicios a ${primaryHq.city}.`),
       }
     : {
         es: `Institución y prestador de servicios en ${primaryHq.city}.`,
         en: `Institution and service provider in ${primaryHq.city}.`,
         pt: `Instituição e provedor de serviços em ${primaryHq.city}.`,
-        it: `Istituzione e fornitore di servizi a ${primaryHq.city}.`,
+        it: `Istituzione e fornitore di servicios a ${primaryHq.city}.`,
       };
 
   const detectedRating = extractRatingFromText(`${extractedData.description || ""} ${extractedData.textContent || ""}`);
@@ -1466,7 +1741,7 @@ function formatPublicationResult(parsed: any, extractedData: any, taxonomies?: a
     (isValidLogoUrl(parsed.providerLogo) ? parsed.providerLogo : "") ||
     "";
 
-  return {
+  const draftResult: ScrapedPublication = {
     url: extractedData.url,
     title,
     titleI18n,
@@ -1509,6 +1784,108 @@ function formatPublicationResult(parsed: any, extractedData: any, taxonomies?: a
     providerTypes: matchedTypes.length ? matchedTypes : ["Institución privada"],
     providerModalities: matchedModalities.length ? matchedModalities : ["Atención presencial", "Atención online"],
   };
+
+  return enforceStrictTaxonomyGuardrails(draftResult, extractedData, taxonomies);
+}
+
+function enforceStrictTaxonomyGuardrails(
+  publication: ScrapedPublication,
+  extractedData: any,
+  taxonomies?: any
+): ScrapedPublication {
+  const allText = `${publication.url} ${publication.title} ${publication.description} ${extractedData.textContent}`.toLowerCase();
+  const titleClean = cleanTitleString(publication.title);
+  const locInfo = detectAllLocationsAndHeadquarters(allText, publication.url, titleClean);
+  const classified = classifySectorAndTaxonomy(publication.url, titleClean, allText, taxonomies);
+
+  // 1. Check known institutions map for guaranteed accuracy
+  try {
+    const hostname = new URL(publication.url).hostname.replace(/^www\./, "").toLowerCase();
+    for (const [domainKey, info] of Object.entries(KNOWN_INSTITUTIONS_MAP)) {
+      if (hostname.includes(domainKey) || publication.url.toLowerCase().includes(domainKey)) {
+        publication.providerStartYear = info.startYear;
+        publication.city = info.primaryCity;
+        publication.headquarterCity = info.primaryCity;
+        publication.headquarterCountry = info.primaryCountry;
+        publication.country = info.primaryCountry;
+        publication.providerActivities = [info.activity];
+        publication.category = info.category;
+        publication.subcategory = info.subcategory;
+        publication.categorySelections = [info.category];
+        publication.subcategorySelections = [info.subcategory];
+        publication.providerTypes = [info.type];
+        publication.headquarterLocations = resolveHeadquarterLocations(
+          publication.headquarterLocations,
+          titleClean,
+          publication.publisherName,
+          info.primaryCity,
+          info.primaryCountry,
+          extractedData.detectedMapsUrl,
+          allText,
+          info.additionalCities || []
+        );
+        return publication;
+      }
+    }
+  } catch {}
+
+  // 2. Strict sector guardrails for ANY web publication
+  if (classified.sector === "education") {
+    publication.providerActivities = [classified.providerActivities[0] || "Educación y formación"];
+    publication.category = classified.category;
+    publication.subcategory = classified.subcategory;
+    publication.categorySelections = classified.categorySelections;
+    publication.subcategorySelections = classified.subcategorySelections;
+    if (!publication.providerTypes?.length || publication.providerTypes.some((t) => /agencia|comercio/i.test(t))) {
+      publication.providerTypes = classified.providerTypes;
+    }
+  } else if (classified.sector === "health") {
+    publication.providerActivities = [classified.providerActivities[0] || "Salud y asistencia social"];
+    publication.category = classified.category;
+    publication.subcategory = classified.subcategory;
+    publication.categorySelections = classified.categorySelections;
+    publication.subcategorySelections = classified.subcategorySelections;
+    if (!publication.providerTypes?.length || publication.providerTypes.some((t) => /agencia/i.test(t))) {
+      publication.providerTypes = classified.providerTypes;
+    }
+  } else if (classified.sector === "legal") {
+    publication.providerActivities = [classified.providerActivities[0] || "Servicios profesionales y técnicos"];
+    publication.category = classified.category;
+    publication.subcategory = classified.subcategory;
+    publication.categorySelections = classified.categorySelections;
+    publication.subcategorySelections = classified.subcategorySelections;
+  } else if (classified.sector === "tourism") {
+    publication.providerActivities = [classified.providerActivities[0] || "Hostelería, alojamiento y turismo"];
+    publication.category = classified.category;
+    publication.subcategory = classified.subcategory;
+    publication.categorySelections = classified.categorySelections;
+    publication.subcategorySelections = classified.subcategorySelections;
+  }
+
+  // 3. Guarantee valid founding year (never arbitrary 2015)
+  if (extractedData.detectedFoundingYear && (!publication.providerStartYear || publication.providerStartYear === "2015")) {
+    publication.providerStartYear = extractedData.detectedFoundingYear;
+  }
+  if (publication.providerStartYear === "2015" && !allText.includes("2015")) {
+    const calcYear = extractFoundingYear("", allText, publication.url, titleClean);
+    publication.providerStartYear = calcYear || "";
+  }
+
+  // 4. Ensure headquarter locations has additional branches if multiple were detected
+  if (locInfo.additionalCities.length > 0 && (!publication.headquarterLocations || publication.headquarterLocations.length <= 1)) {
+    publication.headquarterLocations = resolveHeadquarterLocations(
+      publication.headquarterLocations,
+      titleClean,
+      publication.publisherName,
+      locInfo.primaryCity,
+      locInfo.primaryCountry,
+      extractedData.detectedMapsUrl,
+      allText,
+      locInfo.additionalCities
+    );
+  }
+
+  return publication;
 }
 
 async function processUrlWithAI(
@@ -1550,7 +1927,7 @@ async function processUrlWithAI(
         engineUsed = "gemini";
       } catch (geminiErr: any) {
         console.error(`Gemini fallback also failed for ${url}:`, geminiErr.message);
-        publication = createFallbackPublication(extracted, taxonomies);
+        publication = enforceStrictTaxonomyGuardrails(createFallbackPublication(extracted, taxonomies), extracted, taxonomies);
         engineUsed = "fallback";
       }
     }
@@ -1566,7 +1943,7 @@ async function processUrlWithAI(
         engineUsed = "openai";
       } catch (openAiErr: any) {
         console.error(`OpenAI fallback also failed for ${url}:`, openAiErr.message);
-        publication = createFallbackPublication(extracted, taxonomies);
+        publication = enforceStrictTaxonomyGuardrails(createFallbackPublication(extracted, taxonomies), extracted, taxonomies);
         engineUsed = "fallback";
       }
     }
@@ -1610,7 +1987,10 @@ export async function POST(req: Request) {
     const envProvider = (process.env.AI_PROVIDER || "").toLowerCase();
     const requestedProvider = String(body.provider || "").toLowerCase();
 
+    const customApiKey = String(body.apiKey || "").trim();
+
     const geminiKey =
+      (customApiKey && (customApiKey.startsWith("AIza") || !customApiKey.startsWith("sk-")) ? customApiKey : "") ||
       process.env.GEMINI_API_KEY ||
       process.env.GEMINI_KEY ||
       process.env.GOOGLE_API_KEY ||
@@ -1619,6 +1999,7 @@ export async function POST(req: Request) {
       "";
 
     const openaiKey =
+      (customApiKey && customApiKey.startsWith("sk-") ? customApiKey : "") ||
       process.env.OPENAI_API_KEY ||
       process.env.OPENAI_KEY ||
       process.env.NEXT_PUBLIC_OPENAI_API_KEY ||
