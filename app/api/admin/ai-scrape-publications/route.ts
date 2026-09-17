@@ -520,7 +520,7 @@ function resolveHeadquarterLocations(
           mapUrl,
         };
       })
-      .filter((loc): loc is { country: string; city: string; address?: string; mapUrl: string } => Boolean(loc && loc.city));
+      .filter((loc): loc is { country: string; city: string; address: string | undefined; mapUrl: string } => Boolean(loc && loc.city));
 
     if (validLocs.length > 0) {
       return validLocs;
@@ -1295,6 +1295,185 @@ function mapToCanonicalTaxonomy(selectedItems: any[], dbPool: string[], fallback
   return Array.from(matched);
 }
 
+function stripHtmlToText(input: string): string {
+  return String(input || "")
+    .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, " ")
+    .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function normalizePlainText(input: string): string {
+  return decodeHtmlEntities(stripHtmlToText(input))
+    .replace(/\s+/g, " ")
+    .replace(/\s+([,.])/g, "$1")
+    .trim();
+}
+
+function escapeHtml(input: string): string {
+  return String(input || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
+}
+
+function splitSentences(text: string): string[] {
+  return normalizePlainText(text)
+    .split(/(?<=[.!?])\s+|[\r\n]+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 45 && s.length <= 320);
+}
+
+function getSectorKind(title: string, host: string, text: string) {
+  const haystack = `${title} ${host} ${text}`.toLowerCase();
+  const isHealth = /osep|obra social|prepaga|hospital|cl[ií]nica|clinica|sanatorio|cobertura m[eé]dica|medica|guardia|centro m[eé]dico|salud/i.test(haystack);
+  const isEducation = !isHealth && (/universidad|facultad|carreras de grado|posgrados|licenciatura|campus|colegio|instituto|\.edu\b|\.edu\./i.test(haystack));
+  const isHotel = !isHealth && !isEducation && /hotel|hostel|hospedaje|alojamiento|habitaciones|resort|posada|turismo/i.test(haystack);
+  const isLegal = !isHealth && !isEducation && !isHotel && /abogad|jur[ií]dic|juridic|legal|notar|visa|migratori|escriban/i.test(haystack);
+  const isVolunteer = !isHealth && !isEducation && !isHotel && !isLegal && /voluntari|ong|fundaci[oó]n|ayuda social/i.test(haystack);
+  const isSports = !isHealth && !isEducation && !isHotel && !isLegal && /deporte|fitness|gimnasio|entrenamiento|club/i.test(haystack);
+  const isGastronomy = !isHealth && !isEducation && !isHotel && !isLegal && /restaurant|restaurante|caf[eé]|bar|gastronom/i.test(haystack);
+
+  if (isHealth) return "health";
+  if (isEducation) return "education";
+  if (isHotel) return "hotel";
+  if (isLegal) return "legal";
+  if (isVolunteer) return "volunteer";
+  if (isSports) return "sports";
+  if (isGastronomy) return "gastronomy";
+  return "general";
+}
+
+function sentenceScoreForSector(sentence: string, sector: string): number {
+  const s = sentence.toLowerCase();
+  let score = 0;
+  if (!/cookie|privacidad|javascript|captcha|menu|newsletter|suscrib|login|iniciar sesi[oó]n|todos los derechos/i.test(s)) score += 2;
+  if (/servicio|ofrece|brinda|especializ|atenci[oó]n|programa|producto|soluci[oó]n|consulta|reserva|admisi[oó]n/i.test(s)) score += 3;
+  if (sector === "health" && /salud|m[eé]dic|paciente|cobertura|guardia|cl[ií]nica|hospital|prestador|turno/i.test(s)) score += 5;
+  if (sector === "education" && /universidad|carrera|grado|posgrado|curso|estudiante|campus|facultad|admisi[oó]n/i.test(s)) score += 5;
+  if (sector === "hotel" && /hotel|habitaci[oó]n|alojamiento|reserva|hospedaje|desayuno|turismo|check/i.test(s)) score += 5;
+  if (sector === "legal" && /legal|jur[ií]dic|abogad|migratori|visa|notar|tr[aá]mite|asesor/i.test(s)) score += 5;
+  if (sector === "volunteer" && /voluntari|ong|ayuda|comunidad|social|fundaci[oó]n/i.test(s)) score += 5;
+  if (sector === "sports" && /deporte|fitness|entrenamiento|gimnasio|club|actividad/i.test(s)) score += 5;
+  if (sector === "gastronomy" && /restaurant|restaurante|caf[eé]|bar|cocina|men[uú]|gastronom/i.test(s)) score += 5;
+  return score;
+}
+
+function extractGroundedSummary(extractedData: any, title: string, sector: string): string {
+  const candidates = [
+    normalizePlainText(extractedData.description || ""),
+    ...splitSentences(extractedData.textContent || ""),
+  ]
+    .filter(Boolean)
+    .filter((s, index, arr) => arr.findIndex((other) => other.toLowerCase() === s.toLowerCase()) === index)
+    .filter((s) => !/cookie|javascript|captcha|newsletter|todos los derechos|pol[ií]tica de privacidad/i.test(s));
+
+  const ranked = candidates
+    .map((sentence) => ({ sentence, score: sentenceScoreForSector(sentence, sector) }))
+    .filter((item) => item.score > 0)
+    .sort((a, b) => b.score - a.score || b.sentence.length - a.sentence.length)
+    .slice(0, 2)
+    .map((item) => item.sentence);
+
+  const summary = ranked.join(" ");
+  if (summary.length >= 60) return summary.slice(0, 650);
+
+  const fallback = normalizePlainText(extractedData.description || title || extractedData.url || "");
+  if (fallback.length >= 25) return fallback.slice(0, 450);
+  return `Sitio oficial de ${title || extractedData.url}.`;
+}
+
+function sectorAudienceEs(sector: string) {
+  if (sector === "health") return "Pacientes, afiliados, familias, residentes y viajeros que necesitan atencion de salud.";
+  if (sector === "education") return "Estudiantes locales e internacionales, profesionales y personas que buscan formacion academica.";
+  if (sector === "hotel") return "Viajeros, turistas, familias, estudiantes y personas que necesitan alojamiento temporal.";
+  if (sector === "legal") return "Personas, empresas, migrantes y viajeros que necesitan asesoramiento o gestion profesional.";
+  if (sector === "volunteer") return "Personas interesadas en colaborar con iniciativas sociales, comunitarias o institucionales.";
+  if (sector === "sports") return "Personas que buscan actividad fisica, entrenamiento, clubes o experiencias deportivas.";
+  if (sector === "gastronomy") return "Clientes locales, visitantes y viajeros que buscan servicios gastronomicos.";
+  return "Clientes, visitantes, profesionales, empresas o viajeros interesados en la propuesta del sitio.";
+}
+
+function sectorDocsEs(sector: string) {
+  if (sector === "health") return "DNI o pasaporte, credencial de cobertura o documentacion medica si corresponde.";
+  if (sector === "education") return "DNI o pasaporte y documentacion academica o requisitos de admision segun el programa.";
+  if (sector === "hotel") return "DNI o pasaporte y comprobante de reserva.";
+  if (sector === "legal") return "DNI o pasaporte y antecedentes/documentos vinculados al tramite o consulta.";
+  return "DNI o pasaporte y requisitos especificos informados por el oferente.";
+}
+
+function buildGroundedDescriptions(
+  extractedData: any,
+  title: string,
+  publisherName: string,
+  city: string,
+  country: string,
+  price: string,
+  languages: string
+): I18nRecord {
+  let host = "";
+  try {
+    host = new URL(extractedData.url).hostname.replace(/^www\./, "");
+  } catch {}
+
+  const sector = getSectorKind(title, host, extractedData.textContent || "");
+  const summary = escapeHtml(extractGroundedSummary(extractedData, publisherName || title, sector));
+  const audience = escapeHtml(sectorAudienceEs(sector));
+  const docs = escapeHtml(sectorDocsEs(sector));
+  const place = [city, country].filter(Boolean).join(", ");
+  const cleanPrice = escapeHtml(price && !/precio a convenir/i.test(price) ? price : "A consultar");
+  const cleanLanguages = escapeHtml(languages || "Consultar con el oferente");
+  const officialUrl = escapeHtml(extractedData.url || "");
+  const locationText = place ? ` en ${escapeHtml(place)}` : "";
+
+  const es = [
+    `<p><strong>Vigencia:</strong> Activo segun la informacion publicada en el sitio oficial. <strong>Precio:</strong> ${cleanPrice}.</p>`,
+    `<p>💡 <strong>Propuesta de valor:</strong> ${summary}${locationText}. <strong>¿Para quien?:</strong> ${audience} <strong>Documentacion requerida:</strong> ${docs} <strong>Permanencia:</strong> Segun la modalidad, duracion o condiciones informadas por el oferente.</p>`,
+    `<p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atencion:</em> ${cleanLanguages}. <em>Experiencia con clientes o visitantes:</em> Informacion tomada del sitio oficial y sus canales visibles. <em>Diferencial vs. alternativas:</em> Contacto directo con el oferente y datos institucionales verificables desde la web analizada.</p>`,
+    `<p>⚠️ <strong>Exclusiones:</strong> Confirmar disponibilidad, precios finales, requisitos, cupos, cobertura, politicas y condiciones directamente en ${officialUrl || "el sitio oficial"} antes de contratar o postular.</p>`,
+  ].join("\n");
+
+  return {
+    es,
+    en: [
+      `<p><strong>Validity:</strong> Active according to information published on the official website. <strong>Price:</strong> ${cleanPrice}.</p>`,
+      `<p>💡 <strong>Value proposition:</strong> ${summary}${locationText}. <strong>Who is it for?:</strong> ${audience} <strong>Required documents:</strong> ${docs} <strong>Stay/term:</strong> According to the modality, duration, or conditions published by the provider.</p>`,
+      `<p>⭐ <strong>Differentiator:</strong> <em>Service languages:</em> ${cleanLanguages}. <em>Client or visitor experience:</em> Information based on the official website and visible channels. <em>Differentiator vs. alternatives:</em> Direct contact with the provider and verifiable institutional data from the analyzed website.</p>`,
+      `<p>⚠️ <strong>Exclusions:</strong> Confirm availability, final prices, requirements, quotas, coverage, policies, and conditions directly on ${officialUrl || "the official website"} before hiring or applying.</p>`,
+    ].join("\n"),
+    pt: [
+      `<p><strong>Validade:</strong> Ativo segundo as informacoes publicadas no site oficial. <strong>Preco:</strong> ${cleanPrice}.</p>`,
+      `<p>💡 <strong>Proposta de valor:</strong> ${summary}${locationText}. <strong>Para quem?:</strong> ${audience} <strong>Documentacao necessaria:</strong> ${docs} <strong>Permanencia:</strong> Conforme a modalidade, duracao ou condicoes informadas pelo provedor.</p>`,
+      `<p>⭐ <strong>Diferencial:</strong> <em>Idiomas de atendimento:</em> ${cleanLanguages}. <em>Experiencia com clientes ou visitantes:</em> Informacao baseada no site oficial e nos canais visiveis. <em>Diferencial vs. alternativas:</em> Contato direto com o provedor e dados institucionais verificaveis no site analisado.</p>`,
+      `<p>⚠️ <strong>Exclusoes:</strong> Confirmar disponibilidade, precos finais, requisitos, vagas, cobertura, politicas e condicoes diretamente em ${officialUrl || "o site oficial"} antes de contratar ou se candidatar.</p>`,
+    ].join("\n"),
+    it: [
+      `<p><strong>Validita:</strong> Attivo secondo le informazioni pubblicate sul sito ufficiale. <strong>Prezzo:</strong> ${cleanPrice}.</p>`,
+      `<p>💡 <strong>Proposta di valore:</strong> ${summary}${locationText}. <strong>Per chi?:</strong> ${audience} <strong>Documentazione richiesta:</strong> ${docs} <strong>Permanenza:</strong> Secondo modalita, durata o condizioni indicate dal fornitore.</p>`,
+      `<p>⭐ <strong>Differenziale:</strong> <em>Lingue di assistenza:</em> ${cleanLanguages}. <em>Esperienza con clienti o visitatori:</em> Informazioni basate sul sito ufficiale e sui canali visibili. <em>Differenziale vs. alternative:</em> Contatto diretto con il fornitore e dati istituzionali verificabili dal sito analizzato.</p>`,
+      `<p>⚠️ <strong>Esclusioni:</strong> Confermare disponibilita, prezzi finali, requisiti, posti, copertura, politiche e condizioni direttamente su ${officialUrl || "il sito ufficiale"} prima di acquistare o candidarsi.</p>`,
+    ].join("\n"),
+  };
+}
+
+function extractRatingFromText(text: string): string {
+  const ratingMatch =
+    text.match(/(?:rating|valoraci[oó]n|calificaci[oó]n|puntuaci[oó]n)\D{0,25}([1-5](?:[.,]\d)?)/i) ||
+    text.match(/([1-5](?:[.,]\d)?)\s*(?:\/\s*5|estrellas|stars)/i);
+  if (!ratingMatch) return "";
+  const rating = Number(String(ratingMatch[1]).replace(",", "."));
+  if (!Number.isFinite(rating) || rating < 1 || rating > 5) return "";
+  return rating.toFixed(1);
+}
+
+function extractReviewCountFromText(text: string): string {
+  const match = text.match(/(\d{1,6})\s*(?:opiniones|rese[nñ]as|reviews|comentarios)/i);
+  return match ? match[1] : "";
+}
+
 /**
  * Builds a pristine, sector-appropriate Score Scout block in 4 languages without cross-contamination.
  */
@@ -1305,10 +1484,46 @@ function buildScoreScoutBlock(
   providerRating: string,
   allText: string
 ): ExtraDescriptionBlock {
-  const ratingNum = parseFloat(providerRating) || 4.8;
-  const startYr = parseInt(providerStartYear, 10) || 2010;
+  const detectedRating = extractRatingFromText(allText);
+  const ratingNum = parseFloat(providerRating || detectedRating || "");
+  const startYr = parseInt(providerStartYear, 10);
   const currentYr = new Date().getFullYear();
-  const yearsActive = Math.max(1, currentYr - startYr);
+  const hasValidYear = Number.isFinite(startYr) && startYr >= 1800 && startYr <= currentYr;
+  const yearsActive = hasValidYear ? Math.max(1, currentYr - startYr) : 0;
+  const hasRating = Number.isFinite(ratingNum) && ratingNum >= 1 && ratingNum <= 5;
+  const hasHttps = /https:\/\//i.test(allText);
+  const hasMaps = /google\.[a-z.]+\/maps|maps\.google|maps\.app\.goo\.gl|goo\.gl\/maps/i.test(allText);
+  const hasEmail = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/.test(allText);
+  const hasPhone = /(?:\+?\d[\d\s().-]{7,}\d|whatsapp|wa\.me)/i.test(allText);
+  const hasSocial = /instagram\.com|facebook\.com|linkedin\.com|youtube\.com|tiktok\.com/i.test(allText);
+  const hasInstitutionalEvidence = /nosotros|quienes somos|historia|institucional|staff|equipo|autoridades|sede|contacto/i.test(allText);
+  {
+    const hasEnoughTextNow = normalizePlainText(allText).length > 900;
+    const p1 = hasRating ? Math.min(25, Math.round((ratingNum / 5) * 25)) : (hasSocial || hasEnoughTextNow ? 17 : 13);
+    const p2 = Math.min(15, (hasEmail ? 5 : 0) + (hasPhone ? 5 : 0) + (hasMaps ? 3 : 0) + (hasHttps ? 2 : 0));
+    const p3 = hasValidYear ? (yearsActive >= 25 ? 20 : yearsActive >= 10 ? 18 : yearsActive >= 3 ? 15 : 12) : (hasInstitutionalEvidence ? 14 : 11);
+    const p4 = hasEnoughTextNow ? 14 : 10;
+    const p5 = Math.min(15, (hasHttps ? 5 : 2) + (hasMaps ? 4 : 0) + (hasInstitutionalEvidence ? 4 : 0) + (hasEmail || hasPhone ? 2 : 0));
+    const p6 = Math.min(10, (hasValidYear ? 4 : 0) + (hasMaps ? 2 : 0) + (hasEmail ? 1 : 0) + (hasPhone ? 1 : 0) + (hasInstitutionalEvidence ? 2 : 0));
+    const totalScore = p1 + p2 + p3 + p4 + p5 + p6;
+    const isOfficialEntity = /osep|uba|nacional|publica|pÃºblica|estatal|gob|ministerio|tribunales/i.test(`${title} ${allText}`);
+    const madurez = yearsActive >= 20 ? (isOfficialEntity ? "Lider" : "Consolidado") : (hasValidYear ? "En desarrollo" : "No verificada");
+    const vinculo = isOfficialEntity ? "Oficial" : "Directo";
+    const evidenceEs = hasRating ? `rating detectado ${ratingNum.toFixed(1)}/5` : "sin rating publico detectado";
+    const bodyEs = `<p>Presencia/reputacion ${p1}/25 · Contacto verificable ${p2}/15 · Trayectoria/evidencia operativa ${p3}/20 · Claridad propuesta ${p4}/15 · Transparencia/seguridad ${p5}/15 · Datos institucionales ${p6}/10<br>Madurez: ${madurez} - Vinculo: ${vinculo} - Evidencia: ${evidenceEs}; ${hasMaps ? "mapa detectado" : "mapa no detectado"}; ${hasEmail || hasPhone ? "contacto visible" : "contacto limitado"}.</p>`;
+    const bodyEn = `<p>Reputation/presence ${p1}/25 · Verifiable contact ${p2}/15 · Track record/operational evidence ${p3}/20 · Proposal clarity ${p4}/15 · Safety/transparency ${p5}/15 · Institutional data ${p6}/10<br>Maturity: ${madurez === "Lider" ? "Leader" : madurez === "Consolidado" ? "Established" : madurez === "En desarrollo" ? "Developing" : "Unverified"} - Relationship: ${vinculo === "Oficial" ? "Official" : "Direct"} - Evidence: ${hasRating ? `detected rating ${ratingNum.toFixed(1)}/5` : "no public rating detected"}; ${hasMaps ? "map detected" : "map not detected"}; ${hasEmail || hasPhone ? "visible contact" : "limited contact"}.</p>`;
+    const bodyPt = `<p>Reputacao/presenca ${p1}/25 · Contato verificavel ${p2}/15 · Trajetoria/evidencia operacional ${p3}/20 · Clareza da proposta ${p4}/15 · Seguranca/transparencia ${p5}/15 · Dados institucionais ${p6}/10<br>Maturidade: ${madurez === "No verificada" ? "Nao verificada" : madurez} - Vinculo: ${vinculo === "Oficial" ? "Oficial" : "Direto"} - Evidencia: ${hasRating ? `avaliacao detectada ${ratingNum.toFixed(1)}/5` : "sem avaliacao publica detectada"}; ${hasMaps ? "mapa detectado" : "mapa nao detectado"}; ${hasEmail || hasPhone ? "contato visivel" : "contato limitado"}.</p>`;
+    const bodyIt = `<p>Reputazione/presenza ${p1}/25 · Contatto verificabile ${p2}/15 · Storico/evidenza operativa ${p3}/20 · Chiarezza proposta ${p4}/15 · Sicurezza/trasparenza ${p5}/15 · Dati istituzionali ${p6}/10<br>Maturita: ${madurez === "Lider" ? "Leader" : madurez === "Consolidado" ? "Consolidato" : madurez === "En desarrollo" ? "In sviluppo" : "Non verificata"} - Rapporto: ${vinculo === "Oficial" ? "Ufficiale" : "Diretto"} - Evidenza: ${hasRating ? `valutazione rilevata ${ratingNum.toFixed(1)}/5` : "nessuna valutazione pubblica rilevata"}; ${hasMaps ? "mappa rilevata" : "mappa non rilevata"}; ${hasEmail || hasPhone ? "contatto visibile" : "contatto limitato"}.</p>`;
+    return {
+      title: `Score Scout ${totalScore}/100`,
+      titleI18n: { es: `Score Scout ${totalScore}/100`, en: `Score Scout ${totalScore}/100`, pt: `Score Scout ${totalScore}/100`, it: `Score Scout ${totalScore}/100` },
+      body: bodyEs,
+      bodyI18n: { es: bodyEs, en: bodyEn, pt: bodyPt, it: bodyIt },
+      visibleInCard: true,
+    };
+  }
+  const hasEnoughText = normalizePlainText(allText).length > 900;
+  const hasInstitutional = /nosotros|quienes somos|misi[oó]n|historia|institucional|staff|equipo|autoridades|sede|contacto/i.test(allText);
 
   const p1 = Math.min(25, Math.round((ratingNum / 5.0) * 23 + (yearsActive > 15 ? 2 : 1))); // Presencia y reputación /25
   const p2 = 14; // Contacto verificable /15
@@ -1450,6 +1665,12 @@ ACOMPAÑAMIENTO Y SOPORTE (MODALIDADES DISPONIBLES EN BD):
 ${taxonomies.modalities.map((m: string) => `"${m}"`).join(", ")}
 
 REGLAS CRÍTICAS Y OBLIGATORIAS:
+
+0. VERACIDAD Y EVIDENCIA:
+- Usa SOLO la informacion presente en DATOS EXTRAIDOS DE LA WEB. No inventes sedes, precios, rankings, convenios, beneficios, idiomas, anios, ratings ni servicios que no aparezcan en el texto, meta descripcion, URL o enlaces detectados.
+- Si un dato no esta visible, usa "A consultar", cadena vacia o una redaccion prudente como "confirmar con el oferente".
+- La descripcion debe resumir la web analizada, no una categoria generica. No mezcles contenido de otros rubros.
+- No generes Score Scout en extraDescriptions; el backend lo calcula con evidencia tecnica y de contacto.
 
 1. IDENTIFICACIÓN PRECISA DEL RUBRO (ESTRICTAMENTE SEGÚN LA WEB ANALIZADA):
 - Debes identificar el propósito PRINCIPAL del sitio web a partir de su título, encabezados y oferta principal:
@@ -1906,11 +2127,11 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
     providerInfoIt = `Fornitore di servicios professionali a ${location.city}.`;
   }
 
-  const validCats = taxonomies?.categories || [];
-  const validSubcats = taxonomies?.subcategories || [];
-  const validActs = taxonomies?.activities || [];
-  const validTypes = taxonomies?.types || [];
-  const validMods = taxonomies?.modalities || [];
+  const validCats: string[] = taxonomies?.categories || [];
+  const validSubcats: string[] = taxonomies?.subcategories || [];
+  const validActs: string[] = taxonomies?.activities || [];
+  const validTypes: string[] = taxonomies?.types || [];
+  const validMods: string[] = taxonomies?.modalities || [];
 
   const matchedCats = mapToCanonicalTaxonomy(categoryKeywords, validCats, categoryKeywords);
   const matchedSubcats = mapToCanonicalTaxonomy(subcategoryKeywords, validSubcats, subcategoryKeywords);
@@ -1957,13 +2178,24 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
     city: location.city,
     mapUrl: buildGoogleMapsUrl(`${titleClean}, ${location.city}, ${location.country}`),
   };
+  const groundedFallbackDescription = buildGroundedDescriptions(
+    extractedData,
+    titleEs,
+    titleClean,
+    primaryHq.city || location.city,
+    primaryHq.country || location.country,
+    "A consultar",
+    "Consultar con el oferente"
+  );
+  const detectedRating = extractRatingFromText(allText);
+  const detectedReviewCount = extractReviewCountFromText(allText);
 
   return {
     url: extractedData.url,
     title: titleEs,
     titleI18n: { es: titleEs, en: titleEn, pt: titlePt, it: titleIt },
-    description: descHtml.trim(),
-    descriptionI18n: { es: descHtml.trim(), en: descEn.trim(), pt: descPt.trim(), it: descIt.trim() },
+    description: groundedFallbackDescription.es,
+    descriptionI18n: groundedFallbackDescription,
     extraDescriptions: [scoreBlock],
     publisherName: titleClean,
     providerInfoI18n: {
@@ -1973,8 +2205,8 @@ function createFallbackPublication(extractedData: any, taxonomies?: any): Scrape
       it: providerInfoIt,
     },
     providerStartYear: startYear,
-    providerRating: "4.8",
-    providerReviewCount: "120",
+    providerRating: detectedRating,
+    providerReviewCount: detectedReviewCount,
     providerCommentsUrl: extractedData.url,
     providerLogo: (isValidLogoUrl(extractedData.detectedLogo) ? extractedData.detectedLogo : "") || resolveOfficialLogo(extractedData.htmlContent || "", extractedData.url, []),
     country: primaryHq.country || location.country,
@@ -2119,6 +2351,20 @@ function formatPublicationResult(parsed: any, extractedData: any, taxonomies?: a
     it: `Istituzione e fornitore di servizi a ${primaryHq.city}.`,
   };
 
+  const groundedDescriptionI18n = buildGroundedDescriptions(
+    extractedData,
+    title,
+    publisherName,
+    primaryHq.city || city,
+    primaryHq.country || country,
+    String(parsed.price || ""),
+    String(parsed.languages || "")
+  );
+  finalDescEs = groundedDescriptionI18n.es;
+  finalDescEn = groundedDescriptionI18n.en;
+  finalDescPt = groundedDescriptionI18n.pt;
+  finalDescIt = groundedDescriptionI18n.it;
+
   // Guardrail 1: Health / OSEP entity contaminated with university / academic text
   if (isHealthTarget && /universitaria|carreras de grado|estudiantes internacionales|intercambio estudiantil|facultad|posgrados|titulaci[oó]n|rectorado/i.test(finalDescEs)) {
     const fallbackPure = createFallbackPublication(extractedData, taxonomies);
@@ -2146,6 +2392,11 @@ function formatPublicationResult(parsed: any, extractedData: any, taxonomies?: a
     matchedActivities = fallbackPure.providerActivities;
     matchedTypes = fallbackPure.providerTypes;
   }
+
+  finalDescEs = groundedDescriptionI18n.es;
+  finalDescEn = groundedDescriptionI18n.en;
+  finalDescPt = groundedDescriptionI18n.pt;
+  finalDescIt = groundedDescriptionI18n.it;
 
   // Generate pristine Score Scout block with zero cross-sector contamination
   const scoreBlock = buildScoreScoutBlock(
@@ -2190,6 +2441,8 @@ function formatPublicationResult(parsed: any, extractedData: any, taxonomies?: a
     pt: finalDescPt,
     it: finalDescIt,
   };
+  const detectedRating = extractRatingFromText(`${extractedData.description || ""} ${extractedData.textContent || ""}`);
+  const detectedReviewCount = extractReviewCountFromText(`${extractedData.description || ""} ${extractedData.textContent || ""}`);
 
   return {
     url: extractedData.url,
@@ -2201,8 +2454,8 @@ function formatPublicationResult(parsed: any, extractedData: any, taxonomies?: a
     publisherName,
     providerInfoI18n,
     providerStartYear: startYear,
-    providerRating: String(parsed.providerRating || "4.8"),
-    providerReviewCount: String(parsed.providerReviewCount || "120"),
+    providerRating: String(detectedRating || parsed.providerRating || ""),
+    providerReviewCount: String(detectedReviewCount || parsed.providerReviewCount || ""),
     providerCommentsUrl: parsed.providerCommentsUrl || extractedData.url,
     providerLogo: (isValidLogoUrl(parsed.providerLogo) ? parsed.providerLogo : "") || (isValidLogoUrl(extractedData.detectedLogo) ? extractedData.detectedLogo : "") || resolveOfficialLogo(extractedData.htmlContent || "", extractedData.url, []),
     country: primaryHq.country || country,
