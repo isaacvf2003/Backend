@@ -132,36 +132,198 @@ function toCurrencyCode(value: string | null | undefined): CurrencyCode | null {
   return SUPPORTED_CURRENCIES.has(code) ? code : null;
 }
 
-function fuzzyIncludes(haystack: string, needleRaw: string) {
-  const needle = norm(needleRaw);
-  if (!needle) return true;
+const CONVERSATIONAL_STOPWORDS = new Set([
+  "estoy", "estas", "esta", "estamos", "estan", "busco", "buscando", "buscar", "buscamos", "buscan",
+  "necesito", "necesitamos", "necesita", "necesitan", "quiero", "queremos", "quisiera", "quisieramos",
+  "me", "te", "se", "nos", "les", "le", "mi", "tu", "su", "mis", "tus", "sus", "mio", "mia", "tuyo",
+  "gustaria", "gustaría", "interesa", "interesaria", "interesaría", "ando", "andamos",
+  "esto", "esta", "este", "estos", "estas", "eso", "esa", "ese", "esos", "esas", "aquel", "aquello",
+  "algo", "asi", "así", "tipo", "tal", "tales", "como", "cosa", "cosas", "tema", "temas",
+  "lugar", "lugares", "sitio", "sitios", "para", "por", "sobre", "entre", "hacia", "desde", "hasta",
+  "sin", "tras", "durante", "mediante", "segun", "según", "contra",
+  "un", "una", "unos", "unas", "el", "la", "los", "las", "lo", "al", "del", "de", "en", "a", "con",
+  "que", "qué", "quien", "quién", "quienes", "quiénes", "cual", "cuál", "cuales", "cuáles",
+  "donde", "dónde", "cuando", "cuándo", "como", "cómo", "cuanto", "cuánto", "cuanta", "cuánta",
+  "y", "e", "o", "u", "pero", "sino", "mas", "más", "ademas", "además", "tambien", "también",
+  "si", "no", "ni", "ya", "muy", "mucho", "mucha", "muchos", "muchas", "poco", "poca",
+  "viaje", "viajes", "viajar", "viajero", "viajeros", "viajera",
+  "i", "you", "we", "they", "he", "she", "it", "my", "your", "our", "their",
+  "am", "is", "are", "was", "were", "be", "been", "being", "have", "has", "had",
+  "looking", "search", "searching", "find", "finding", "need", "needs", "want", "wants",
+  "would", "like", "for", "to", "in", "at", "by", "from", "with", "about",
+  "a", "an", "the", "this", "that", "some", "any", "something", "somewhere",
+  "estou", "procurando", "preciso", "quero", "sto", "cercando", "cerco", "bisogno"
+]);
 
-  const text = norm(haystack);
-  if (!text) return false;
+const CONCEPT_EXPANSIONS: Record<string, string[]> = {
+  "escuela": ["educacion", "estudios", "colegio", "universidad", "instituto", "facultad", "carrera", "carreras", "academico", "formacion", "curso", "clases", "licenciatura", "grado", "posgrado", "master", "maestria", "intercambio"],
+  "colegio": ["escuela", "instituto", "educacion", "universidad", "estudios"],
+  "universidad": ["facultad", "carrera", "carreras", "posgrado", "maestria", "licenciatura", "educacion", "estudios", "universitaria", "universitario", "academico", "instituto", "escuela"],
+  "facultad": ["universidad", "carrera", "licenciatura", "educacion", "posgrado"],
+  "carrera": ["universidad", "carreras", "licenciatura", "estudios", "grado", "facultad"],
+  "carreras": ["universidad", "carrera", "licenciatura", "estudios", "grado", "facultad"],
+  "estudiar": ["educacion", "estudios", "universidad", "escuela", "curso", "carrera", "instituto", "academico"],
+  "estudio": ["educacion", "estudios", "universidad", "escuela", "curso", "carrera"],
+  "estudios": ["educacion", "estudio", "universidad", "escuela", "curso", "carrera", "universitario"],
+  "educacion": ["escuela", "universidad", "estudios", "instituto", "colegio", "carrera", "formacion", "capacitacion"],
 
-  if (text.includes(needle)) return true;
+  "salud": ["medicina", "medico", "medica", "hospital", "clinica", "sanatorio", "obra social", "prepaga", "osep", "atencion", "asistencia", "doctor", "emergencia", "guardia", "consulta"],
+  "medicina": ["salud", "medico", "medica", "hospital", "clinica", "sanatorio", "obra social", "atencion", "doctor"],
+  "medico": ["medicina", "salud", "hospital", "clinica", "sanatorio", "obra social", "doctor", "atencion"],
+  "medica": ["medicina", "salud", "hospital", "clinica", "sanatorio", "obra social", "doctor", "atencion"],
+  "hospital": ["salud", "clinica", "sanatorio", "medicina", "medico", "atencion", "osep"],
+  "clinica": ["hospital", "salud", "sanatorio", "medicina", "medico", "atencion"],
+  "obra social": ["salud", "osep", "prepaga", "medicina", "cobertura", "afiliacion"],
+  "osep": ["obra social", "salud", "medicina", "hospital", "atencion", "mendoza"],
 
-  const qWords = needle.split(/\s+/).filter(Boolean);
-  if (!qWords.length) return true;
+  "abogado": ["legal", "juridico", "leyes", "tramite", "visa", "visas", "ciudadania", "migratorio", "migraciones", "pasaporte", "radicacion", "residencia", "estudio juridico"],
+  "abogados": ["legal", "juridico", "leyes", "tramite", "visa", "visas", "ciudadania", "migratorio", "migraciones", "pasaporte", "radicacion", "residencia", "estudio juridico"],
+  "legal": ["abogado", "juridico", "leyes", "tramite", "visa", "ciudadania", "migratorio"],
+  "juridico": ["legal", "abogado", "leyes", "tramite", "estudio juridico"],
+  "visa": ["visas", "tramite", "migratorio", "migraciones", "pasaporte", "ciudadania", "residencia", "consulado", "embajada", "abogado"],
+  "visas": ["visa", "tramite", "migratorio", "migraciones", "pasaporte", "ciudadania", "residencia", "consulado", "embajada", "abogado"],
+  "ciudadania": ["pasaporte", "tramite", "italiana", "espanola", "visa", "migratorio", "abogado", "nacionalidad", "residencia"],
+  "pasaporte": ["ciudadania", "tramite", "visa", "migraciones", "nacionalidad"],
+  "migraciones": ["migratorio", "visa", "radicacion", "residencia", "tramite", "abogado"],
 
-  const tokens = text
-    .split(/[^\p{L}\p{N}]+/gu)
-    .map((t) => t.trim())
-    .filter((t) => t.length >= 2);
+  "alojamiento": ["hospedaje", "residencia", "habitacion", "departamento", "depto", "hotel", "hostel", "alquiler", "estudiantes", "vivienda"],
+  "hospedaje": ["alojamiento", "hotel", "hostel", "residencia", "habitacion", "alquiler"],
+  "departamento": ["alquiler", "depto", "alojamiento", "habitacion", "vivienda", "residencia"],
+  "hotel": ["hospedaje", "alojamiento", "hostel", "residencia", "habitacion"],
 
-  for (const w of qWords) {
-    const max = w.length <= 4 ? 1 : w.length <= 7 ? 2 : 3;
-    let ok = false;
-    for (const t of tokens) {
-      if (Math.abs(t.length - w.length) > max) continue;
-      if (levenshtein(t, w, max) <= max) {
-        ok = true;
-        break;
+  "trabajo": ["empleo", "pasantia", "voluntariado", "laboral", "puesto", "remunerado", "work"],
+  "empleo": ["trabajo", "pasantia", "laboral", "voluntariado"],
+  "voluntariado": ["voluntario", "pasantia", "ong", "social", "intercambio", "trabajo"],
+  "pasantia": ["practica", "trabajo", "empleo", "formacion", "estudiantes", "internship"],
+
+  "idioma": ["idiomas", "ingles", "italiano", "portugues", "aleman", "frances", "curso", "aprender", "profesor", "clases"],
+  "idiomas": ["idioma", "ingles", "italiano", "portugues", "aleman", "frances", "curso", "aprender", "profesor", "clases"],
+  "ingles": ["idioma", "idiomas", "english", "curso", "clases", "toefl", "ielts", "profesor"],
+  "italiano": ["idioma", "idiomas", "curso", "clases", "ciudadania"],
+
+  "ingenieria": ["carrera", "carreras", "universidad", "facultad", "educacion", "grado", "estudios", "licenciatura", "tecnologia", "sistemas"],
+  "ingeniería": ["carrera", "carreras", "universidad", "facultad", "educacion", "grado", "estudios", "licenciatura", "tecnologia", "sistemas"],
+  "abogacia": ["carrera", "carreras", "universidad", "facultad", "abogado", "derecho", "leyes", "educacion", "licenciatura"],
+  "abogacía": ["carrera", "carreras", "universidad", "facultad", "abogado", "derecho", "leyes", "educacion", "licenciatura"],
+  "psicologia": ["carrera", "carreras", "universidad", "facultad", "salud", "educacion", "licenciatura"],
+  "psicología": ["carrera", "carreras", "universidad", "facultad", "salud", "educacion", "licenciatura"],
+  "administracion": ["carrera", "carreras", "universidad", "facultad", "negocios", "empresa", "educacion", "licenciatura"],
+  "administración": ["carrera", "carreras", "universidad", "facultad", "negocios", "empresa", "educacion", "licenciatura"],
+  "marketing": ["carrera", "carreras", "universidad", "facultad", "negocios", "publicidad", "comunicacion", "educacion"],
+  "diseno": ["carrera", "carreras", "universidad", "facultad", "grafico", "educacion"],
+  "diseño": ["carrera", "carreras", "universidad", "facultad", "grafico", "educacion"],
+  "seguro": ["salud", "obra social", "prepaga", "asistencia", "cobertura", "viaje", "medico"],
+  "cobertura": ["salud", "obra social", "prepaga", "seguro", "medicina", "osep"],
+
+  "mendoza": ["mendoza", "argentina", "osep"],
+  "cordoba": ["cordoba", "argentina", "siglo 21", "universidad"],
+  "buenos aires": ["buenos aires", "argentina", "kennedy", "uba"],
+  "argentina": ["argentina", "buenos aires", "mendoza", "cordoba"],
+  "italia": ["italia", "italiana", "roma", "milan"],
+  "espana": ["espana", "espanola", "madrid", "barcelona"],
+};
+
+function calculateSmartSearchScore(p: any, queryRaw: string): number {
+  const qClean = norm(queryRaw);
+  if (!qClean) return 1;
+
+  const rawTokens = qClean.split(/\s+/).filter(Boolean);
+  if (!rawTokens.length) return 1;
+
+  // Build target searchable fields
+  const titleText = norm([p.title, ...i18nValues(p.titleI18n)].filter(Boolean).join(" "));
+  const publisherText = norm(p.publisherName || "");
+  const categoryText = norm([p.category, ...i18nValues(p.categoryI18n), p.subcategory, ...i18nValues(p.subcategoryI18n)].filter(Boolean).join(" "));
+  const locationText = norm([
+    p.country,
+    p.city,
+    ...((p.fields?.travelDestinations ?? []).flatMap((d: any) => [d?.country, d?.city])),
+    ...((p.fields?.headquarterLocations ?? []).flatMap((d: any) => [d?.country, d?.city])),
+  ].filter(Boolean).join(" "));
+  const descText = norm([p.description, ...i18nValues(p.descriptionI18n)].filter(Boolean).join(" "));
+  const tagsText = norm([
+    ...(p.filterOptions?.map((fo: any) => fo.filterOption?.label ?? "") ?? []),
+    ...(p.filterOptions?.flatMap((fo: any) => i18nValues(fo.filterOption?.labelI18n)) ?? []),
+    ...(Array.isArray(p.fields?.categorySelections) ? p.fields.categorySelections : []),
+    ...(Array.isArray(p.fields?.subcategorySelections) ? p.fields.subcategorySelections : []),
+    ...(Array.isArray(p.fields?.extraDescriptions) ? p.fields.extraDescriptions.flatMap((e: any) => [e?.title, e?.body]) : []),
+  ].filter(Boolean).join(" "));
+
+  const fullHaystack = `${titleText} ${publisherText} ${categoryText} ${locationText} ${descText} ${tagsText}`;
+
+  // 1. Exact full phrase match bonus
+  let score = 0;
+  if (fullHaystack.includes(qClean)) {
+    score += 180;
+    if (titleText.includes(qClean)) score += 150;
+    if (publisherText.includes(qClean)) score += 120;
+    if (categoryText.includes(qClean)) score += 80;
+  }
+
+  // 2. Extract meaningful keywords (strip conversational stopwords)
+  let meaningfulTokens = rawTokens.filter((t) => t.length >= 2 && !CONVERSATIONAL_STOPWORDS.has(t));
+  if (!meaningfulTokens.length) {
+    meaningfulTokens = rawTokens.filter((t) => t.length >= 3);
+  }
+  if (!meaningfulTokens.length) {
+    meaningfulTokens = rawTokens;
+  }
+
+  // 3. Match and score meaningful tokens
+  let matchedMeaningfulCount = 0;
+
+  for (const token of meaningfulTokens) {
+    let tokenScore = 0;
+
+    // Direct token matching in prioritized fields
+    if (titleText.includes(token)) tokenScore += 50;
+    if (publisherText.includes(token)) tokenScore += 45;
+    if (categoryText.includes(token)) tokenScore += 40;
+    if (locationText.includes(token)) tokenScore += 30;
+    if (tagsText.includes(token)) tokenScore += 20;
+    if (descText.includes(token)) tokenScore += 15;
+
+    // Fuzzy matching for token if no exact hit in title/publisher
+    if (tokenScore === 0 && token.length >= 3) {
+      const maxDist = token.length <= 4 ? 1 : 2;
+      const titleWords = titleText.split(/\s+/);
+      for (const tw of titleWords) {
+        if (Math.abs(tw.length - token.length) <= maxDist && levenshtein(tw, token, maxDist) <= maxDist) {
+          tokenScore += 30;
+          break;
+        }
+      }
+      const pubWords = publisherText.split(/\s+/);
+      for (const pw of pubWords) {
+        if (Math.abs(pw.length - token.length) <= maxDist && levenshtein(pw, token, maxDist) <= maxDist) {
+          tokenScore += 25;
+          break;
+        }
       }
     }
-    if (!ok) return false;
+
+    // Semantic concept expansions
+    const expansions = CONCEPT_EXPANSIONS[token] || [];
+    for (const exp of expansions) {
+      if (titleText.includes(exp)) tokenScore += 30;
+      if (categoryText.includes(exp)) tokenScore += 30;
+      if (publisherText.includes(exp)) tokenScore += 25;
+      if (locationText.includes(exp)) tokenScore += 20;
+      if (tagsText.includes(exp)) tokenScore += 15;
+      if (descText.includes(exp)) tokenScore += 10;
+    }
+
+    if (tokenScore > 0) {
+      matchedMeaningfulCount++;
+      score += tokenScore;
+    }
   }
-  return true;
+
+  if (matchedMeaningfulCount > 1) {
+    score += matchedMeaningfulCount * 30;
+  }
+
+  return score;
 }
 
 function i18nValues(value: any): string[] {
@@ -768,32 +930,9 @@ export async function GET(req: Request) {
     }
 
     if (q) {
-      const hay = [
-        (p as any).title,
-        ...i18nValues((p as any).titleI18n),
-        (p as any).description,
-        ...i18nValues((p as any).descriptionI18n),
-        (p as any).country,
-        (p as any).city,
-        (p as any).category,
-        ...i18nValues((p as any).categoryI18n),
-        (p as any).subcategory,
-        ...i18nValues((p as any).subcategoryI18n),
-        (p as any).publisherName,
-        ...((p as any).fields?.travelDestinations ?? []).flatMap((d: any) => [
-          d?.country,
-          d?.city,
-        ]),
-        ...((p as any).fields?.headquarterLocations ?? []).flatMap((d: any) => [
-          d?.country,
-          d?.city,
-        ]),
-        ...(p as any).filterOptions?.map((fo: any) => fo.filterOption?.label ?? "") ?? [],
-        ...(p as any).filterOptions?.flatMap((fo: any) => i18nValues(fo.filterOption?.labelI18n)) ?? [],
-      ]
-        .filter(Boolean)
-        .join(" ");
-      if (!fuzzyIncludes(hay, q)) return false;
+      const smartScore = calculateSmartSearchScore(p, q);
+      if (smartScore <= 0) return false;
+      (p as any)._smartScore = smartScore;
     }
 
     // Price
@@ -874,6 +1013,18 @@ export async function GET(req: Request) {
       const va = Number.isFinite(pa) ? pa : Number.POSITIVE_INFINITY;
       const vb = Number.isFinite(pb) ? pb : Number.POSITIVE_INFINITY;
       return vb - va;
+    });
+  } else if (q) {
+    filtered.sort((a, b) => {
+      const sa = Number((a as any)._smartScore ?? 0);
+      const sb = Number((b as any)._smartScore ?? 0);
+      if (sb !== sa) return sb - sa;
+      const fa = (a as any).featured ? 1 : 0;
+      const fb = (b as any).featured ? 1 : 0;
+      if (fb !== fa) return fb - fa;
+      const da = new Date((a as any).createdAt ?? 0).getTime() || 0;
+      const db = new Date((b as any).createdAt ?? 0).getTime() || 0;
+      return db - da;
     });
   }
   const totalPages = Math.max(1, Math.ceil(total / perPage));
