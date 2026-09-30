@@ -132,7 +132,7 @@ function toCurrencyCode(value: string | null | undefined): CurrencyCode | null {
   return SUPPORTED_CURRENCIES.has(code) ? code : null;
 }
 
-import { calculateSmartSearchScore } from "@/app/lib/aiSmartSearch";
+import { calculateSmartSearchScore, expandQueryWithAI } from "@/app/lib/aiSmartSearch";
 
 function i18nValues(value: any): string[] {
   if (!value || typeof value !== "object") return [];
@@ -188,6 +188,7 @@ export async function GET(req: Request) {
   const resolvedDestination = destinationCountry;
   const city = url.searchParams.get("city");
   const q = url.searchParams.get("q");
+  const parsedIntent = q ? await expandQueryWithAI(q) : null;
   const sort = url.searchParams.get("sort") ?? "relevance";
   const pricePreset = url.searchParams.get("pricePreset");
   const priceMin = url.searchParams.get("priceMin");
@@ -738,7 +739,7 @@ export async function GET(req: Request) {
     }
 
     if (q) {
-      const smartScore = calculateSmartSearchScore(p, q);
+      const smartScore = calculateSmartSearchScore(p, q, parsedIntent);
       if (smartScore <= 0) return false;
       (p as any)._smartScore = smartScore;
     }
