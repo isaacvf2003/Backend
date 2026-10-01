@@ -1,4 +1,4 @@
-// app/api/generate-description/route.ts
+// backend/app/api/generate-description/route.ts
 
 function cleanText(value: unknown) {
   return (value || "").toString().trim();
@@ -21,7 +21,6 @@ function buildTemplateContent({
   language,
   fieldTarget,
   destinationCountry,
-  baseDescription,
 }: {
   typeProfile?: string;
   selectedCategory?: string;
@@ -90,7 +89,7 @@ function buildTemplateContent({
     return `${category} | Asistencia y Servicios para Viajeros`;
   }
 
-  // Target: "description" (general)
+  // Target: "description"
   if (locale === "en") {
     const opening = `We are ${profile} acting ${role} in ${category}${destination ? ` for travelers heading to ${destination}` : ""}.`;
     const body = existing ? `${existing} ${baseText}` : baseText;
@@ -130,20 +129,24 @@ export async function POST(request: Request) {
       baseDescription,
     } = await request.json();
 
-    if (!userMessage && !currentDescription) {
+    if (!userMessage && !currentDescription && !baseDescription && !selectedCategory) {
       return Response.json(
         { error: "Service information is required" },
         { status: 400 }
       );
     }
 
-    const geminiKey = process.env.GEMINI_API_KEY || process.env.NEXT_PUBLIC_GEMINI_API_KEY;
+    const geminiKey =
+      process.env.GEMINI_API_KEY ||
+      process.env.GOOGLE_GEMINI_API_KEY ||
+      process.env.NEXT_PUBLIC_GEMINI_API_KEY;
     const openAiKey = process.env.OPENAI_API_KEY;
     const target = cleanText(fieldTarget) || "description";
     const lang = cleanText(language).toLowerCase() || "es";
     const langName =
       lang === "en" ? "English" : lang === "pt" ? "Portuguese" : lang === "it" ? "Italian" : "Spanish";
 
+    // 1. PRIMARY: REAL DYNAMIC AI GENERATION
     if (geminiKey || openAiKey) {
       const prompt = `You are an expert copywriting AI assistant for Travelgrin (a global marketplace for travel, education, health, and relocation services).
 Task: Generate or improve the content for the field: "${target}".
@@ -154,29 +157,50 @@ Context:
 - Acting as: ${actingAs || "Direct provider"}
 - Destination Country: ${destinationCountry || "Global"}
 - Existing/Current text: "${currentDescription || ""}"
+- Base summary: "${baseDescription || ""}"
 - User raw input / notes: "${userMessage || ""}"
 
 Requirements based on field target:
-1. If field is "included": Return a well-structured list using '✔ ' bullet points with key benefits, deliverables, and support provided. Keep it concise, high-value, and easy to read (max 450 chars).
+1. If field is "included": Return a well-structured list using '✔ ' bullet points with key benefits, deliverables, and support provided. Keep it concise, high-value, and easy to read (max 450 chars). Do not repeat the same item.
 2. If field is "notIncluded": Return clear, honest exclusions using '• ' bullets to set realistic expectations (e.g. flight tickets, consular fees, personal expenses). Max 350 chars.
 3. If field is "title": Return ONE catchy, professional, high-converting title for the publication (under 80 characters, no quotes).
 4. If field is "description": Return a warm, professional, engaging description for travelers (max 480 chars).
 
-CRITICAL RULE: The final output must be in ${langName}. Output ONLY the plain generated text. Do NOT wrap in quotes or code fences.`;
+CRITICAL RULES:
+- The output language must be strictly ${langName}.
+- Output ONLY the plain generated text. Do NOT wrap in quotes, markdown code fences, or add conversational prefixes.`;
 
       try {
         if (geminiKey) {
           const controller = new AbortController();
-          const timeoutId = setTimeout(() => controller.abort(), 3500);
-          const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${geminiKey}`;
-          const res = await fetch(url, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: prompt }] }],
-            }),
-            signal: controller.signal,
-          });
+          const timeoutId = setTimeout(() => controller.abort(), 10000);
+
+          let res = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${geminiKey}`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                contents: [{ parts: [{ text: prompt }] }],
+              }),
+              signal: controller.signal,
+            }
+          );
+
+          if (!res.ok) {
+            res = await fetch(
+              `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${geminiKey}`,
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  contents: [{ parts: [{ text: prompt }] }],
+                }),
+                signal: controller.signal,
+              }
+            );
+          }
+
           clearTimeout(timeoutId);
           if (res.ok) {
             const json = await res.json();
@@ -185,13 +209,15 @@ CRITICAL RULE: The final output must be in ${langName}. Output ONLY the plain ge
               return Response.json({
                 description: text,
                 characterCount: text.length,
-                generatedWith: "gemini-2.0-flash",
+                generatedWith: "gemini",
               });
             }
           }
-        } else if (openAiKey) {
+        }
+
+        if (openAiKey) {
           const controller = new AbortController();
-          const timeoutId = setTimeout(() => controller.abort(), 3500);
+          const timeoutId = setTimeout(() => controller.abort(), 10000);
           const res = await fetch("https://api.openai.com/v1/chat/completions", {
             method: "POST",
             headers: {
@@ -212,7 +238,7 @@ CRITICAL RULE: The final output must be in ${langName}. Output ONLY the plain ge
               return Response.json({
                 description: text,
                 characterCount: text.length,
-                generatedWith: "gpt-4o-mini",
+                generatedWith: "openai",
               });
             }
           }
@@ -222,7 +248,7 @@ CRITICAL RULE: The final output must be in ${langName}. Output ONLY the plain ge
       }
     }
 
-    // Fallback template generator
+    // 2. SECONDARY (FALLBACK ONLY): LOCAL TEMPLATES WHEN AI IS UNAVAILABLE
     const description = buildTemplateContent({
       typeProfile,
       selectedCategory,
