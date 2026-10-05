@@ -133,7 +133,6 @@ export async function POST(req: Request) {
     console.log(`\n[BACKEND AI-REFINE-FIELD: ${fieldType.toUpperCase()}]`);
     console.log(`- Publisher: ${cleanPubName}`);
     console.log(`- Prompt: "${prompt}"`);
-    console.log(`- CurrentText: "${currentText.slice(0, 80)}..."`);
     console.log(`- VariationIndex: ${variationIndex}`);
 
     // 2. Dispatch to the dedicated Mini-Agent based on fieldType
