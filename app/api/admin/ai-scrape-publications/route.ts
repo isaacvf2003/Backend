@@ -4622,6 +4622,10 @@ async function processUrlWithAI(
     providerActivities: classified.providerActivities,
     providerTypes: classified.providerTypes,
     providerModalities: classified.providerModalities,
+    scrapedHeadings: headings.slice(0, 20),
+    scrapedParagraphs: paragraphs.slice(0, 15),
+    scrapedTextContent: (extracted.textContent || "").slice(0, 5000),
+    rawPageTitle: extracted.title || "",
   };
 
   // Enforce taxonomy structure only (without altering title/description text!)
