@@ -55,6 +55,8 @@ export interface CleanScrapedContext {
   apiKey?: string;
   provider?: "auto" | "gemini" | "openai";
   variationIndex?: number;
+  autoTranslate?: boolean;
+  currentText?: string;
 }
 
 export interface AgentResult<T> {
@@ -83,6 +85,23 @@ export function cleanTitleString(title: string): string {
     .replace(/\s*[-–—|]\s*(?:Home|Inicio|Portada|Bienvenidos?|Sitio Oficial|Página Oficial|Web Oficial|Portal Oficial|Principal|Oficial)\s*$/i, "")
     .replace(/^(?:Home|Inicio|Portada|Bienvenidos?|Sitio Oficial|Página Oficial|Web Oficial|Portal Oficial|Principal|Oficial)\s*[-–—|]\s*/i, "")
     .trim();
+}
+
+export function cleanGenericBlockTitle(title: string, prompt?: string): string {
+  let t = cleanTitleString(title || "").trim();
+  const isFaq =
+    /faq|preguntas?\s+frecuentes?|dudas?|consultas?/i.test(t) ||
+    /preguntas?\s+(?:y|con)\s+respuestas?|faq/i.test(prompt || "");
+
+  if (isFaq) {
+    return "Preguntas Frecuentes";
+  }
+
+  t = t
+    .replace(/\s*(?:[-–—|]|(?:\b(?:en|de|del|para|sobre|con)\s+(?:la|el|los|las)?))\s*(?:Universidad|Colegio|Instituto|Hospital|Clínica|Fundación|Empresa|Incutex|Kennedy).*$/i, "")
+    .trim();
+
+  return t || "Información Adicional";
 }
 
 async function fetchWithTimeout(url: string, opts: RequestInit = {}, ms: number = 4000): Promise<Response> {
@@ -187,6 +206,8 @@ function extractJson(text: string): any {
 }
 
 // ----------------------------------------------------------------------------
+let cachedWorkingGeminiModel: string | null = "gemini-1.5-flash";
+
 // ----------------------------------------------------------------------------
 // Provider Dispatcher (Gemini -> OpenAI -> Controlled Error)
 // ----------------------------------------------------------------------------
@@ -197,18 +218,23 @@ async function executeModelCall(
   preferredProvider: "auto" | "gemini" | "openai" = "auto"
 ): Promise<{ rawText: string; providerUsed: string }> {
   const customKey = String(apiKeyParam || "").trim();
-  const geminiKey =
+  const rawGemini =
     (customKey && (customKey.startsWith("AIza") || !customKey.startsWith("sk-")) ? customKey : "") ||
     process.env.GEMINI_API_KEY ||
+    process.env.GEMINI_KEY ||
     process.env.GOOGLE_API_KEY ||
+    process.env.GOOGLE_GEMINI_API_KEY ||
     process.env.NEXT_PUBLIC_GEMINI_API_KEY ||
     "";
+  const geminiKey = rawGemini.trim();
 
-  const openaiKey =
+  const rawOpenai =
     (customKey && customKey.startsWith("sk-") ? customKey : "") ||
     process.env.OPENAI_API_KEY ||
+    process.env.OPENAI_KEY ||
     process.env.NEXT_PUBLIC_OPENAI_API_KEY ||
     "";
+  const openaiKey = rawOpenai.trim();
 
   if (!geminiKey && !openaiKey) {
     throw new Error("No hay ninguna API Key de IA configurada. Ingresá tu clave de Gemini (AIza...) u OpenAI (sk-...) en el modal o en la configuración para continuar.");
@@ -216,41 +242,118 @@ async function executeModelCall(
 
   const executeGemini = async (): Promise<string> => {
     if (!geminiKey) throw new Error("GEMINI_API_KEY no disponible.");
-    const models = ["gemini-2.0-flash", "gemini-2.5-flash", "gemini-1.5-flash", "gemini-1.5-pro"];
-    let lastErr: any = null;
-    for (const model of models) {
-      try {
-        const res = await fetch(
+
+    const callModel = async (model: string): Promise<string | null> => {
+      const payload = {
+        contents: [
+          {
+            role: "user",
+            parts: [{ text: `${systemPrompt}\n\n${userPrompt}` }],
+          },
+        ],
+        generationConfig: {
+          temperature: 0.85,
+          responseMimeType: "application/json",
+        },
+      };
+
+      const res = await fetchWithTimeout(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        },
+        4500
+      );
+
+      if (res.ok) {
+        const json = await res.json();
+        const raw = json.candidates?.[0]?.content?.parts?.[0]?.text || "";
+        if (raw) return raw;
+      } else if (res.status === 429) {
+        // Breve espera de 300ms y reintento por rate-limit
+        await new Promise((r) => setTimeout(r, 300));
+        const retryRes = await fetchWithTimeout(
           `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`,
           {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              contents: [
-                {
-                  role: "user",
-                  parts: [{ text: `${systemPrompt}\n\n${userPrompt}` }],
-                },
-              ],
-              generationConfig: {
-                temperature: 0.7,
-                responseMimeType: "application/json",
-              },
-            }),
-          }
+            body: JSON.stringify(payload),
+          },
+          4500
         );
-        if (res.ok) {
-          const json = await res.json();
+        if (retryRes.ok) {
+          const json = await retryRes.json();
           const raw = json.candidates?.[0]?.content?.parts?.[0]?.text || "";
           if (raw) return raw;
-        } else {
-          lastErr = new Error(`Gemini ${model}: HTTP ${res.status}`);
         }
+      }
+      return null;
+    };
+
+    // 1. Fast-path: Usar modelo en caché (o predeterminado gemini-1.5-flash) directamente en <1s
+    if (cachedWorkingGeminiModel) {
+      try {
+        const result = await callModel(cachedWorkingGeminiModel);
+        if (result) return result;
+        cachedWorkingGeminiModel = null;
+      } catch {
+        cachedWorkingGeminiModel = null;
+      }
+    }
+
+    // 2. Probar candidatos conocidos oficiales (ultra rápidos)
+    const candidateModels = [
+      "gemini-1.5-flash",
+      "gemini-2.0-flash",
+      "gemini-1.5-flash-8b",
+    ];
+
+    let lastErr: any = null;
+    const errorsList: string[] = [];
+
+    for (const model of candidateModels) {
+      try {
+        const result = await callModel(model);
+        if (result) {
+          cachedWorkingGeminiModel = model;
+          return result;
+        }
+        errorsList.push(`${model} (falló generación)`);
       } catch (e: any) {
+        errorsList.push(`${model} (${e.message})`);
         lastErr = e;
       }
     }
-    throw lastErr || new Error("Gemini falló.");
+
+    // 3. Si ninguno de los candidatos estándar funcionó, consultar ModelService.ListModels como último recurso
+    try {
+      const listRes = await fetchWithTimeout(
+        `https://generativelanguage.googleapis.com/v1beta/models?key=${geminiKey}`,
+        { method: "GET" },
+        5000
+      );
+      if (listRes.ok) {
+        const listJson = await listRes.json();
+        const available = (listJson.models || [])
+          .filter((m: any) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes("generateContent"))
+          .map((m: any) => m.name.replace(/^models\//, ""))
+          .filter((m: string) => !candidateModels.includes(m));
+
+        for (const model of available) {
+          try {
+            const result = await callModel(model);
+            if (result) {
+              cachedWorkingGeminiModel = model;
+              return result;
+            }
+          } catch {}
+        }
+      }
+    } catch {}
+
+    throw lastErr || new Error(`Gemini no pudo responder: ${errorsList.join(" | ")}`);
   };
 
   const executeOpenAI = async (): Promise<string> => {
@@ -272,7 +375,7 @@ async function executeModelCall(
               { role: "user", content: userPrompt },
             ],
             response_format: { type: "json_object" },
-            temperature: 0.7,
+            temperature: 0.75,
           }),
         });
         if (res.ok) {
@@ -280,7 +383,8 @@ async function executeModelCall(
           const raw = json.choices?.[0]?.message?.content || "";
           if (raw) return raw;
         } else {
-          lastErr = new Error(`OpenAI ${model}: HTTP ${res.status}`);
+          const errDetail = await res.text().catch(() => "");
+          lastErr = new Error(`OpenAI ${model} (HTTP ${res.status}): ${errDetail || res.statusText}`);
         }
       } catch (e: any) {
         lastErr = e;
@@ -290,22 +394,44 @@ async function executeModelCall(
   };
 
   if (preferredProvider === "openai") {
-    try {
-      const raw = await executeOpenAI();
-      return { rawText: raw, providerUsed: "openai" };
-    } catch {
+    if (openaiKey) {
+      try {
+        const raw = await executeOpenAI();
+        return { rawText: raw, providerUsed: "openai" };
+      } catch (err: any) {
+        if (geminiKey) {
+          const raw = await executeGemini();
+          return { rawText: raw, providerUsed: "gemini" };
+        }
+        throw err;
+      }
+    } else if (geminiKey) {
       const raw = await executeGemini();
       return { rawText: raw, providerUsed: "gemini" };
     }
   } else {
-    try {
-      const raw = await executeGemini();
-      return { rawText: raw, providerUsed: "gemini" };
-    } catch {
+    // preferredProvider === "auto" or "gemini"
+    if (geminiKey) {
+      try {
+        const raw = await executeGemini();
+        return { rawText: raw, providerUsed: "gemini" };
+      } catch (geminiErr: any) {
+        if (openaiKey) {
+          try {
+            const raw = await executeOpenAI();
+            return { rawText: raw, providerUsed: "openai" };
+          } catch (openAiErr: any) {
+            throw new Error(`Gemini falló [${geminiErr.message}] y OpenAI falló [${openAiErr.message}]`);
+          }
+        }
+        throw geminiErr;
+      }
+    } else if (openaiKey) {
       const raw = await executeOpenAI();
       return { rawText: raw, providerUsed: "openai" };
     }
   }
+  throw new Error("No se pudo contactar a ningún proveedor de IA.");
 }
 
 // ============================================================================
@@ -319,8 +445,15 @@ export async function runTitleAgent(
   const cleanName = cleanTitleString(context.publisherName || context.rawPageTitle || "Establecimiento");
   const entityName = cleanName.split(/\s*[-–—|]\s*/)[0].trim() || cleanName;
   const locationText = [context.city, context.country].filter(Boolean).join(", ");
-  const variationDirective = context.variationIndex && context.variationIndex > 1
-    ? `\n\nVARIACIÓN ALTERNATIVA #${context.variationIndex}:\nGenerar una propuesta diferente y alternativa a las anteriores (otra redacción, sinónimos y enfoque fresco), manteniendo rigurosamente la directiva editorial del administrador.`
+  const isReformulation = Boolean(context.variationIndex && context.variationIndex >= 1);
+  const currentTitleToReplace = cleanTitleString(context.rawPageTitle || context.currentText || "");
+  const variationDirective = isReformulation
+    ? `\n\n=== DIRECTIVA OBLIGATORIA DE REFORMULACIÓN (NUEVA VARIACIÓN #${context.variationIndex}) ===
+El administrador pulsó "Reformular con IA" para obtener una versión NUEVA, DIFERENTE y FRESCA.
+${currentTitleToReplace ? `- TÍTULO ANTERIOR A REEMPLAZAR (PROHIBIDO REPETIR EXACTAMENTE): "${currentTitleToReplace}"` : ""}
+REGLAS MANDATORIAS DE REFORMULACIÓN:
+1. NO devuelvas el mismo título ni una copia casi idéntica. Debe ser una alternativa claramente diferente.
+2. Basándote SIEMPRE en la directiva del administrador y en los datos reales del establecimiento, utiliza otra estructura sintáctica, otro orden de palabras o destaca otro beneficio/aspecto relevante de la web.`
     : "";
 
   const systemPrompt = `Eres un redactor profesional de títulos para Travelgrin.
@@ -343,9 +476,9 @@ REGLAS DE MÁXIMA PRIORIDAD:
 === DATOS REALES DE REFERENCIA DEL SITIO WEB ===
 - Nombre oficial: "${entityName}"
 - Ubicación: "${locationText || "No informada"}"
-- Encabezados principales: ${(context.headings || []).slice(0, 6).join(" | ") || "N/A"}
-- Servicios detectados: ${(context.servicesList || []).slice(0, 5).join(" | ") || "N/A"}
-- Resumen web: "${(context.metaDescription || context.paragraphs?.[0] || "").slice(0, 500)}"
+- Encabezados principales: ${(context.headings || []).slice(0, 8).join(" | ") || "N/A"}
+- Servicios detectados: ${(context.servicesList || []).slice(0, 6).join(" | ") || "N/A"}
+- Resumen y párrafos de la web: "${(context.metaDescription || context.paragraphs?.slice(0, 3).join(" ") || context.mainText?.slice(0, 500) || "").slice(0, 600)}"
 
 GENERA ÚNICAMENTE EL TÍTULO EN ESPAÑOL DENTRO DEL JSON CUMPLIENDO ESTRICTAMENTE LA DIRECTIVA DEL ADMINISTRADOR.`;
 
@@ -366,7 +499,28 @@ GENERA ÚNICAMENTE EL TÍTULO EN ESPAÑOL DENTRO DEL JSON CUMPLIENDO ESTRICTAMEN
     console.log(`5. Raw Model Response: ${rawText}`);
 
     const parsed = extractJson(rawText);
-    const rawTitle = String(parsed?.contenido || parsed?.title || "").trim();
+    let rawTitle = String(
+      parsed?.contenido ||
+      parsed?.title ||
+      parsed?.titulo ||
+      parsed?.nombre ||
+      parsed?.text ||
+      parsed?.resultado ||
+      ""
+    ).trim();
+
+    if (!rawTitle) {
+      // Fallback: Si el modelo devolvió texto plano o markdown
+      const cleanedRaw = rawText
+        .replace(/```(?:json)?/gi, "")
+        .replace(/```/g, "")
+        .replace(/^["'{}\s]+|["'{}\s]+$/g, "")
+        .trim();
+      const firstLine = cleanedRaw.split("\n")[0].trim();
+      if (firstLine && firstLine.length >= 2 && firstLine.length <= 160) {
+        rawTitle = firstLine;
+      }
+    }
 
     if (!rawTitle || rawTitle.length < 2) {
       throw new Error("El modelo devolvió un título vacío o no estructurado.");
@@ -376,17 +530,26 @@ GENERA ÚNICAMENTE EL TÍTULO EN ESPAÑOL DENTRO DEL JSON CUMPLIENDO ESTRICTAMEN
     console.log(`6. Normalized Title Output: "${cleanTitle}"`);
     console.log(`7. Validation: OK (Cumple JSON y contenido no vacío)`);
 
-    const [tEn, tPt, tIt] = await Promise.all([
-      translateText(cleanTitle, "es", "en"),
-      translateText(cleanTitle, "es", "pt"),
-      translateText(cleanTitle, "es", "it"),
-    ]);
+    let tEn = cleanTitle;
+    let tPt = cleanTitle;
+    let tIt = cleanTitle;
+    if (context.autoTranslate !== false) {
+      try {
+        [tEn, tPt, tIt] = await Promise.all([
+          translateText(cleanTitle, "es", "en"),
+          translateText(cleanTitle, "es", "pt"),
+          translateText(cleanTitle, "es", "it"),
+        ]);
+      } catch (transErr) {
+        console.warn(`[AI-AGENT-DEBUG: TitleAgent] Error no fatal en traducción:`, transErr);
+      }
+    }
 
     return {
       success: true,
       data: {
         title: cleanTitle,
-        titleI18n: { es: cleanTitle, en: tEn, pt: tPt, it: tIt },
+        titleI18n: { es: cleanTitle, en: tEn || cleanTitle, pt: tPt || cleanTitle, it: tIt || cleanTitle },
       },
       estado: "ok",
       evidencias: parsed?.evidencias || [entityName],
@@ -416,8 +579,17 @@ export async function runDescriptionAgent(
   const cleanName = cleanTitleString(context.publisherName || context.rawPageTitle || "Establecimiento");
   const entityName = cleanName.split(/\s*[-–—|]\s*/)[0].trim() || cleanName;
   const locationText = [context.city, context.country].filter(Boolean).join(", ");
-  const variationDirective = context.variationIndex && context.variationIndex > 1
-    ? `\n\nVARIACIÓN ALTERNATIVA #${context.variationIndex}:\nGenerar una propuesta diferente y alternativa a las anteriores (otra redacción, sinónimos y enfoque fresco), manteniendo rigurosamente la directiva editorial del administrador.`
+  const isReformulation = Boolean(context.variationIndex && context.variationIndex >= 1);
+  const currentTextToReplace = (context.currentText || "").trim();
+  const variationDirective = isReformulation
+    ? `\n\n=== DIRECTIVA OBLIGATORIA DE REFORMULACIÓN (NUEVA VARIACIÓN #${context.variationIndex}) ===
+El administrador ha solicitado REFORMULAR la descripción para presentar una propuesta NUEVA, DIFERENTE y FRESCA, pero SIEMPRE CUMPLIENDO RIGUROSAMENTE EL PROMPT Y DIRECTIVAS DEL ADMINISTRADOR.
+${currentTextToReplace ? `\n--- DESCRIPCIÓN ANTERIOR A REEMPLAZAR (PROHIBIDO REPETIR EXACTAMENTE) ---\n"${currentTextToReplace.replace(/<[^>]+>/g, " ").slice(0, 1000)}"\n----------------------------------------------------------\n` : ""}
+REGLAS MANDATORIAS DE REFORMULACIÓN:
+1. NO devuelvas el mismo texto ni repitas la misma apertura o la misma estructura idéntica de párrafos.
+2. Utiliza una redacción fresca y alternativa, cambiando los inicios de párrafos, el enfoque y los conectores.
+3. Extrae y destaca otros servicios, propuestas, detalles o beneficios reales del contenido de la web provisto.
+4. Cumple rigurosamente con todas las directivas de formato, cantidad de párrafos, estilo y exclusiones pedidas por el administrador.`
     : "";
 
   const systemPrompt = `Eres un redactor profesional de descripciones para Travelgrin.
@@ -441,9 +613,10 @@ REGLAS DE MÁXIMA PRIORIDAD:
 === DATOS REALES DE REFERENCIA DEL SITIO WEB ===
 - Nombre oficial: "${entityName}"
 - Ubicación: "${locationText || "No informada"}"
-- Encabezados principales: ${(context.headings || []).slice(0, 10).join(" | ") || "N/A"}
-- Servicios detectados: ${(context.servicesList || []).slice(0, 8).join(" | ") || "N/A"}
-- Párrafos destacados: ${(context.paragraphs || []).slice(0, 6).join("\n") || (context.metaDescription || "")}
+- Encabezados principales: ${(context.headings || []).slice(0, 12).join(" | ") || "N/A"}
+- Servicios detectados: ${(context.servicesList || []).slice(0, 10).join(" | ") || "N/A"}
+- Párrafos de información extraídos de la web:
+${(context.paragraphs || []).slice(0, 8).join("\n\n") || (context.mainText?.slice(0, 2000) || context.metaDescription || "N/A")}
 - Contacto y canales: ${(context.socialLinks || []).map((s) => `${s.label}: ${s.url}`).join(" | ") || "N/A"}
 
 GENERA ÚNICAMENTE LA DESCRIPCIÓN EN ESPAÑOL DENTRO DEL JSON CUMPLIENDO ESTRICTAMENTE LA DIRECTIVA DEL ADMINISTRADOR.`;
@@ -465,7 +638,25 @@ GENERA ÚNICAMENTE LA DESCRIPCIÓN EN ESPAÑOL DENTRO DEL JSON CUMPLIENDO ESTRIC
     console.log(`5. Raw Model Response: ${rawText}`);
 
     const parsed = extractJson(rawText);
-    let descHtml = String(parsed?.contenido || parsed?.description || "").trim();
+    let descHtml = String(
+      parsed?.contenido ||
+      parsed?.description ||
+      parsed?.descripcion ||
+      parsed?.texto ||
+      parsed?.body ||
+      ""
+    ).trim();
+
+    if (!descHtml) {
+      // Fallback: Si el modelo devolvió párrafos HTML directamente sin envolver en JSON
+      const cleanedRaw = rawText
+        .replace(/```(?:json|html)?/gi, "")
+        .replace(/```/g, "")
+        .trim();
+      if (cleanedRaw.length >= 5 && !cleanedRaw.startsWith("{")) {
+        descHtml = cleanedRaw;
+      }
+    }
 
     if (!descHtml || descHtml.length < 5) {
       throw new Error("El modelo devolvió una descripción vacía o no estructurada.");
@@ -484,17 +675,26 @@ GENERA ÚNICAMENTE LA DESCRIPCIÓN EN ESPAÑOL DENTRO DEL JSON CUMPLIENDO ESTRIC
     console.log(`6. Normalized Description Output:\n${descHtml}`);
     console.log(`7. Validation: OK (Cumple JSON y contenido estructurado)`);
 
-    const [dEn, dPt, dIt] = await Promise.all([
-      translateHtmlParagraphs(descHtml, "en"),
-      translateHtmlParagraphs(descHtml, "pt"),
-      translateHtmlParagraphs(descHtml, "it"),
-    ]);
+    let dEn = descHtml;
+    let dPt = descHtml;
+    let dIt = descHtml;
+    if (context.autoTranslate !== false) {
+      try {
+        [dEn, dPt, dIt] = await Promise.all([
+          translateHtmlParagraphs(descHtml, "en"),
+          translateHtmlParagraphs(descHtml, "pt"),
+          translateHtmlParagraphs(descHtml, "it"),
+        ]);
+      } catch (transErr) {
+        console.warn(`[AI-AGENT-DEBUG: DescriptionAgent] Error no fatal en traducción:`, transErr);
+      }
+    }
 
     return {
       success: true,
       data: {
         description: descHtml,
-        descriptionI18n: { es: descHtml, en: dEn, pt: dPt, it: dIt },
+        descriptionI18n: { es: descHtml, en: dEn || descHtml, pt: dPt || descHtml, it: dIt || descHtml },
       },
       estado: "ok",
       evidencias: parsed?.evidencias || [entityName],
@@ -519,12 +719,18 @@ GENERA ÚNICAMENTE LA DESCRIPCIÓN EN ESPAÑOL DENTRO DEL JSON CUMPLIENDO ESTRIC
 export async function runCustomBlockAgent(
   context: CleanScrapedContext,
   blockTitle: string,
-  blockPrompt?: string
+  blockPrompt?: string,
+  currentBody?: string
 ): Promise<ExtraDescriptionBlock> {
-  const bTitle = (blockTitle || "Información Adicional").trim();
   const bPrompt = (blockPrompt || "").trim();
+  let bTitle = cleanGenericBlockTitle(blockTitle || "Información Adicional", bPrompt);
   const cleanName = cleanTitleString(context.publisherName || context.rawPageTitle || "Establecimiento");
   const entityName = cleanName.split(/\s*[-–—|]\s*/)[0].trim() || cleanName;
+
+  if (entityName && bTitle.toLowerCase().includes(entityName.toLowerCase())) {
+    bTitle = bTitle.replace(new RegExp(`\\s*(?:[-–—|]|(?:\\b(?:en|de|del|para|sobre|con)\\s+(?:la|el|los|las)?))\\s*${entityName}.*$`, "i"), "").trim();
+  }
+  if (!bTitle) bTitle = "Información Adicional";
   const locationText = [context.city, context.country].filter(Boolean).join(", ");
   const variationDirective = context.variationIndex && context.variationIndex > 1
     ? `\n\nVARIACIÓN ALTERNATIVA #${context.variationIndex}:\nGenerar una propuesta diferente y alternativa a las anteriores (otra redacción y estructura), manteniendo rigurosamente la directiva editorial del administrador.`
@@ -537,23 +743,36 @@ export async function runCustomBlockAgent(
   const countMatch = bPrompt.match(/\b(\d+)\s*(?:preguntas?|faq|items?|puntos?|consultas?)\b/i) || bPrompt.match(/\b(1\d|[2-9])\b/);
   const requestedCount = countMatch ? Math.min(Math.max(parseInt(countMatch[1] || countMatch[0], 10), 2), 20) : (isFaq ? 10 : 0);
 
+  const currentBlockSection = currentBody && currentBody.trim()
+    ? `\n=== PROPUESTA ACTUAL DEL BLOQUE QUE EL ADMINISTRADOR DESEA AJUSTAR ===
+- Título actual: "${bTitle}"
+- Contenido actual a modificar o complementar:
+${currentBody.slice(0, 3000)}
+
+INSTRUCCIONES CLAVE PARA EL AJUSTE:
+- Si el administrador solicita cambiar el título (ej. "Cambiá el título a Requisitos"), actualiza el campo "titulo" con el nuevo título solicitado.
+- Si el administrador solicita agregar o modificar datos (ej. "agrega más opciones de pago y horarios"), realiza el ajuste sobre el contenido manteniendo la coherencia factual.\n`
+    : "";
+
   const systemPrompt = `Eres un redactor profesional de bloques de información para Travelgrin.
 Tu objetivo primordial es cumplir fielmente la directiva editorial del administrador.
 Tu tarea es devolver EXCLUSIVAMENTE un objeto JSON válido con este formato exacto:
 {
   "estado": "ok",
   "titulo": "${bTitle}",
-  "contenido": "...",
+  "contenido": "<p>...</p>",
   "evidencias": ["frase o dato de la web"]
 }
 
 REGLAS DE MÁXIMA PRIORIDAD:
-1. AUTORIDAD EDITORIAL: Cumple fielmente las instrucciones del administrador para este bloque. Si es de preguntas frecuentes o pide preguntas y respuestas, formatea cada una en HTML <p><strong>¿Pregunta...?</strong><br/>Respuesta clara en tercera persona...</p>. Si es otro tipo de bloque, redacta párrafos estructurados en HTML <p>...</p>.
-2. Fidelidad factual: Usa los datos reales del sitio web.
-3. Formato estricto: Devuelve únicamente el objeto JSON sin texto fuera del JSON.`;
+1. AUTORIDAD EDITORIAL: Cumple fielmente las instrucciones o ajustes del administrador para este bloque. Si pide cambiar el título, define el nuevo título en "titulo". Si pide agregar opciones, preguntas/respuestas, horarios o modificar redacción, aplica las modificaciones en "contenido" formateado en HTML <p>...</p>.
+2. TÍTULO LIMPIO: Mantén el título conceptual del bloque ('${bTitle}'). NUNCA agregues el nombre de la institución o empresa ni guiones en el título del bloque.
+3. Si es de preguntas frecuentes o pide preguntas y respuestas, formatea cada una en HTML <p><strong>¿Pregunta...?</strong><br/>Respuesta clara en tercera persona...</p>. Si es otro tipo de bloque, redacta párrafos estructurados en HTML <p>...</p>.
+4. Fidelidad factual: Usa los datos reales del sitio web provistos.
+5. Formato estricto: Devuelve únicamente el objeto JSON sin texto fuera del JSON.`;
 
   const userPrompt = `TÍTULO DEL BLOQUE: "${bTitle}"
-
+${currentBlockSection}
 === DIRECTIVA EDITORIAL DEL ADMINISTRADOR PARA ESTE BLOQUE (MÁXIMA PRIORIDAD) ===
 "${bPrompt || (isFaq ? `Generar ${requestedCount || 10} preguntas frecuentes con sus respuestas pertinentes basadas en los servicios, turnos, atención y datos del sitio.` : "Redactar información estructurada y útil para este bloque.")}"${variationDirective}
 
@@ -581,7 +800,23 @@ GENERA EL CONTENIDO EN ESPAÑOL DENTRO DEL JSON CUMPLIENDO ESTRICTAMENTE LA DIRE
     console.log(`3. Raw Response: ${rawText}`);
 
     const parsed = extractJson(rawText);
-    let bodyContent = String(parsed?.contenido || parsed?.body || "").trim();
+    let bodyContent = String(
+      parsed?.contenido ||
+      parsed?.body ||
+      parsed?.texto ||
+      parsed?.description ||
+      ""
+    ).trim();
+
+    if (!bodyContent) {
+      const cleanedRaw = rawText
+        .replace(/```(?:json|html)?/gi, "")
+        .replace(/```/g, "")
+        .trim();
+      if (cleanedRaw.length >= 5 && !cleanedRaw.startsWith("{")) {
+        bodyContent = cleanedRaw;
+      }
+    }
 
     if (!bodyContent || bodyContent.length < 5) {
       throw new Error("El modelo devolvió un bloque vacío.");
@@ -596,20 +831,44 @@ GENERA EL CONTENIDO EN ESPAÑOL DENTRO DEL JSON CUMPLIENDO ESTRICTAMENTE LA DIRE
         .join("\n");
     }
 
-    const [tEn, tPt, tIt, bEn, bPt, bIt] = await Promise.all([
-      translateText(bTitle, "es", "en"),
-      translateText(bTitle, "es", "pt"),
-      translateText(bTitle, "es", "it"),
-      translateHtmlParagraphs(bodyContent, "en"),
-      translateHtmlParagraphs(bodyContent, "pt"),
-      translateHtmlParagraphs(bodyContent, "it"),
-    ]);
+    // Prioritize clean bTitle unless explicitly adjusted
+    let genTitle = (bTitle && bTitle.toLowerCase() !== "información adicional")
+      ? bTitle
+      : cleanTitleString(String(parsed?.titulo || parsed?.title || parsed?.nombre || bTitle).trim()) || bTitle;
+
+    genTitle = cleanGenericBlockTitle(genTitle, bPrompt);
+    if (entityName && genTitle.toLowerCase().includes(entityName.toLowerCase())) {
+      genTitle = genTitle.replace(new RegExp(`\\s*(?:[-–—|]|(?:\\b(?:en|de|del|para|sobre|con)\\s+(?:la|el|los|las)?))\\s*${entityName}.*$`, "i"), "").trim();
+    }
+    if (!genTitle) genTitle = bTitle || "Información Adicional";
+
+    let tEn = genTitle;
+    let tPt = genTitle;
+    let tIt = genTitle;
+    let bEn = bodyContent;
+    let bPt = bodyContent;
+    let bIt = bodyContent;
+
+    if (context.autoTranslate !== false) {
+      try {
+        [tEn, tPt, tIt, bEn, bPt, bIt] = await Promise.all([
+          translateText(genTitle, "es", "en"),
+          translateText(genTitle, "es", "pt"),
+          translateText(genTitle, "es", "it"),
+          translateHtmlParagraphs(bodyContent, "en"),
+          translateHtmlParagraphs(bodyContent, "pt"),
+          translateHtmlParagraphs(bodyContent, "it"),
+        ]);
+      } catch (transErr) {
+        console.warn(`[AI-AGENT-DEBUG: CustomBlockAgent - ${genTitle}] Error no fatal en traducción:`, transErr);
+      }
+    }
 
     return {
-      title: bTitle,
-      titleI18n: { es: bTitle, en: tEn, pt: tPt, it: tIt },
+      title: genTitle,
+      titleI18n: { es: genTitle, en: tEn || genTitle, pt: tPt || genTitle, it: tIt || genTitle },
       body: bodyContent,
-      bodyI18n: { es: bodyContent, en: bEn, pt: bPt, it: bIt },
+      bodyI18n: { es: bodyContent, en: bEn || bodyContent, pt: bPt || bodyContent, it: bIt || bodyContent },
       visibleInCard: false,
       estado: "ok",
       contenido: bodyContent,
@@ -635,10 +894,16 @@ GENERA EL CONTENIDO EN ESPAÑOL DENTRO DEL JSON CUMPLIENDO ESTRICTAMENTE LA DIRE
 // ============================================================================
 // 4. MINI-AGENTE DE INFORMACIÓN DEL PROVEEDOR (ProviderInfoAgent)
 // ============================================================================
+export interface ProviderInfoResult {
+  providerInfo: string;
+  providerInfoI18n: I18nRecord;
+  detectedPublisherName?: string;
+}
+
 export async function runProviderInfoAgent(
   context: CleanScrapedContext,
   adminPrompt?: string
-): Promise<AgentResult<{ providerInfo: string; providerInfoI18n: I18nRecord }>> {
+): Promise<AgentResult<ProviderInfoResult>> {
   const prompt = (adminPrompt || "").trim();
   const cleanName = cleanTitleString(context.publisherName || context.rawPageTitle || "Establecimiento");
   const entityName = cleanName.split(/\s*[-–—|]\s*/)[0].trim() || cleanName;
@@ -647,29 +912,34 @@ export async function runProviderInfoAgent(
     ? `\n\nVARIACIÓN ALTERNATIVA #${context.variationIndex}:\nGenerar una propuesta diferente y alternativa (otra redacción concisa), manteniendo rigurosamente la directiva editorial del administrador.`
     : "";
 
-  const systemPrompt = `Eres un redactor profesional para Travelgrin.
-Tu objetivo primordial es cumplir fielmente la directiva editorial del administrador.
+  const systemPrompt = `Eres un redactor e investigador institucional experto para Travelgrin.
+Tu objetivo primordial es identificar con rigurosa precisión al oferente / institución / empresa real y redactar un perfil informativo verídico y conciso basado en la web provista.
 Tu tarea es devolver EXCLUSIVAMENTE un objeto JSON válido con este formato exacto:
 {
   "estado": "ok",
-  "contenido": "Breve descripción del oferente o institución aquí",
+  "nombreOferente": "Nombre oficial y verdadero de la empresa, institución u organización oferente (sé muy cuidadoso para distinguir el nombre de la empresa de títulos de programas, iniciativas, convocatorias o artículos)",
+  "contenido": "Breve descripción del oferente o institución aquí (1 o 2 oraciones profesionales basadas en datos reales de la web)",
   "evidencias": ["frase o dato de la web"]
 }
 
 REGLAS DE MÁXIMA PRIORIDAD:
-1. AUTORIDAD EDITORIAL: Cumple estrictamente la directiva del administrador (estilo, tono, longitud y datos requeridos).
-2. Concisión: Redacta 1 o 2 oraciones concisas y profesionales en tercera persona.
-3. Formato estricto: Devuelve únicamente el objeto JSON sin texto fuera del JSON.`;
+1. IDENTIFICACIÓN PRECISA DEL OFERENTE: Determina con total precisión el nombre oficial y verdadero de la entidad, empresa u organización responsable. Si el título de la página es un programa, evento, convocatoria o curso (por ejemplo: "Córdoba GovTech", "Programa Talento", "Becas 2024", etc.), identifica cuál es la institución o empresa responsable (por ejemplo: Incutex, Municipalidad de Córdoba, Universidad Siglo 21, etc.) y coloca ese nombre en "nombreOferente".
+2. CERO PLANTILLAS GENÉRICAS: Prohibido terminantemente usar frases clichés vacías como "Institución y prestador de servicios en Córdoba". Describe la actividad concreta, trayectoria o propósito real del oferente.
+3. Concisión: Redacta 1 o 2 oraciones concisas y profesionales en tercera persona.
+4. Formato estricto: Devuelve únicamente el objeto JSON sin texto fuera del JSON.`;
 
-  const userPrompt = `=== DIRECTIVA EDITORIAL DEL ADMINISTRADOR (MÁXIMA PRIORIDAD) ===
-"${prompt || `Describir brevemente en 1 o 2 oraciones a ${entityName} y su alcance institucional.`}"${variationDirective}
-
-=== DATOS REALES DE REFERENCIA DEL SITIO WEB ===
-- Nombre oficial: "${entityName}"
+  const userPrompt = `=== DATOS REALES DE REFERENCIA DEL SITIO WEB ===
+- URL: "${context.url}"
+- Nombre preliminar detectado: "${entityName}"
+- Título original de la página: "${context.rawPageTitle || entityName}"
 - Ubicación: "${locationText || "No informada"}"
-- Resumen o servicios: "${(context.metaDescription || context.paragraphs?.[0] || "").slice(0, 400)}"
+- Resumen y párrafos de la web:
+"${(context.metaDescription || context.paragraphs?.slice(0, 4).join(" ") || context.mainText?.slice(0, 1000) || "").slice(0, 1200)}"
 
-GENERA ÚNICAMENTE LA INFORMACIÓN EN ESPAÑOL DENTRO DEL JSON CUMPLIENDO ESTRICTAMENTE LA DIRECTIVA DEL ADMINISTRADOR.`;
+=== DIRECTIVA EDITORIAL DEL ADMINISTRADOR (SI APLICA) ===
+"${prompt || `Describir con precisión factual y profesional a ${entityName} y su alcance real.`}"${variationDirective}
+
+GENERA EL OBJETO JSON IDENTIFICANDO EL NOMBRE OFICIAL DEL OFERENTE Y SU DESCRIPCIÓN FACTUAL.`;
 
   console.log(`\n[AI-AGENT-DEBUG: ProviderInfoAgent]`);
   console.log(`1. Admin Prompt: "${prompt || "(Sin prompt específico)"}"`);
@@ -683,23 +953,53 @@ GENERA ÚNICAMENTE LA INFORMACIÓN EN ESPAÑOL DENTRO DEL JSON CUMPLIENDO ESTRIC
     );
 
     const parsed = extractJson(rawText);
-    const pInfo = String(parsed?.contenido || parsed?.providerInfo || "").trim();
+    let pInfo = String(
+      parsed?.contenido ||
+      parsed?.providerInfo ||
+      parsed?.informacion ||
+      parsed?.texto ||
+      ""
+    ).trim();
+
+    const detectedPubName = cleanTitleString(
+      String(parsed?.nombreOferente || parsed?.nombre || parsed?.oferente || "").trim()
+    );
+
+    if (!pInfo) {
+      const cleanedRaw = rawText
+        .replace(/```(?:json)?/gi, "")
+        .replace(/```/g, "")
+        .trim();
+      if (cleanedRaw.length >= 5 && !cleanedRaw.startsWith("{")) {
+        pInfo = cleanedRaw;
+      }
+    }
 
     if (!pInfo || pInfo.length < 5) {
       throw new Error("El modelo devolvió información de proveedor vacía.");
     }
 
-    const [pEn, pPt, pIt] = await Promise.all([
-      translateText(pInfo, "es", "en"),
-      translateText(pInfo, "es", "pt"),
-      translateText(pInfo, "es", "it"),
-    ]);
+    let pEn = pInfo;
+    let pPt = pInfo;
+    let pIt = pInfo;
+    if (context.autoTranslate !== false) {
+      try {
+        [pEn, pPt, pIt] = await Promise.all([
+          translateText(pInfo, "es", "en"),
+          translateText(pInfo, "es", "pt"),
+          translateText(pInfo, "es", "it"),
+        ]);
+      } catch (transErr) {
+        console.warn(`[AI-AGENT-DEBUG: ProviderInfoAgent] Error no fatal en traducción:`, transErr);
+      }
+    }
 
     return {
       success: true,
       data: {
         providerInfo: pInfo,
-        providerInfoI18n: { es: pInfo, en: pEn, pt: pPt, it: pIt },
+        providerInfoI18n: { es: pInfo, en: pEn || pInfo, pt: pPt || pInfo, it: pIt || pInfo },
+        detectedPublisherName: detectedPubName || undefined,
       },
       estado: "ok",
       evidencias: parsed?.evidencias || [entityName],
