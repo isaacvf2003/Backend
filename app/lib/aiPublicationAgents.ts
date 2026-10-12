@@ -898,6 +898,9 @@ export interface ProviderInfoResult {
   providerInfo: string;
   providerInfoI18n: I18nRecord;
   detectedPublisherName?: string;
+  detectedAddress?: string;
+  detectedCity?: string;
+  detectedCountry?: string;
 }
 
 export async function runProviderInfoAgent(
@@ -917,29 +920,39 @@ Tu objetivo primordial es identificar con rigurosa precisión al oferente / inst
 Tu tarea es devolver EXCLUSIVAMENTE un objeto JSON válido con este formato exacto:
 {
   "estado": "ok",
-  "nombreOferente": "Nombre oficial y verdadero de la empresa, institución u organización oferente (sé muy cuidadoso para distinguir el nombre de la empresa de títulos de programas, iniciativas, convocatorias o artículos)",
+  "nombreOferente": "Nombre oficial y verdadero de la empresa o institución (si el sitio usa una sigla o acrónimo como CTPPC, UTN, UBA, CPCE, OSEP, OSDE, etc., investiga y escribe obligatoriamente el NOMBRE INSTITUCIONAL COMPLETO desplegado)",
+  "direccionVigente": "Dirección física operativa actual extraída del pie de página (footer) o sección de contacto (descartando notas viejas o artículos de prensa históricos archivados en el cuerpo)",
+  "ciudad": "Ciudad de la sede principal",
+  "pais": "País",
   "contenido": "Breve descripción del oferente o institución aquí (1 o 2 oraciones profesionales basadas en datos reales de la web)",
   "evidencias": ["frase o dato de la web"]
 }
 
 REGLAS DE MÁXIMA PRIORIDAD:
-1. IDENTIFICACIÓN PRECISA DEL OFERENTE: Determina con total precisión el nombre oficial y verdadero de la entidad, empresa u organización responsable. Si el título de la página es un programa, evento, convocatoria o curso (por ejemplo: "Córdoba GovTech", "Programa Talento", "Becas 2024", etc.), identifica cuál es la institución o empresa responsable (por ejemplo: Incutex, Municipalidad de Córdoba, Universidad Siglo 21, etc.) y coloca ese nombre en "nombreOferente".
-2. CERO PLANTILLAS GENÉRICAS: Prohibido terminantemente usar frases clichés vacías como "Institución y prestador de servicios en Córdoba". Describe la actividad concreta, trayectoria o propósito real del oferente.
-3. Concisión: Redacta 1 o 2 oraciones concisas y profesionales en tercera persona.
-4. Formato estricto: Devuelve únicamente el objeto JSON sin texto fuera del JSON.`;
+1. IDENTIFICACIÓN PRECISA DEL OFERENTE Y RESOLUCIÓN OBLIGATORIA DE SIGLAS:
+   - Determina con total precisión el nombre oficial y verdadero de la entidad, empresa u organización responsable.
+   - Si el título de la página, nombre preliminar o dominio es una SIGLA o ACRÓNIMO (ej: "CTPPC", "UBA", "UTN", "OSDE", "CPCE", etc.), OBLIGATORIAMENTE investiga y escribe el NOMBRE INSTITUCIONAL COMPLETO desplegado (ej: "Colegio de Traductores Públicos de la Provincia de Córdoba" en lugar de "CTPPC"). NUNCA dejes la sigla sola si el nombre completo institucional se menciona en la web o en la realidad.
+   - Si el título de la página es un programa, evento, convocatoria o curso (por ejemplo: "Córdoba GovTech", "Programa Talento", "Becas 2024", etc.), identifica cuál es la institución o empresa responsable matriz.
+2. DIRECCIÓN FÍSICA VIGENTE VS HISTÓRICA:
+   - Identifica la dirección operativa actual del pie de página (footer) o contacto oficial en "direccionVigente". NUNCA tomes direcciones de noticias viejas o artículos archivados del cuerpo.
+3. CERO PLANTILLAS GENÉRICAS:
+   - Prohibido terminantemente usar frases clichés vacías como "Institución y prestador de servicios en Córdoba". Describe la actividad concreta, trayectoria, funciones o propósito real del oferente.
+4. Concisión: Redacta 1 o 2 oraciones concisas y profesionales en tercera persona.
+5. Formato estricto: Devuelve únicamente el objeto JSON sin texto fuera del JSON.`;
 
   const userPrompt = `=== DATOS REALES DE REFERENCIA DEL SITIO WEB ===
 - URL: "${context.url}"
 - Nombre preliminar detectado: "${entityName}"
 - Título original de la página: "${context.rawPageTitle || entityName}"
 - Ubicación: "${locationText || "No informada"}"
+- Dirección preliminar detectada: "${context.address || "No informada"}"
 - Resumen y párrafos de la web:
-"${(context.metaDescription || context.paragraphs?.slice(0, 4).join(" ") || context.mainText?.slice(0, 1000) || "").slice(0, 1200)}"
+"${(context.metaDescription || context.paragraphs?.slice(0, 5).join(" ") || context.mainText?.slice(0, 1200) || "").slice(0, 1500)}"
 
 === DIRECTIVA EDITORIAL DEL ADMINISTRADOR (SI APLICA) ===
 "${prompt || `Describir con precisión factual y profesional a ${entityName} y su alcance real.`}"${variationDirective}
 
-GENERA EL OBJETO JSON IDENTIFICANDO EL NOMBRE OFICIAL DEL OFERENTE Y SU DESCRIPCIÓN FACTUAL.`;
+GENERA EL OBJETO JSON IDENTIFICANDO EL NOMBRE OFICIAL COMPLETO DEL OFERENTE, SU DIRECCIÓN VIGENTE Y SU DESCRIPCIÓN FACTUAL.`;
 
   console.log(`\n[AI-AGENT-DEBUG: ProviderInfoAgent]`);
   console.log(`1. Admin Prompt: "${prompt || "(Sin prompt específico)"}"`);
@@ -963,6 +976,15 @@ GENERA EL OBJETO JSON IDENTIFICANDO EL NOMBRE OFICIAL DEL OFERENTE Y SU DESCRIPC
 
     const detectedPubName = cleanTitleString(
       String(parsed?.nombreOferente || parsed?.nombre || parsed?.oferente || "").trim()
+    );
+    const detectedAddr = cleanTitleString(
+      String(parsed?.direccionVigente || parsed?.direccion || "").trim()
+    );
+    const detectedCityVal = cleanTitleString(
+      String(parsed?.ciudad || "").trim()
+    );
+    const detectedCountryVal = cleanTitleString(
+      String(parsed?.pais || "").trim()
     );
 
     if (!pInfo) {
@@ -1000,6 +1022,9 @@ GENERA EL OBJETO JSON IDENTIFICANDO EL NOMBRE OFICIAL DEL OFERENTE Y SU DESCRIPC
         providerInfo: pInfo,
         providerInfoI18n: { es: pInfo, en: pEn || pInfo, pt: pPt || pInfo, it: pIt || pInfo },
         detectedPublisherName: detectedPubName || undefined,
+        detectedAddress: detectedAddr || undefined,
+        detectedCity: detectedCityVal || undefined,
+        detectedCountry: detectedCountryVal || undefined,
       },
       estado: "ok",
       evidencias: parsed?.evidencias || [entityName],
