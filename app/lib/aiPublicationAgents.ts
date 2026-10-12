@@ -1618,9 +1618,10 @@ export function cleanScrapedHtmlText(html: string): {
 
   // Extract headings h1, h2, h3
   const headings: string[] = [];
-  const hMatches = cleaned.matchAll(/<h[1-3]\b[^>]*>([\s\S]*?)<\/h[1-3]>/gi);
-  for (const match of hMatches) {
-    const text = decodeEntities(match[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim());
+  const hRegex = /<h[1-3]\b[^>]*>([\s\S]*?)<\/h[1-3]>/gi;
+  let hMatch: RegExpExecArray | null;
+  while ((hMatch = hRegex.exec(cleaned)) !== null) {
+    const text = decodeEntities(hMatch[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim());
     if (text.length > 3 && text.length < 120 && !/cookies|men[uú]|login|iniciar|buscar|search/i.test(text)) {
       headings.push(text);
     }
@@ -1628,9 +1629,10 @@ export function cleanScrapedHtmlText(html: string): {
 
   // Extract paragraphs
   const paragraphs: string[] = [];
-  const pMatches = cleaned.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/gi);
-  for (const match of pMatches) {
-    const text = decodeEntities(match[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim());
+  const pRegex = /<p\b[^>]*>([\s\S]*?)<\/p>/gi;
+  let pMatch: RegExpExecArray | null;
+  while ((pMatch = pRegex.exec(cleaned)) !== null) {
+    const text = decodeEntities(pMatch[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim());
     if (text.length > 25 && !/cookies|pol[ií]tica de privacidad|todos los derechos reservados|copyright/i.test(text)) {
       paragraphs.push(text);
     }
