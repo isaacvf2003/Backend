@@ -5492,18 +5492,11 @@ async function processUrlWithAI(
   let taxonomyRes: any;
 
   try {
-    const agentsPromise = Promise.all([
+    [titleAgentRes, descAgentRes, providerInfoRes, taxonomyRes] = await Promise.all([
       runTitleAgent(cleanContext, customTitlePrompt || customAdminPrompt),
       runDescriptionAgent(cleanContext, customDescriptionPrompt || customAdminPrompt),
       runProviderInfoAgent(cleanContext),
       runTaxonomyAgent(cleanContext, taxonomies),
-    ]);
-    const timeoutPromise = new Promise<any>((_, reject) =>
-      setTimeout(() => reject(new Error("AI_AGENT_TIMEOUT")), 5500)
-    );
-    [titleAgentRes, descAgentRes, providerInfoRes, taxonomyRes] = await Promise.race([
-      agentsPromise,
-      timeoutPromise,
     ]);
   } catch (agentErr: any) {
     console.warn(`[AI Scraper] AI agent execution failed for ${url}, falling back to grounded extraction:`, agentErr?.message);
@@ -5772,13 +5765,10 @@ export async function POST(req: Request) {
     const targetUrls = urls.slice(0, 10);
     const providersUsed = new Set<string>();
 
-    // Process up to 10 URLs concurrently in mini-batches of 2 with error isolation and strict time-guard per URL
+    // Process up to 10 URLs concurrently in mini-batches of 2 with error isolation per URL
     const batchResults = await processBatchWithConcurrency(targetUrls, 2, async (url) => {
       try {
-        const urlTimeoutPromise = new Promise<any>((_, reject) =>
-          setTimeout(() => reject(new Error("URL_PROCESS_TIMEOUT")), 8200)
-        );
-        const processPromise = processUrlWithAI(
+        const { publication, providerUsed } = await processUrlWithAI(
           url,
           taxonomies,
           effectiveProvider,
@@ -5790,7 +5780,6 @@ export async function POST(req: Request) {
           customDescriptionPrompt,
           includeScoreScout
         );
-        const { publication, providerUsed } = await Promise.race([processPromise, urlTimeoutPromise]);
         if (providerUsed) providersUsed.add(providerUsed);
         return publication;
       } catch (err: any) {
