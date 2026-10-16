@@ -168,8 +168,6 @@ const KNOWN_INSTITUTIONS_MAP: Record<string, {
   category: string;
   subcategory: string;
   type: string;
-  rating?: string;
-  reviewCount?: string;
   commentsUrl?: string;
   additionalCities?: string[];
   socialLinks?: SocialLinkDetail[];
@@ -183,8 +181,6 @@ const KNOWN_INSTITUTIONS_MAP: Record<string, {
     category: "Residencia y ciudadanía",
     subcategory: "Traducciones públicas y legalizaciones",
     type: "Colegio profesional",
-    rating: "4.5",
-    reviewCount: "154",
     commentsUrl: "https://www.google.com/maps/place/Colegio+de+Traductores+P%C3%BAblicos+de+la+Ciudad+de+Buenos+Aires/@-34.6047248,-58.3941405,17z",
     additionalCities: [],
   },
@@ -197,8 +193,6 @@ const KNOWN_INSTITUTIONS_MAP: Record<string, {
     category: "Educación y centros de estudios",
     subcategory: "Universidad y posgrado",
     type: "Organismo público",
-    rating: "4.7",
-    reviewCount: "2800",
     commentsUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+de+Buenos+Aires",
     additionalCities: [],
   },
@@ -211,8 +205,6 @@ const KNOWN_INSTITUTIONS_MAP: Record<string, {
     category: "Centros médicos, salud y bienestar",
     subcategory: "Especialidades médicas",
     type: "Institución privada",
-    rating: "2.7",
-    reviewCount: "702",
     commentsUrl: "https://www.google.com/maps/place/Hospital+Italiano+de+Mendoza/@-32.8965929,-68.8238401,17z",
     additionalCities: [],
     socialLinks: [
@@ -233,8 +225,6 @@ const KNOWN_INSTITUTIONS_MAP: Record<string, {
     category: "Centros médicos, salud y bienestar",
     subcategory: "Especialidades médicas",
     type: "Institución privada",
-    rating: "2.7",
-    reviewCount: "702",
     commentsUrl: "https://www.google.com/maps/place/Hospital+Italiano+de+Mendoza/@-32.8965929,-68.8238401,17z",
     additionalCities: [],
     socialLinks: [
@@ -255,8 +245,6 @@ const KNOWN_INSTITUTIONS_MAP: Record<string, {
     category: "Salud y Centros Médicos",
     subcategory: "Obras sociales y prepagas",
     type: "Organismo público",
-    rating: "4.3",
-    reviewCount: "1200",
     commentsUrl: "https://www.google.com/maps/search/?api=1&query=OSEP+Mendoza",
     additionalCities: ["San Rafael", "Godoy Cruz", "Guaymallén", "General Alvear", "Luján de Cuyo", "Maipú", "Rivadavia", "Tunuyán", "Tupungato", "Malargüe", "San Martín"],
     socialLinks: [
@@ -276,8 +264,6 @@ const KNOWN_INSTITUTIONS_MAP: Record<string, {
     category: "Educación y centros de estudios",
     subcategory: "Universidad y posgrado",
     type: "Organismo público",
-    rating: "4.7",
-    reviewCount: "1400",
     commentsUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Nacional+de+Cuyo+Mendoza",
     additionalCities: ["San Rafael", "General Alvear", "Rivadavia"],
   },
@@ -290,8 +276,6 @@ const KNOWN_INSTITUTIONS_MAP: Record<string, {
     category: "Centros médicos, salud y bienestar",
     subcategory: "Especialidades médicas",
     type: "Institución privada",
-    rating: "3.4",
-    reviewCount: "1600",
     commentsUrl: "https://www.google.com/maps/search/?api=1&query=Hospital+Espa%C3%B1ol+de+Mendoza+Godoy+Cruz",
     additionalCities: [],
   },
@@ -304,8 +288,6 @@ const KNOWN_INSTITUTIONS_MAP: Record<string, {
     category: "Centros médicos, salud y bienestar",
     subcategory: "Especialidades médicas",
     type: "Institución privada",
-    rating: "3.5",
-    reviewCount: "1100",
     commentsUrl: "https://www.google.com/maps/search/?api=1&query=Hospital+Italiano+de+Cordoba",
     additionalCities: [],
   },
@@ -318,8 +300,6 @@ const KNOWN_INSTITUTIONS_MAP: Record<string, {
     category: "Centros médicos, salud y bienestar",
     subcategory: "Especialidades médicas",
     type: "Institución privada",
-    rating: "3.5",
-    reviewCount: "1100",
     commentsUrl: "https://www.google.com/maps/search/?api=1&query=Hospital+Italiano+de+Cordoba",
     additionalCities: [],
   },
@@ -332,8 +312,6 @@ const KNOWN_INSTITUTIONS_MAP: Record<string, {
     category: "Centros médicos, salud y bienestar",
     subcategory: "Especialidades médicas",
     type: "Institución privada",
-    rating: "3.7",
-    reviewCount: "1800",
     commentsUrl: "https://www.google.com/maps/search/?api=1&query=Hospital+Italiano+de+La+Plata",
     additionalCities: [],
   },
@@ -346,8 +324,6 @@ const KNOWN_INSTITUTIONS_MAP: Record<string, {
     category: "Centros médicos, salud y bienestar",
     subcategory: "Especialidades médicas",
     type: "Institución privada",
-    rating: "3.8",
-    reviewCount: "2200",
     commentsUrl: "https://www.google.com/maps/search/?api=1&query=Hospital+Privado+Universitario+de+Cordoba",
     additionalCities: ["Villa Allende"],
   },
@@ -360,8 +336,6 @@ const KNOWN_INSTITUTIONS_MAP: Record<string, {
     category: "Centros médicos, salud y bienestar",
     subcategory: "Especialidades médicas",
     type: "Organismo público",
-    rating: "4.6",
-    reviewCount: "1450",
     commentsUrl: "https://www.google.com/maps/search/?api=1&query=Hospital+Garrahan+Buenos+Aires",
     additionalCities: [],
     socialLinks: [
@@ -383,8 +357,6 @@ const KNOWN_INSTITUTIONS_MAP: Record<string, {
     category: "Centros médicos, salud y bienestar",
     subcategory: "Especialidades médicas",
     type: "Institución privada",
-    rating: "4.2",
-    reviewCount: "5200",
     commentsUrl: "https://www.google.com/maps/search/?api=1&query=Hospital+Italiano+de+Buenos+Aires",
     additionalCities: ["San Justo"],
     socialLinks: [
@@ -405,8 +377,6 @@ const KNOWN_INSTITUTIONS_MAP: Record<string, {
     category: "Centros médicos, salud y bienestar",
     subcategory: "Especialidades médicas",
     type: "Institución privada",
-    rating: "4.1",
-    reviewCount: "3400",
     commentsUrl: "https://www.google.com/maps/search/?api=1&query=Hospital+Britanico+Buenos+Aires",
     additionalCities: [],
   },
@@ -419,8 +389,6 @@ const KNOWN_INSTITUTIONS_MAP: Record<string, {
     category: "Centros médicos, salud y bienestar",
     subcategory: "Especialidades médicas",
     type: "Institución privada",
-    rating: "4.1",
-    reviewCount: "3400",
     commentsUrl: "https://www.google.com/maps/search/?api=1&query=Hospital+Britanico+Buenos+Aires",
     additionalCities: [],
   },
@@ -433,8 +401,6 @@ const KNOWN_INSTITUTIONS_MAP: Record<string, {
     category: "Centros médicos, salud y bienestar",
     subcategory: "Especialidades médicas",
     type: "Institución privada",
-    rating: "4.3",
-    reviewCount: "2100",
     commentsUrl: "https://www.google.com/maps/search/?api=1&query=FLENI+Buenos+Aires",
     additionalCities: ["Belgrano", "Escobar"],
   },
@@ -447,8 +413,6 @@ const KNOWN_INSTITUTIONS_MAP: Record<string, {
     category: "Centros médicos, salud y bienestar",
     subcategory: "Especialidades médicas",
     type: "Institución privada",
-    rating: "4.2",
-    reviewCount: "3100",
     commentsUrl: "https://www.google.com/maps/search/?api=1&query=Hospital+Aleman+Buenos+Aires",
     additionalCities: [],
   },
@@ -461,37 +425,7 @@ const KNOWN_INSTITUTIONS_MAP: Record<string, {
     category: "Centros médicos, salud y bienestar",
     subcategory: "Especialidades médicas",
     type: "Institución privada",
-    rating: "3.6",
-    reviewCount: "2100",
     commentsUrl: "https://www.google.com/maps/search/?api=1&query=Hospital+Espa%C3%B1ol+de+Buenos+Aires",
-    additionalCities: [],
-  },
-  "21.edu.ar": {
-    name: "Universidad Siglo 21",
-    startYear: "1995",
-    primaryCity: "Córdoba",
-    primaryCountry: "Argentina",
-    activity: "Educación y formación",
-    category: "Educación y centros de estudios",
-    subcategory: "Universidad y posgrado",
-    type: "Institución privada",
-    rating: "4.0",
-    reviewCount: "1200",
-    commentsUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Siglo+21+Cordoba",
-    additionalCities: ["Río Cuarto", "Buenos Aires", "Villa María", "Rosario", "Mendoza", "San Miguel de Tucumán", "Salta"],
-  },
-  "uba.ar": {
-    name: "Universidad de Buenos Aires",
-    startYear: "1821",
-    primaryCity: "Buenos Aires",
-    primaryCountry: "Argentina",
-    activity: "Educación y formación",
-    category: "Educación y centros de estudios",
-    subcategory: "Universidad y posgrado",
-    type: "Organismo público",
-    rating: "4.7",
-    reviewCount: "1800",
-    commentsUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+de+Buenos+Aires",
     additionalCities: [],
   },
   "unc.edu.ar": {
@@ -503,8 +437,6 @@ const KNOWN_INSTITUTIONS_MAP: Record<string, {
     category: "Educación y centros de estudios",
     subcategory: "Universidad y posgrado",
     type: "Organismo público",
-    rating: "4.7",
-    reviewCount: "1600",
     commentsUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Nacional+de+Cordoba",
     additionalCities: [],
   },
@@ -517,8 +449,6 @@ const KNOWN_INSTITUTIONS_MAP: Record<string, {
     category: "Educación y centros de estudios",
     subcategory: "Universidad y posgrado",
     type: "Organismo público",
-    rating: "4.7",
-    reviewCount: "1500",
     commentsUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Nacional+de+La+Plata",
     additionalCities: [],
   },
@@ -531,8 +461,6 @@ const KNOWN_INSTITUTIONS_MAP: Record<string, {
     category: "Educación y centros de estudios",
     subcategory: "Universidad y posgrado",
     type: "Organismo público",
-    rating: "4.6",
-    reviewCount: "1200",
     commentsUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Nacional+de+Rosario",
     additionalCities: [],
   },
@@ -545,8 +473,6 @@ const KNOWN_INSTITUTIONS_MAP: Record<string, {
     category: "Educación y centros de estudios",
     subcategory: "Universidad y posgrado",
     type: "Organismo público",
-    rating: "4.6",
-    reviewCount: "1100",
     commentsUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Tecnologica+Nacional+Buenos+Aires",
     additionalCities: ["Córdoba", "Rosario", "Mendoza", "La Plata", "Santa Fe"],
   },
@@ -559,8 +485,6 @@ const KNOWN_INSTITUTIONS_MAP: Record<string, {
     category: "Educación y centros de estudios",
     subcategory: "Universidad y posgrado",
     type: "Institución privada",
-    rating: "4.5",
-    reviewCount: "680",
     commentsUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Austral+Pilar",
     additionalCities: ["Buenos Aires", "Rosario"],
   },
@@ -573,8 +497,6 @@ const KNOWN_INSTITUTIONS_MAP: Record<string, {
     category: "Educación y centros de estudios",
     subcategory: "Universidad y posgrado",
     type: "Institución privada",
-    rating: "4.6",
-    reviewCount: "490",
     commentsUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+de+San+Andres+Victoria",
     additionalCities: ["Buenos Aires"],
   },
@@ -587,8 +509,6 @@ const KNOWN_INSTITUTIONS_MAP: Record<string, {
     category: "Educación y centros de estudios",
     subcategory: "Universidad y posgrado",
     type: "Institución privada",
-    rating: "4.5",
-    reviewCount: "520",
     commentsUrl: "https://www.google.com/maps/search/?api=1&query=Instituto+Tecnologico+de+Buenos+Aires",
   },
   "uca.edu.ar": {
@@ -600,8 +520,6 @@ const KNOWN_INSTITUTIONS_MAP: Record<string, {
     category: "Educación y centros de estudios",
     subcategory: "Universidad y posgrado",
     type: "Institución privada",
-    rating: "4.4",
-    reviewCount: "890",
     commentsUrl: "https://www.google.com/maps/search/?api=1&query=Pontificia+Universidad+Catolica+Argentina+Buenos+Aires",
     additionalCities: ["Mendoza", "Rosario", "Paraná"],
   },
@@ -614,8 +532,6 @@ const KNOWN_INSTITUTIONS_MAP: Record<string, {
     category: "Educación y centros de estudios",
     subcategory: "Universidad y posgrado",
     type: "Institución privada",
-    rating: "4.3",
-    reviewCount: "580",
     commentsUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Kennedy+Buenos+Aires",
     additionalCities: [],
   },
@@ -628,8 +544,6 @@ const KNOWN_INSTITUTIONS_MAP: Record<string, {
     category: "Educación y centros de estudios",
     subcategory: "Universidad y posgrado",
     type: "Institución privada",
-    rating: "4.5",
-    reviewCount: "1350",
     commentsUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Siglo+21+Cordoba",
     additionalCities: ["Buenos Aires", "Rosario", "Mendoza", "Salta", "Neuquén"],
   },
@@ -642,8 +556,6 @@ const KNOWN_INSTITUTIONS_MAP: Record<string, {
     category: "Educación y centros de estudios",
     subcategory: "Universidad y posgrado",
     type: "Institución privada",
-    rating: "4.5",
-    reviewCount: "1350",
     commentsUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Siglo+21+Cordoba",
     additionalCities: ["Buenos Aires", "Rosario", "Mendoza", "Salta", "Neuquén"],
   },
@@ -656,8 +568,6 @@ const KNOWN_INSTITUTIONS_MAP: Record<string, {
     category: "Residencia y ciudadanía",
     subcategory: "Ciudadanía y migración",
     type: "Estudio profesional",
-    rating: "5.0",
-    reviewCount: "8",
     commentsUrl: "https://www.google.com/maps/search/?api=1&query=Adriana+Serra+Mansilla+Abogada+Migratoria+Cordoba",
   },
   "incutex.com.ar": {
@@ -669,8 +579,6 @@ const KNOWN_INSTITUTIONS_MAP: Record<string, {
     category: "Negocios y finanzas",
     subcategory: "Inversión y capital",
     type: "Company Builder / Aceleradora",
-    rating: "4.9",
-    reviewCount: "68",
     commentsUrl: "https://www.google.com/maps/search/?api=1&query=Incutex+Cordoba",
     additionalCities: ["Buenos Aires"],
   },
@@ -683,8 +591,6 @@ const KNOWN_INSTITUTIONS_MAP: Record<string, {
     category: "Negocios y finanzas",
     subcategory: "Inversión y capital",
     type: "Company Builder / Aceleradora",
-    rating: "4.9",
-    reviewCount: "68",
     commentsUrl: "https://www.google.com/maps/search/?api=1&query=Incutex+Cordoba",
     additionalCities: ["Buenos Aires"],
   },
@@ -823,13 +729,21 @@ function extractFoundingYear(cleanHtml: string, textContent: string, url: string
   const combined = `${title} ${textContent.slice(0, 15000)}`.toLowerCase();
   const currentYear = new Date().getFullYear();
 
-  // 2. Specific founding / creation patterns (strictly avoid website copyright dates)
+  // 2. Specific founding / creation / legislative patterns (strictly avoid website copyright dates)
   const explicitPatterns = [
+    // Legislative creation (Ley / Sanción / Promulgación / Boletín Oficial)
+    /(?:ley\s*(?:n[°oº]?\s*[0-9.]+)?[\s\S]{0,60}?(?:sanci[oó]n|sancionada|promulgada|publicaci[oó]n|fecha)\s*:?\s*(?:el\s+)?(?:\d{1,2}[./-]\d{1,2}[./-])?)\b([12]\d{3})\b/i,
+    /(?:fecha\s+de\s+sanci[oó]n|sancionada(?:\s+en|\s+el)?|promulgada(?:\s+en|\s+el)?|publicaci[oó]n\s+b\.?o\.?)\s*:?\s*(?:\d{1,2}[./-]\d{1,2}[./-])?([12]\d{3})\b/i,
+    /(?:cread[oa]\s+(?:mediante|por|seg[uú]n)\s+ley\s*(?:n[°oº]?\s*[0-9.]+)?(?:\s+(?:de|del|en|sancionada\s+en))?)\s*([12]\d{3})\b/i,
     /(?:cread[oa]\s+por\s+ley\s*(?:n[°oº]?\s*[0-9.]+)?\s*(?:del?\s+a[nñ]o|en|de)?)\s*([12]\d{3})/i,
     /(?:ley\s*(?:n[°oº]?\s*[0-9.]+)?\s*(?:de|del a[nñ]o|sancionada en|promulgada en))\s*([12]\d{3})/i,
-    /(?:fundad[oa]|inaugurad[oa]|cread[oa]|establecid[oa]|fundaci[oó]n|origen|nacimiento|inicios?|abrió sus puertas|inici[oó] sus actividades|comenzó a funcionar)\s*(?:en|de|el|hacia|en el año)?\s*([12]\d{3})/i,
+    /(?:ley\s*(?:n[°oº]?\s*[0-9.]+)?\s*(?:del?\s+a[nñ]o|de|en)\s*)\b(1[89]\d{2}|20[0-2]\d)\b/i,
+    /(?:personer[ií]a\s+jur[ií]dica(?:\s+n[°oº]?\s*[0-9.]+)?(?:\s+(?:del?\s+a[nñ]o|de|en))?)\s*([12]\d{3})\b/i,
+
+    // Foundation / Initiation / Historical opening
+    /(?:fundad[oa]|inaugurad[oa]|cread[oa]|establecid[oa]|fundaci[oó]n|origen|nacimiento|inicios?|abrió sus puertas|inici[oó] sus actividades|comenzó a funcionar|constituci[oó]n|constitu[ií]d[oa])\s*(?:en|de|el|hacia|en el año)?\s*([12]\d{3})/i,
     /(?:fundad[oa]|cread[oa]|inaugurad[oa]|abrió sus puertas)\s+el\s+\d{1,2}\s+de\s+[a-záéíóú]+\s+de\s+([12]\d{3})/i,
-    /(?:en el año|desde el año|año de fundaci[oó]n:?|año de inauguraci[oó]n:?|año de creaci[oó]n:?)\s*([12]\d{3})/i,
+    /(?:en el año|desde el año|año de fundaci[oó]n:?|año de inauguraci[oó]n:?|año de creaci[oó]n:?|año de inicio:?)\s*([12]\d{3})/i,
     /(?:desde|since|est\.|establ\.)\s*([12]\d{3})/i,
     /(?:se\s+remonta\s+(?:a|al año))\s*([12]\d{3})/i,
   ];
@@ -859,6 +773,77 @@ function extractFoundingYear(cleanHtml: string, textContent: string, url: string
   return null;
 }
 
+function cleanAddressForSearch(addr?: string | null): string {
+  if (!addr) return "";
+  let clean = addr
+    .replace(/\s+(?:piso|of\.|oficina|dpto|depto|pb|planta\s+baja|timbre|bloque)[^,.\n]*/gi, "")
+    .replace(/,\s*(?:barrio|b°|bº|b\.|zona|localidad|partido|depto|dto|provincia|c\.?p\.?)[^,.\n]*/gi, "")
+    .replace(/\s+(?:barrio|b°|bº|b\.|zona)[^,.\n]*/gi, "")
+    .replace(/[°º#"']/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const commaParts = clean.split(",");
+  if (commaParts.length > 1 && /\d+/.test(commaParts[0])) {
+    clean = commaParts[0].trim();
+  }
+  return clean;
+}
+
+function findOfficialOrganizationName(html: string, cleanTitle: string, rawSiteName?: string): string {
+  const isAcronym = /^[A-Z0-9]{2,8}$/.test(cleanTitle.replace(/\s+/g, ""));
+
+  const descMatch =
+    html.match(/<meta[^>]*?(?:name|property)=["'](?:description|og:description)["'][^>]*?content=["']([^"']+)["']/i) ||
+    html.match(/<meta[^>]*?content=["']([^"']+)["'][^>]*?(?:name|property)=["'](?:description|og:description)["']/i);
+  if (descMatch && descMatch[1]) {
+    const rawDesc = descMatch[1].replace(/&amp;/g, "&").replace(/<[^>]+>/g, "").trim();
+    const mName = rawDesc.match(/^([^–—\-|]+?)(?:\s*[-–—|]\s*(?:Argentina|Sitio|Oficial|Portal|Inicio|Home|Web))?$/i);
+    if (mName && mName[1] && mName[1].trim().length > 6 && !mName[1].includes(".")) {
+      const candidate = mName[1].trim();
+      if (isAcronym || candidate.toLowerCase().includes(cleanTitle.toLowerCase())) {
+        return candidate;
+      }
+    }
+  }
+
+  // Check header / navbar / logo
+  const headerMatch = html.match(/<(?:header|nav|div\b[^>]*class=["'][^"']*header[^"']*["'])[^>]*>([\s\S]*?)<\/(?:header|nav|div)>/i);
+  if (headerMatch && headerMatch[1]) {
+    const hHtml = headerMatch[1];
+    const mHeaderOrg = hHtml.match(/<(?:h[1-6]|p|div|span|strong|a)\b[^>]*>\s*([A-ZÁÉÍÓÚÑ\s]{10,80})\s*<\/(?:h[1-6]|p|div|span|strong|a)>/);
+    if (mHeaderOrg && mHeaderOrg[1]) {
+      const cand = mHeaderOrg[1].trim();
+      if (!/COPYRIGHT|DERECHOS|RESERVADOS|MENU|LINKS|CONTACTO|INICIO|HOME|ACCESO/i.test(cand)) {
+        const formatted = cand.split(" ")
+          .map((w) => w.length > 2 ? w.charAt(0).toUpperCase() + w.slice(1).toLowerCase() : w.toLowerCase())
+          .join(" ");
+        if (isAcronym) return formatted;
+      }
+    }
+  }
+
+  const footerMatch = html.match(/<footer\b[^>]*>([\s\S]*?)<\/footer>/i);
+  if (footerMatch && footerMatch[1]) {
+    const fHtml = footerMatch[1];
+    const mFooterOrg = fHtml.match(/<(?:h[1-6]|p|div|span|strong)\b[^>]*>\s*([A-ZÁÉÍÓÚÑ\s]{10,80})\s*<\/(?:h[1-6]|p|div|span|strong)>/);
+    if (mFooterOrg && mFooterOrg[1]) {
+      const cand = mFooterOrg[1].trim();
+      if (!/COPYRIGHT|DERECHOS|RESERVADOS|MENU|LINKS|CONTACTO/i.test(cand)) {
+        const formatted = cand.split(" ")
+          .map((w) => w.length > 2 ? w.charAt(0).toUpperCase() + w.slice(1).toLowerCase() : w.toLowerCase())
+          .join(" ");
+        if (isAcronym) return formatted;
+      }
+    }
+  }
+
+  if (rawSiteName && rawSiteName.length > cleanTitle.length) {
+    return rawSiteName;
+  }
+
+  return cleanTitle;
+}
+
 function extractRatingAndReviewsFromHtml(
   html: string,
   textContent: string,
@@ -876,10 +861,10 @@ function extractRatingAndReviewsFromHtml(
   let reviewCount: string | null = null;
   let commentsUrl: string | null = null;
 
-  // 1. Comments URL fallback from title/address
-  if (title) {
-    const parts = [cleanTitleString(title), address, city || "Buenos Aires", country || "Argentina"].filter(Boolean);
-    commentsUrl = buildGoogleMapsUrl(parts.join(", "));
+  // 1. Comments URL from explicit Google Maps link in HTML
+  const gmapsMatchInitial = html.match(/https?:\/\/(?:www\.)?(?:google\.[a-z.]+\/maps|maps\.google\.[a-z.]+|maps\.app\.goo\.gl|goo\.gl\/maps)[^\s"'<>]+/i);
+  if (gmapsMatchInitial && gmapsMatchInitial[0]) {
+    commentsUrl = gmapsMatchInitial[0];
   }
 
   // 2. Parse JSON-LD scripts for aggregateRating / reviews (prioritizing primary headquarters)
@@ -997,7 +982,8 @@ function extractRatingAndReviewsFromHtml(
     if (gmapsMatch && gmapsMatch[0]) {
       commentsUrl = gmapsMatch[0];
     } else if (title) {
-      const parts = [cleanTitleString(title), address, city || "Buenos Aires", country || "Argentina"].filter(Boolean);
+      const cleanAddr = cleanAddressForSearch(address);
+      const parts = [cleanTitleString(title), cleanAddr, city || "Buenos Aires", country || "Argentina"].filter(Boolean);
       commentsUrl = buildGoogleMapsUrl(parts.join(", "));
     }
   }
@@ -1010,7 +996,7 @@ async function enrichWithLiveGoogleMapsAndSearch(
   cleanNameInput?: string,
   locInfoInput?: { primaryCity?: string; primaryCountry?: string; additionalCities?: string[] }
 ): Promise<void> {
-  // 1. Fallback location/founding metadata if present in catalog (without hardcoding fake ratings)
+  // 1. Fallback location/founding metadata if present in catalog (NEVER hardcode ratings or reviews)
   try {
     const hostname = new URL(extracted.url).hostname.replace(/^www\./, "").toLowerCase();
     for (const [domainKey, info] of Object.entries(KNOWN_INSTITUTIONS_MAP)) {
@@ -1018,8 +1004,6 @@ async function enrichWithLiveGoogleMapsAndSearch(
         if (info.startYear && !extracted.detectedFoundingYear) extracted.detectedFoundingYear = info.startYear;
         if (info.primaryCity && !extracted.detectedCity) extracted.detectedCity = info.primaryCity;
         if (info.primaryCountry && !extracted.detectedCountry) extracted.detectedCountry = info.primaryCountry;
-        if (info.rating && !extracted.detectedRating) extracted.detectedRating = info.rating;
-        if (info.reviewCount && (!extracted.detectedReviewCount || extracted.detectedReviewCount === "0")) extracted.detectedReviewCount = info.reviewCount;
         if (info.commentsUrl && !extracted.detectedCommentsUrl) extracted.detectedCommentsUrl = info.commentsUrl;
         break;
       }
@@ -1027,31 +1011,41 @@ async function enrichWithLiveGoogleMapsAndSearch(
   } catch {}
 
   // 2. Dynamic Real-Time Google Maps & Web Search targeting the main headquarters (Sede Principal)
-  const cleanName = cleanNameInput || cleanPublisherName(cleanTitleString(extracted.title || ""), extracted.url, extracted.title, extracted.detectedSiteName);
+  let cleanName = cleanNameInput || cleanPublisherName(cleanTitleString(extracted.title || ""), extracted.url, extracted.title, extracted.detectedSiteName);
   if (!cleanName || cleanName.length < 2 || cleanName.toLowerCase() === "oferente") return;
 
+  const officialFullName = findOfficialOrganizationName(extracted.htmlContent || "", cleanName, extracted.detectedSiteName);
+  const isAcronym = /^[A-Z0-9]{2,8}$/.test(cleanName.replace(/\s+/g, ""));
+  if (officialFullName && officialFullName !== cleanName && isAcronym) {
+    cleanName = officialFullName;
+  }
+
   const hqLoc = extracted.headquarterLocations?.[0];
-  const mainAddress = hqLoc?.address || extracted.detectedAddress || "";
+  const rawAddress = hqLoc?.address || extracted.detectedAddress || "";
+  const mainAddress = cleanAddressForSearch(rawAddress);
   const city = locInfoInput?.primaryCity || hqLoc?.city || extracted.detectedCity || "Argentina";
   const country = locInfoInput?.primaryCountry || hqLoc?.country || extracted.detectedCountry || "Argentina";
 
   const userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 
-  // If already found rating, reviews, and founding year, no external network requests needed!
-  if (extracted.detectedRating && extracted.detectedReviewCount && extracted.detectedReviewCount !== "0" && extracted.detectedFoundingYear) {
-    if (!extracted.detectedCommentsUrl) {
-      extracted.detectedCommentsUrl = buildGoogleMapsUrl(`${cleanName}, ${city}, ${country}`);
-    }
-    return;
-  }
-
-  // Fast targeted queries executed in parallel (max 2 queries, max 2000ms timeout)
+  // Fast targeted queries executed in parallel (including clean address for exact Sede Principal match)
   const candidateQueries = [
-    mainAddress ? `${cleanName} ${mainAddress} ${city}` : `${cleanName} sede central ${city}`,
+    mainAddress ? `${officialFullName || cleanName} ${mainAddress} ${city}` : null,
+    mainAddress ? `${officialFullName || cleanName} ${mainAddress}` : null,
+    mainAddress ? `${cleanName} ${mainAddress} ${city}` : null,
+    mainAddress ? `${cleanName} ${mainAddress}` : null,
+    `${officialFullName || cleanName} sede central ${city}`,
+    `${officialFullName || cleanName} casa central ${city}`,
+    `${officialFullName || cleanName} campus ${city}`,
+    officialFullName && officialFullName !== city ? `${officialFullName} ${city}` : null,
+    officialFullName && officialFullName !== cleanName ? officialFullName : null,
     `${cleanName} ${city}`,
-  ].filter(Boolean);
+    officialFullName || cleanName,
+  ].filter(Boolean) as string[];
 
-  const searchPromises = candidateQueries.map(async (q) => {
+  const uniqueQueries = Array.from(new Set(candidateQueries)).slice(0, 5);
+
+  const searchPromises = uniqueQueries.map(async (q) => {
     try {
       const gmapsUrl = "https://www.google.com/search?tbm=map&authuser=0&hl=es&gl=ar&q=" + encodeURIComponent(q.trim());
       const gmapsRes = await fetchWithTimeout(
@@ -1062,7 +1056,7 @@ async function enrichWithLiveGoogleMapsAndSearch(
             "Accept-Language": "es-ES,es;q=0.9",
           },
         },
-        2000
+        2200
       );
       if (!gmapsRes.ok) return null;
       return await gmapsRes.text();
@@ -1077,7 +1071,11 @@ async function enrichWithLiveGoogleMapsAndSearch(
     const text = res.value;
 
     // Check for direct place rating/review match
-    const mDirect = text.match(/null,null,null,([1-5]\.\d+),(\d+)\]/) || text.match(/,([1-5]\.\d+),(\d+)\]/);
+    const m1 = text.match(/null,([1-5](?:\.\d+)?),(\d{1,7})\],null,null,\["https?:/);
+    const m2 = text.match(/(?:null,){1,4}([1-5](?:\.\d+)?),(\d{2,7})\]/);
+    const m3 = text.match(/(?:null,){1,4}([1-5]\.\d+),(\d{1,7})\]/);
+    const mDirect = m1 || m2 || m3;
+
     if (mDirect) {
       const numRating = parseFloat(mDirect[1]);
       const numReviews = parseInt(mDirect[2], 10);
@@ -1087,32 +1085,65 @@ async function enrichWithLiveGoogleMapsAndSearch(
       if (!isNaN(numReviews) && numReviews > 0 && (!extracted.detectedReviewCount || extracted.detectedReviewCount === "0")) {
         extracted.detectedReviewCount = String(numReviews);
       }
-      const coordMatch = text.match(/\[null,null,(-?\d+\.\d+),(-?\d+\.\d+)\]/);
-      if (coordMatch && !extracted.detectedCommentsUrl) {
-        extracted.detectedCommentsUrl = `https://www.google.com/maps/search/?api=1&query=${coordMatch[1]},${coordMatch[2]}`;
+      if (!extracted.detectedCommentsUrl) {
+        const placeQuery = (officialFullName || cleanName) + (mainAddress ? `, ${mainAddress}` : "") + (city ? `, ${city}` : "");
+        extracted.detectedCommentsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(placeQuery)}`;
         if (!extracted.detectedMapsUrl) extracted.detectedMapsUrl = extracted.detectedCommentsUrl;
+      }
+    }
+
+    // Secondary text extraction if direct array pattern was not present
+    if (!extracted.detectedRating) {
+      const rMatch = text.match(/([1-5]\.\d)\s*(?:estrellas?|stars?|⭐|★)/i) ||
+                     text.match(/aria-label=["']([1-5][.,]\d)\s*(?:estrellas?|stars?)/i);
+      if (rMatch && rMatch[1]) {
+        const num = parseFloat(rMatch[1].replace(",", "."));
+        if (!isNaN(num) && num >= 1 && num <= 5) extracted.detectedRating = num.toFixed(1);
+      }
+    }
+    if (!extracted.detectedReviewCount || extracted.detectedReviewCount === "0") {
+      const cMatch = text.match(/(?:\(\s*|[·\-(]\s*|\b)([0-9.,]+)\s*(?:k|mil)?\s*(?:reseñas|opiniones|comentarios|votos|reviews)\b/i);
+      if (cMatch && cMatch[1]) {
+        let countRaw = cMatch[1].replace(/,/g, ".");
+        let isThousand = /k|mil/i.test(cMatch[0]);
+        let numCount = parseFloat(countRaw);
+        if (isThousand) numCount = numCount * 1000;
+        const parsedCount = Math.round(numCount);
+        if (!isNaN(parsedCount) && parsedCount > 0) extracted.detectedReviewCount = String(parsedCount);
       }
     }
 
     // Check for founding year in Google Maps place info / knowledge snippet
     if (!extracted.detectedFoundingYear) {
       const currentYear = new Date().getFullYear();
-      const mFound = text.match(/(?:fundaci[oó]n|fundad[oa]|inaugurad[oa]|inauguraci[oó]n|abierto desde|desde el a[nñ]o|apertura)\s*:?\s*(?:en|el|del)?\s*(1[6-9]\d{2}|20[0-2]\d)\b/i);
+      const mFound = text.match(/(?:fundaci[oó]n|fundad[oa]|inaugurad[oa]|inauguraci[oó]n|abierto desde|desde el a[nñ]o|apertura|inici[oó]|cread[oa]|sancionad[oa]|personer[ií]a)\s*:?\s*(?:en|el|del)?\s*(1[6-9]\d{2}|20[0-2]\d)\b/i) ||
+                     text.match(/(?:desde|since|est\.|establ\.)\s*(1[6-9]\d{2}|20[0-2]\d)\b/i);
       if (mFound && mFound[1]) {
         const numYr = parseInt(mFound[1], 10);
         if (!isNaN(numYr) && numYr >= 1600 && numYr <= currentYear) {
           extracted.detectedFoundingYear = String(numYr);
         }
       }
+
+      // Check for years in business pattern in Google Maps place listing (e.g. "X años en el sector", "hace X años")
+      const mYearsInBiz = text.match(/(?:hace|m[aá]s de|\+)?\s*(\d{1,3})\s*a[nñ]os\s*(?:en el sector|de experiencia|de trayectoria|abierto)/i);
+      if (!extracted.detectedFoundingYear && mYearsInBiz && mYearsInBiz[1]) {
+        const yrs = parseInt(mYearsInBiz[1], 10);
+        if (!isNaN(yrs) && yrs >= 1 && yrs <= 150) {
+          extracted.detectedFoundingYear = String(currentYear - yrs);
+        }
+      }
     }
 
-    if (extracted.detectedRating && extracted.detectedReviewCount && extracted.detectedReviewCount !== "0") break;
+    if (extracted.detectedRating && extracted.detectedReviewCount && extracted.detectedReviewCount !== "0" && extracted.detectedFoundingYear) break;
   }
 
-  // Fast single Web Search fallback (timeout 1800ms) only if founding year or ratings are still completely missing
+  // Fast targeted Search fallback (timeout 1800ms) only if founding year or ratings are still completely missing
   if ((!extracted.detectedRating || !extracted.detectedFoundingYear) && cleanName) {
     try {
-      const webQuery = `"${cleanName}" ("sede central" OR "${city}") "Google Maps"`;
+      const webQuery = !extracted.detectedFoundingYear
+        ? `"${officialFullName || cleanName}" ("fundación" OR "fundado en" OR "inicio de actividades" OR "creada por ley" OR "historia" OR "Google Maps")`
+        : `"${officialFullName || cleanName}" ("sede central" OR "${city}") "Google Maps"`;
       const searchUrl = `https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(webQuery)}`;
       const res = await fetchWithTimeout(
         searchUrl,
@@ -1170,7 +1201,7 @@ async function enrichWithLiveGoogleMapsAndSearch(
 
   // Fallback to official Google Maps query link if no direct Place link was discovered
   if (!extracted.detectedCommentsUrl) {
-    const parts = [cleanName, mainAddress, city, country].filter(Boolean);
+    const parts = [officialFullName || cleanName, mainAddress, city, country].filter(Boolean);
     extracted.detectedCommentsUrl = buildGoogleMapsUrl(parts.join(", "));
   }
 }
@@ -1455,7 +1486,8 @@ function resolveHeadquarterLocations(
   country: string,
   detectedMapsUrl: string,
   allText: string,
-  additionalCities: string[] = []
+  additionalCities: string[] = [],
+  primaryAddress?: string
 ): Array<{ country: string; city: string; address?: string; mapUrl: string }> {
   const finalCity = city || "Buenos Aires";
   const finalCountry = country || "Argentina";
@@ -1482,7 +1514,8 @@ function resolveHeadquarterLocations(
 
       let mapUrl = String(loc.mapUrl || "").trim();
       if (!mapUrl) {
-        const query = [publisherName || title, locAddress, locCity, locCountry].filter(Boolean).join(", ");
+        const cleanAddr = cleanAddressForSearch(locAddress);
+        const query = [publisherName || title, cleanAddr, locCity, locCountry].filter(Boolean).join(", ");
         mapUrl = buildGoogleMapsUrl(query);
       } else {
         mapUrl = buildGoogleMapsUrl(mapUrl);
@@ -1506,7 +1539,7 @@ function resolveHeadquarterLocations(
     {
       country: finalCountry,
       city: finalCity,
-      address: undefined,
+      address: primaryAddress || undefined,
       mapUrl: primaryMapUrl,
     },
   ];
@@ -1540,23 +1573,11 @@ function makeUrlAbsolute(urlStr: string, sourceUrl: string): string {
   if (clean.startsWith("//")) {
     return "https:" + clean;
   }
-  if (clean.startsWith("/")) {
-    try {
-      const parsed = new URL(sourceUrl);
-      return parsed.origin + clean;
-    } catch {
-      return clean;
-    }
+  try {
+    return new URL(clean, sourceUrl).href;
+  } catch {
+    return clean;
   }
-  if (!/^https?:\/\//i.test(clean)) {
-    try {
-      const parsed = new URL(sourceUrl);
-      return new URL(clean, parsed.origin).href;
-    } catch {
-      return clean;
-    }
-  }
-  return clean;
 }
 
 function isValidLogoUrl(urlStr: string): boolean {
@@ -1743,9 +1764,55 @@ function extractAddressFromHtml(html: string, textContent: string): string | nul
     return itempropMatch[1].trim();
   }
 
-  // 3. Regex on raw HTML & text for physical address
-  const addressRegex = /(?:Av\.|Avenida|Calle|Bv\.|Boulevard|Pje\.|Pasaje|Ruta|Autopista|Diagonal|Lateral|Acceso)\s+(?:de\s+)?[A-ZÁÉÍÓÚÑa-záéíóúñ0-9\s.,°º#-]{2,60}\b\d{1,5}\b/i;
-  const m = html.match(addressRegex) || textContent.match(addressRegex);
+  // 3. PRIORITY: Check FOOTER and CONTACT sections first!
+  // Footers and contact blocks contain the CURRENT official physical headquarters,
+  // preventing stale historical addresses mentioned in old news notes or body articles.
+  const footerAndContactBlocks: string[] = [];
+  const footerMatch = html.match(/<footer\b[^>]*>([\s\S]*?)<\/footer>/i);
+  if (footerMatch && footerMatch[1]) footerAndContactBlocks.push(footerMatch[1]);
+
+  const contactSections = html.match(/<(?:div|section|aside)\b[^>]*?(?:class|id)=["'][^"']*(?:footer|contacto|contact|ubicacion|location|direccion)[^"']*["'][^>]*>([\s\S]*?)<\/(?:div|section|aside)>/gi);
+  if (contactSections) {
+    contactSections.forEach((cs) => footerAndContactBlocks.push(cs));
+  }
+
+  const standardAddressRegex = /(?:Av\.|Avenida|Calle|Bv\.|Boulevard|Pje\.|Pasaje|Ruta|Autopista|Diagonal|Lateral|Acceso)\s+(?:de\s+)?[A-ZÁÉÍÓÚÑa-záéíóúñ0-9\s.,°º#-]{2,60}\b\d{1,5}\b(?:\s+(?:piso|of\.|oficina|dpto|depto|pb|planta\s+baja)\s*[^,.\n<]{1,25})?/i;
+  // Latin American street pattern: "Nombre de Calle 123" without prefix (e.g. "Rosario de Santa Fe 231 piso 5°")
+  const latinAddressRegex = /\b([A-ZÁÉÍÓÚÑ][a-záéíóúñ]+(?:\s+(?:de\s+|del\s+|san\s+|santa\s+|de\s+la\s+|los\s+|las\s+)?[A-ZÁÉÍÓÚÑa-záéíóúñ0-9]+){1,4})\s+(\d{1,5})\b(?:\s*(?:piso|of\.|oficina|dpto|depto|pb|planta\s+baja)[^,.\n<]{0,25})?/i;
+
+  for (const block of footerAndContactBlocks) {
+    const cleanBlock = block
+      .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, " ")
+      .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, " ");
+
+    const mPrefix = cleanBlock.match(standardAddressRegex);
+    if (mPrefix) {
+      const res = mPrefix[0].replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
+      if (res.length >= 8 && !/^(?:todos los derechos|copyright)/i.test(res)) return res;
+    }
+
+    const textLines = cleanBlock
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<\/p>/gi, "\n")
+      .replace(/<\/div>/gi, "\n")
+      .replace(/<\/li>/gi, "\n")
+      .replace(/<[^>]+>/g, " ")
+      .split("\n")
+      .map((l) => l.replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim())
+      .filter((l) => l.length > 5 && l.length < 150);
+
+    for (const line of textLines) {
+      if (/copyright|derechos|diseño|desarrollo|powered|todos los/i.test(line)) continue;
+      if (/^(?:lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo|horario|tel|cel|whatsapp|\+?\d)/i.test(line)) continue;
+      const mLatin = line.match(latinAddressRegex);
+      if (mLatin) {
+        return mLatin[0].trim();
+      }
+    }
+  }
+
+  // 4. Fallback: Check standard prefix address in whole HTML / textContent
+  const m = html.match(standardAddressRegex) || textContent.match(standardAddressRegex);
   if (m) {
     return m[0].replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
   }
@@ -1865,7 +1932,7 @@ function extractTextAndMetaFromHtml(html: string, sourceUrl: string) {
   }
 
   const detectedFoundingYear = extractFoundingYear(cleanHtml, textContent, sourceUrl, pageTitle);
-  const detectedAddress = extractAddressFromHtml(cleanHtml, textContent);
+  const detectedAddress = extractAddressFromHtml(html, textContent);
   const locInfo = detectAllLocationsAndHeadquarters(textContent, sourceUrl, pageTitle);
   const ratingInfo = extractRatingAndReviewsFromHtml(
     html,
@@ -2027,11 +2094,113 @@ async function fetchPageContent(url: string) {
     });
 
     if (res.ok) {
-      const html = await res.text();
+      let html = await res.text();
+      let activeUrl = res.url || formattedUrl;
+
+      // Handle client-side redirects (e.g. location.href="nuevo/index.php" or <meta http-equiv="refresh" ...>)
+      const clientRedirect = html.match(/(?:window\.)?location(?:\.href)?\s*=\s*['"]([^'"]+)['"]/i) ||
+                             html.match(/<meta[^>]*http-equiv=['"]?refresh['"]?[^>]*content=['"]?[^'";]*url=([^'" >]+)/i);
+      if (clientRedirect && clientRedirect[1]) {
+        try {
+          const resolvedTarget = makeUrlAbsolute(clientRedirect[1].trim(), activeUrl);
+          if (resolvedTarget && resolvedTarget !== activeUrl) {
+            const redirectRes = await fetch(resolvedTarget, {
+              headers: {
+                "User-Agent": userAgents[0],
+                Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+                "Accept-Language": "es-ES,es;q=0.9,en;q=0.8",
+              },
+              redirect: "follow",
+              signal: AbortSignal.timeout(4500),
+            });
+            if (redirectRes.ok) {
+              const redirectHtml = await redirectRes.text();
+              if (redirectHtml && redirectHtml.length > 200) {
+                html = redirectHtml;
+                activeUrl = redirectRes.url || resolvedTarget;
+              }
+            }
+          }
+        } catch {}
+      }
+
       if (html && html.length > 200) {
-        const extracted = extractTextAndMetaFromHtml(html, formattedUrl);
+        const extracted = extractTextAndMetaFromHtml(html, activeUrl);
         if (extracted.textContent && extracted.textContent.length > 80) {
-          return { url: formattedUrl, ...extracted };
+          // If founding year or address wasn't detected on landing page, inspect candidate institutional subpages
+          if (!extracted.detectedFoundingYear || !extracted.detectedAddress) {
+            const subpageCandidates: string[] = [];
+            const linkRegex = /<a\b[^>]*href=["']([^"'#\s]+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+            let lm;
+            while ((lm = linkRegex.exec(html)) !== null) {
+              const href = lm[1].trim();
+              const anchorText = lm[2].replace(/<[^>]+>/g, "").trim();
+              const combined = `${href} ${anchorText}`.toLowerCase();
+
+              if (
+                /(?:ley[-_0-9]*|quienes[-_]?somos|acerca[-_]?de|about[-_]?us|about|nosotros|historia|history|institucional|creacion|origen|contacto|contact)\b/i.test(combined)
+              ) {
+                const absUrl = makeUrlAbsolute(href, activeUrl);
+                try {
+                  const p1 = new URL(activeUrl);
+                  const p2 = new URL(absUrl);
+                  if (p1.hostname === p2.hostname && p1.pathname !== p2.pathname && !subpageCandidates.includes(absUrl)) {
+                    subpageCandidates.push(absUrl);
+                  }
+                } catch {}
+              }
+            }
+
+            if (subpageCandidates.length > 0) {
+              subpageCandidates.sort((a, b) => {
+                const score = (u: string) => {
+                  if (/ley/i.test(u)) return 4;
+                  if (/historia|origen|creacion/i.test(u)) return 3;
+                  if (/quienes|nosotros|acerca/i.test(u)) return 2;
+                  if (/institucional/i.test(u)) return 1;
+                  return 0;
+                };
+                return score(b) - score(a);
+              });
+
+              const topCandidates = subpageCandidates.slice(0, 3);
+              const subPromises = topCandidates.map(async (subUrl) => {
+                try {
+                  const subRes = await fetch(subUrl, {
+                    headers: { "User-Agent": userAgents[0] },
+                    signal: AbortSignal.timeout(3000),
+                  });
+                  if (!subRes.ok) return null;
+                  const subHtml = await subRes.text();
+                  return { subUrl, subHtml };
+                } catch {
+                  return null;
+                }
+              });
+
+              const subResults = await Promise.allSettled(subPromises);
+              for (const item of subResults) {
+                if (item.status !== "fulfilled" || !item.value) continue;
+                const { subUrl, subHtml } = item.value;
+                const subText = subHtml.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+
+                if (!extracted.detectedFoundingYear) {
+                  const yr = extractFoundingYear(subHtml, subText, subUrl, extracted.title);
+                  if (yr) {
+                    extracted.detectedFoundingYear = yr;
+                  }
+                }
+
+                if (!extracted.detectedAddress) {
+                  const addr = extractAddressFromHtml(subHtml, subText);
+                  if (addr) {
+                    extracted.detectedAddress = addr;
+                  }
+                }
+              }
+            }
+          }
+          return { url: activeUrl, ...extracted };
         }
       }
     }
@@ -3950,10 +4119,11 @@ async function createFallbackPublication(
   const finalReviewCount = (ratingInfo.reviewCount && ratingInfo.reviewCount !== "0" && ratingInfo.reviewCount.trim() !== "")
     ? ratingInfo.reviewCount
     : (extractedData.detectedReviewCount && extractedData.detectedReviewCount !== "0" && extractedData.detectedReviewCount.trim() !== "" ? extractedData.detectedReviewCount : "0");
+  const officialFullName = findOfficialOrganizationName(extractedData.htmlContent || "", titleClean, extractedData.detectedSiteName);
   const finalCommentsUrl =
-    ratingInfo.commentsUrl ||
     extractedData.detectedCommentsUrl ||
-    buildGoogleMapsUrl(`${titleClean}, ${primaryHq.city}, ${primaryHq.country}`);
+    ratingInfo.commentsUrl ||
+    buildGoogleMapsUrl(`${officialFullName || titleClean}, ${primaryHq.city}, ${primaryHq.country}`);
 
   const fallbackExtraDescriptions: ExtraDescriptionBlock[] = [];
   if (includeScoreScout !== false) {
@@ -3983,6 +4153,10 @@ async function createFallbackPublication(
       fallbackExtraDescriptions.push(generatedCustom);
     }
   }
+
+  const dynamicFallbackClassified = classifySectorAndTaxonomy(extractedData.url, titleClean, allText, taxonomies);
+  const finalTaxonomyData = dynamicFallbackClassified;
+  const detectedLanguages = detectLanguagesFromText(allText, taxonomies?.languages);
 
   const fallbackResult: ScrapedPublication = {
     url: extractedData.url,
@@ -4029,10 +4203,7 @@ async function createFallbackPublication(
   return enforceStrictTaxonomyGuardrails(
     fallbackResult,
     extractedData,
-    taxonomies,
-    customAdminPrompt,
-    customTitlePrompt,
-    customDescriptionPrompt
+    taxonomies
   );
 }
 
@@ -4305,6 +4476,14 @@ Cualquier trámite, convocatoria o plazo con fecha anterior a ${formattedCurrent
    - "estado": "ok" | "parcial" | "sin_datos"
    - "contenido": "..." (HTML <p>...</p> para descripciones/bloques, o texto plano para el título; si estado === "sin_datos", DEBE SER una cadena vacía "")
    - "evidencias": ["frase textual breve copiada literalmente del sitio web"]
+5. CERO PLANTILLAS Y RESOLUCIÓN OBLIGATORIA DE SIGLAS Y ACRÓNIMOS:
+   - Prohibido terminantemente usar plantillas fijas, frases enlatadas o descripciones clichés vacías (ej: "Institución y prestador de servicios en..."). Describe la actividad concreta, funciones, alcance o propuesta real de la entidad.
+   - Si el título del sitio web o su dominio es una SIGLA o ACRÓNIMO (ej: CTPPC, UTN, UBA, CPCE, OSEP, OSDE, etc.), la IA debe IDENTIFICAR OBLIGATORIAMENTE EL NOMBRE INSTITUCIONAL COMPLETO Y FORMAL desplegado (ej: "Colegio de Traductores Públicos de la Provincia de Córdoba" en lugar de "CTPPC") tanto para 'publisherName' como para el título principal.
+6. DIRECCIÓN FÍSICA VIGENTE VS. TEXTOS O NOTICIAS HISTÓRICAS:
+   - Para identificar la dirección ('locationAddress', 'headquarterLocations') y la sede operativa, da PRIORIDAD ABSOLUTA a la dirección legal y física actual ubicada en el pie de página (footer) o en las secciones de Contacto / Sedes del sitio web.
+   - NUNCA tomes direcciones de noticias viejas, notas de prensa de hace años o artículos archivados en el cuerpo de la web.
+7. ENLACES Y VALORACIONES DE GOOGLE MAPS DE LA ENTIDAD:
+   - Para 'providerCommentsUrl', 'providerRating' y 'providerReviewCount', relaciona la ficha con el nombre oficial completo y la ciudad actual de la institución, generando una búsqueda limpia y directa sin números de piso ni oficinas ("piso 5°", "piso 8°") que confundan el motor de Google Maps.
 ======================================================================
 
 ${titlePromptSection}
@@ -4342,8 +4521,7 @@ ${taxonomies.modalities.map((m: string) => `"${m}"`).join(", ")}
 REGLAS CRÍTICAS Y OBLIGATORIAS:
 
 0. TÍTULOS, AÑO HISTÓRICO REAL Y DATOS DE GOOGLE MAPS DE LA SEDE PRINCIPAL:
-- 'publisherName': Es ÚNICAMENTE el nombre corto, limpio y oficial de la institución, empresa u oferente (ej: "Universidad Kennedy", "OSEP Mendoza", "Universidad Siglo 21", "Hospital Garrahan", "Google").
-  * NUNCA pongas aquí el título largo ni slogans publicitarios.
+- 'publisherName': Es ÚNICAMENTE el nombre limpio y oficial de la institución, empresa u oferente (ej: "Colegio de Traductores Públicos de la Provincia de Córdoba", "Universidad Siglo 21", "Hospital Garrahan"). Si la web o el dominio usa una sigla o acrónimo (ej: CTPPC, UBA, OSDE, UTN), escribe OBLIGATORIAMENTE el nombre institucional formal completo desplegado. NUNCA pongas aquí slogans publicitarios.
 - 'title': Título claro, representativo y profesional en tercera persona. Puede ser un objeto { "estado": "ok"|"parcial"|"sin_datos", "contenido": "Título", "evidencias": ["..."] } o cadena de texto.
 - 'providerStartYear': Año real de fundación histórica o inicio de actividades en que empezaron a operar (ej: 1821, 1903, 1973, 1987, 1995). Investiga o deduce el año de fundación real de la institución a partir del texto y tu conocimiento verificado sobre la entidad. NUNCA uses el año actual ni años de copyright web del pie de página (ej: 2010, 2024, 2025, 2026).
 - 'providerRating': Valoración real que tiene en Google Maps de su SEDE PRINCIPAL (Casa Central / Sede Matriz). En caso de tener varias sedes o sucursales, toma OBLIGATORIAMENTE la puntuación de la sede principal para evitar confusiones. Si no tiene puntuación o ficha en Google Maps, pon "0". NUNCA inventes puntuaciones arbitrarias.
@@ -4500,7 +4678,11 @@ async function formatPublicationResult(
     rawTitle = extractedData.title || `Publicación de ${host}`;
   }
   let title = cleanTitleString(rawTitle);
-  const publisherName = cleanPublisherName(parsed.publisherName || extractedData.title || title, extractedData.url, rawTitle);
+  let publisherName = cleanPublisherName(parsed.publisherName || extractedData.title || title, extractedData.url, rawTitle);
+  const officialPubFullName = findOfficialOrganizationName(extractedData.htmlContent || "", publisherName, extractedData.detectedSiteName);
+  if (officialPubFullName && officialPubFullName !== publisherName && /^[A-Z0-9]{2,8}$/.test(publisherName.replace(/\s+/g, ""))) {
+    publisherName = officialPubFullName;
+  }
 
   const validCats = taxonomies?.categories || [];
   const validSubcats = taxonomies?.subcategories || [];
@@ -4836,10 +5018,15 @@ async function formatPublicationResult(
         it: defaultProvInfoIt,
       };
 
-  // Comments URL: if Google Maps link is provided, use it. Otherwise build Google Maps search query URL
-  let finalCommentsUrl = parsed.providerCommentsUrl || extractedData.detectedCommentsUrl || "";
+  // Comments URL: prioritize verified real place link from live scraping / known catalog, then valid AI link, then fallback search
+  let finalCommentsUrl =
+    extractedData.detectedCommentsUrl ||
+    (parsed.providerCommentsUrl && parsed.providerCommentsUrl !== extractedData.url && !parsed.providerCommentsUrl.includes("0") ? parsed.providerCommentsUrl : "") ||
+    "";
   if (!finalCommentsUrl || !/^https?:\/\//i.test(finalCommentsUrl) || finalCommentsUrl === extractedData.url) {
-    const parts = [publisherName || title, extractedData.detectedAddress, primaryHq.city, primaryHq.country].filter(Boolean);
+    const cleanAddr = cleanAddressForSearch(extractedData.detectedAddress);
+    const searchEntity = publisherName || title;
+    const parts = [searchEntity, cleanAddr, primaryHq.city, primaryHq.country].filter(Boolean);
     finalCommentsUrl = buildGoogleMapsUrl(parts.join(", "));
   }
 
@@ -4903,14 +5090,11 @@ async function formatPublicationResult(
   return enforceStrictTaxonomyGuardrails(
     draftResult,
     extractedData,
-    taxonomies,
-    customAdminPrompt,
-    customTitlePrompt,
-    customDescriptionPrompt
+    taxonomies
   );
 }
 
-export function enforceStrictTaxonomyGuardrails(
+function enforceStrictTaxonomyGuardrails(
   publication: ScrapedPublication,
   extractedData: any,
   taxonomies?: any
@@ -5006,9 +5190,9 @@ export function enforceStrictTaxonomyGuardrails(
     if (!Array.isArray(publication.subcategorySelections)) publication.subcategorySelections = [];
     for (const catName of publication.categorySelections) {
       for (const block of taxonomies.categoryTree) {
-        const parentMatch = block.parentCategories.find((p) => p.name === catName);
+        const parentMatch = block.parentCategories.find((p: any) => p.name === catName);
         if (parentMatch && Array.isArray(parentMatch.subcategories) && parentMatch.subcategories.length > 0) {
-          const hasChild = parentMatch.subcategories.some((s) => publication.subcategorySelections!.includes(s));
+          const hasChild = parentMatch.subcategories.some((s: any) => publication.subcategorySelections!.includes(s));
           if (!hasChild) {
             publication.subcategorySelections.push(parentMatch.subcategories[0]);
           }
@@ -5146,8 +5330,9 @@ export function enforceStrictTaxonomyGuardrails(
   if (extractedData.detectedCommentsUrl && (!publication.providerCommentsUrl || publication.providerCommentsUrl === publication.url || !publication.providerCommentsUrl.includes("maps"))) {
     publication.providerCommentsUrl = extractedData.detectedCommentsUrl;
   } else if (!publication.providerCommentsUrl || !/^https?:\/\//i.test(publication.providerCommentsUrl) || publication.providerCommentsUrl === publication.url) {
+    const cleanEntity = cleanTitleString(publication.publisherName || publication.title).split(/\s*[-–—|]\s*/)[0].trim() || publication.publisherName || publication.title;
     const parts = [
-      publication.publisherName || publication.title,
+      cleanEntity,
       extractedData.detectedAddress || (publication.headquarterLocations?.[0]?.address),
       publication.headquarterCity || publication.city,
       publication.headquarterCountry || publication.country
@@ -5221,9 +5406,13 @@ async function processUrlWithAI(
   includeScoreScout: boolean = true
 ): Promise<{ publication: ScrapedPublication; providerUsed: string }> {
   // 1. Scrape web page & enrich with Google Maps/Places targeting headquarters
-  const extracted = await fetchPageContent(url);
+  const extracted: any = await fetchPageContent(url);
   const locInfo = detectAllLocationsAndHeadquarters(extracted.textContent, extracted.url, extracted.title);
   let cleanPublisher = cleanPublisherName(extracted.title, extracted.url, extracted.title, extracted.detectedSiteName);
+  const officialFullName = findOfficialOrganizationName(extracted.htmlContent || "", cleanPublisher, extracted.detectedSiteName);
+  if (officialFullName && officialFullName !== cleanPublisher && /^[A-Z0-9]{2,8}$/.test(cleanPublisher.replace(/\s+/g, ""))) {
+    cleanPublisher = officialFullName;
+  }
   if (locInfo.primaryCity && !extracted.detectedCity) extracted.detectedCity = locInfo.primaryCity;
   if (locInfo.primaryCountry && !extracted.detectedCountry) extracted.detectedCountry = locInfo.primaryCountry;
 
@@ -5235,7 +5424,8 @@ async function processUrlWithAI(
     locInfo.primaryCountry,
     extracted.detectedMapsUrl,
     extracted.textContent,
-    locInfo.additionalCities
+    locInfo.additionalCities,
+    extracted.detectedAddress
   );
 
   await enrichWithLiveGoogleMapsAndSearch(extracted, cleanPublisher, locInfo);
@@ -5323,14 +5513,20 @@ async function processUrlWithAI(
   if (taxonomyRes?.providerUsed && taxonomyRes.providerUsed !== "none") providersUsed.add(taxonomyRes.providerUsed);
 
   // Carefully refine publisher name if provider info agent detected the true company/organization
+  const isAcronymPub = /^[A-Z0-9]{2,8}$/.test(cleanPublisher.replace(/\s+/g, ""));
   if (
     providerInfoRes.data?.detectedPublisherName &&
     providerInfoRes.data.detectedPublisherName.length >= 2 &&
     !/^(?:oferente|establecimiento|instituci[oó]n|empresa)$/i.test(providerInfoRes.data.detectedPublisherName)
   ) {
     const isProgramOrHeadline = /govtech|programa|iniciativa|evento|noticia|art[ií]culo|trabaj[aá]|aprend[eé]|carrera|curso|taller|edici[oó]n|becas/i.test(cleanPublisher);
-    if (isProgramOrHeadline || cleanPublisher.length > 35) {
+    if (isProgramOrHeadline || cleanPublisher.length > 35 || isAcronymPub) {
       cleanPublisher = providerInfoRes.data.detectedPublisherName;
+    }
+  } else if (isAcronymPub) {
+    const officialFullName = findOfficialOrganizationName(extracted.htmlContent || "", cleanPublisher, extracted.detectedSiteName);
+    if (officialFullName && officialFullName !== cleanPublisher) {
+      cleanPublisher = officialFullName;
     }
   }
 
@@ -5374,12 +5570,14 @@ async function processUrlWithAI(
     locInfo.primaryCountry,
     extracted.detectedMapsUrl,
     extracted.textContent,
-    locInfo.additionalCities
+    locInfo.additionalCities,
+    extracted.detectedAddress
   );
 
   const primaryHq = headquarterLocations[0] || {
     country: locInfo.primaryCountry,
     city: locInfo.primaryCity,
+    address: extracted.detectedAddress || undefined,
     mapUrl: buildGoogleMapsUrl(`${cleanPublisher}, ${locInfo.primaryCity}, ${locInfo.primaryCountry}`),
   };
 
@@ -5485,15 +5683,20 @@ async function processBatchWithConcurrency<T, R>(
 export async function POST(req: Request) {
   try {
     const body = await req.json();
-    const urls: string[] = Array.isArray(body.urls)
+    const rawUrls: string[] = Array.isArray(body.urls)
       ? body.urls
       : body.url
       ? [body.url]
       : [];
 
+    const urls = rawUrls
+      .map((u: any) => String(u || "").trim())
+      .filter((u: string) => u.length > 3)
+      .map((u: string) => (/^https?:\/\//i.test(u) ? u : "https://" + u));
+
     if (!urls.length) {
       return NextResponse.json(
-        { error: "Debe proporcionar al menos una URL para analizar." },
+        { error: "Debe proporcionar al menos una URL válida para analizar." },
         { status: 400 }
       );
     }
@@ -5543,38 +5746,10 @@ export async function POST(req: Request) {
       process.env.NEXT_PUBLIC_OPENAI_API_KEY ||
       "";
 
-    // Si el frontend no tiene las API keys en su entorno (porque están en el Vercel del backend),
-    // reenviamos la solicitud de scraping directamente al backend para que la procese con sus variables de entorno
-    if (!geminiKey && !openaiKey) {
-      const backendUrl = getBackendApiUrl();
-      console.log(`[AI Scraper Frontend] Sin claves locales. Intentando consultar backend: ${backendUrl}/api/admin/ai-scrape-publications`);
-      try {
-        const backendRes = await fetch(`${backendUrl}/api/admin/ai-scrape-publications`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            ...(req.headers.get("cookie") ? { cookie: req.headers.get("cookie")! } : {}),
-            ...(req.headers.get("authorization") ? { authorization: req.headers.get("authorization")! } : {}),
-          },
-          body: JSON.stringify(body),
-          signal: AbortSignal.timeout(25000),
-        });
-        if (backendRes.ok) {
-          const rawText = await backendRes.text();
-          try {
-            const backendData = JSON.parse(rawText);
-            return NextResponse.json(backendData, { status: 200 });
-          } catch {}
-        }
-      } catch (fwdErr: any) {
-        console.warn("[AI Scraper Frontend] Backend forwarding no disponible:", fwdErr?.message);
-      }
-    }
-
     const envProvider = (process.env.AI_SCRAPER_PROVIDER || "auto").toLowerCase();
-    const effectiveProvider =
+    const effectiveProvider: "auto" | "gemini" | "openai" =
       requestedProvider !== "auto"
-        ? requestedProvider
+        ? (requestedProvider as "gemini" | "openai")
         : envProvider === "openai"
         ? "openai"
         : "gemini";
@@ -5582,29 +5757,59 @@ export async function POST(req: Request) {
     const targetUrls = urls.slice(0, 10);
     const providersUsed = new Set<string>();
 
-    // Process up to 10 URLs concurrently in mini-batches of 3
-    const batchResults = await processBatchWithConcurrency(targetUrls, 3, async (url) => {
-      const { publication, providerUsed } = await processUrlWithAI(
-        url,
-        taxonomies,
-        effectiveProvider,
-        geminiKey,
-        openaiKey,
-        customBlocks,
-        customAdminPrompt,
-        customTitlePrompt,
-        customDescriptionPrompt,
-        includeScoreScout
-      );
-      providersUsed.add(providerUsed);
-      return publication;
+    // Process up to 10 URLs concurrently in mini-batches of 2 with error isolation per URL
+    const batchResults = await processBatchWithConcurrency(targetUrls, 2, async (url) => {
+      try {
+        const { publication, providerUsed } = await processUrlWithAI(
+          url,
+          taxonomies,
+          effectiveProvider,
+          geminiKey,
+          openaiKey,
+          customBlocks,
+          customAdminPrompt,
+          customTitlePrompt,
+          customDescriptionPrompt,
+          includeScoreScout
+        );
+        if (providerUsed) providersUsed.add(providerUsed);
+        return publication;
+      } catch (err: any) {
+        console.warn(`[AI Scraper] AI agent execution failed for URL ${url}, falling back to grounded extraction:`, err?.message);
+        try {
+          const extractedFallback: any = await fetchPageContent(url);
+          const fallbackPub = await createFallbackPublication(
+            extractedFallback,
+            taxonomies,
+            customBlocks,
+            customAdminPrompt,
+            customTitlePrompt,
+            customDescriptionPrompt,
+            includeScoreScout
+          );
+          providersUsed.add("extractor");
+          return enforceStrictTaxonomyGuardrails(fallbackPub, extractedFallback, taxonomies);
+        } catch (fatalErr: any) {
+          console.error(`[AI Scraper] Critical error processing URL ${url}:`, fatalErr?.message);
+          return null;
+        }
+      }
     });
+
+    const validPublications = batchResults.filter(Boolean) as ScrapedPublication[];
+
+    if (validPublications.length === 0) {
+      return NextResponse.json(
+        { error: "No se pudo extraer contenido válido de ninguna de las URLs proporcionadas." },
+        { status: 422 }
+      );
+    }
 
     return NextResponse.json({
       success: true,
       providerUsed: Array.from(providersUsed).join(", ") || effectiveProvider,
-      count: batchResults.length,
-      publications: batchResults,
+      count: validPublications.length,
+      publications: validPublications,
     });
   } catch (error: any) {
     console.error("AI Scraper Route Error:", error);
