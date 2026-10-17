@@ -4188,16 +4188,20 @@ async function createFallbackPublication(
   const fallbackResult: ScrapedPublication = {
     url: extractedData.url,
     title: titleClean,
-    titleI18n: { es: titleClean, en: titleClean, pt: titleClean, it: titleClean },
+    titleI18n: { es: titleClean, en: "", pt: "", it: "" },
     description: descriptions.es,
-    descriptionI18n: descriptions,
-    extraDescriptions: fallbackExtraDescriptions,
+    descriptionI18n: { es: descriptions.es, en: "", pt: "", it: "" },
+    extraDescriptions: fallbackExtraDescriptions.map((blk) => ({
+      ...blk,
+      titleI18n: { es: blk.title, en: "", pt: "", it: "" },
+      bodyI18n: { es: blk.body, en: "", pt: "", it: "" },
+    })),
     publisherName: cleanPublisherName(extractedData.title, extractedData.url, titleClean, extractedData.detectedSiteName),
     providerInfoI18n: {
       es: `${cleanPublisherName(extractedData.title, extractedData.url, titleClean, extractedData.detectedSiteName)} es un establecimiento y prestador de servicios en ${primaryHq.city}, ${primaryHq.country}.`,
-      en: `${cleanPublisherName(extractedData.title, extractedData.url, titleClean, extractedData.detectedSiteName)} is an institution and service provider in ${primaryHq.city}, ${primaryHq.country}.`,
-      pt: `${cleanPublisherName(extractedData.title, extractedData.url, titleClean, extractedData.detectedSiteName)} é um estabelecimento e provedor de serviços em ${primaryHq.city}, ${primaryHq.country}.`,
-      it: `${cleanPublisherName(extractedData.title, extractedData.url, titleClean, extractedData.detectedSiteName)} è un'istituzione e fornitore di servizi a ${primaryHq.city}, ${primaryHq.country}.`,
+      en: "",
+      pt: "",
+      it: "",
     },
     providerStartYear: startYear,
     providerRating: finalRating,
@@ -5585,7 +5589,7 @@ async function processUrlWithAI(
 
   // 5. Taxonomy & Location mapping
   const titleVal = titleAgentRes.data?.title || extracted.title || cleanPublisher;
-  const titleI18nVal = titleAgentRes.data?.titleI18n || { es: titleVal, en: titleVal, pt: titleVal, it: titleVal };
+  const titleI18nVal = titleAgentRes.data?.titleI18n || { es: titleVal, en: "", pt: "", it: "" };
   const descVal = descAgentRes.data?.description || extracted.description || "";
   const descI18nVal = descAgentRes.data?.descriptionI18n || { es: descVal, en: "", pt: "", it: "" };
 
@@ -5623,15 +5627,15 @@ async function processUrlWithAI(
   const providerInfoI18nVal = pInfoEs
     ? {
         es: pInfoEs,
-        en: aiProviderInfo?.en || pInfoEs,
-        pt: aiProviderInfo?.pt || pInfoEs,
-        it: aiProviderInfo?.it || pInfoEs,
+        en: "",
+        pt: "",
+        it: "",
       }
     : {
         es: `${cleanPublisher} es un establecimiento y prestador de servicios en ${primaryHq.city}, ${primaryHq.country}.`,
-        en: `${cleanPublisher} is an institution and service provider in ${primaryHq.city}, ${primaryHq.country}.`,
-        pt: `${cleanPublisher} é um estabelecimento e provedor de serviços em ${primaryHq.city}, ${primaryHq.country}.`,
-        it: `${cleanPublisher} è un'istituzione e fornitore di servizi a ${primaryHq.city}, ${primaryHq.country}.`,
+        en: "",
+        pt: "",
+        it: "",
       };
 
   const publication: ScrapedPublication = {
