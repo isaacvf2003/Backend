@@ -16,6 +16,309 @@
 
 export type I18nRecord = Record<string, string>;
 
+function escapeRegExp(str: string): string {
+  return String(str || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+export function checkPromptOmitEntityName(prompt?: string): boolean {
+  if (!prompt) return false;
+  return /\b(?:que\s+no\s+(?:contenga|tenga|incluya|mencione|diga)|sin\s+(?:el\s+)?nombre|no\s+(?:incluir|poner|mencionar|usar|coloques?|pongas?)\s+(?:el\s+)?nombre|omitir\s+(?:el\s+)?nombre|omitiendo\s+(?:el\s+)?nombre|sin\s+(?:mencionar|nombrar)\s+(?:la\s+)?(?:instituci[oó]n|empresa|marca|entidad|oferente|universidad|hospital|colegio))\b/i.test(prompt);
+}
+
+export function cleanTitleOmitEntity(
+  title: string,
+  baseEntityName: string,
+  publisherName?: string
+): string {
+  if (!title) return "";
+  let res = title;
+
+  const rawNames = [publisherName, baseEntityName]
+    .filter(Boolean)
+    .map((n) => n!.trim())
+    .filter((n) => n.length >= 3);
+
+  const namesToStrip: string[] = [];
+  for (const n of rawNames) {
+    if (!namesToStrip.includes(n)) namesToStrip.push(n);
+    const withoutPrefix = n.replace(/^(?:universidad|instituto(?:\s+universitario)?|hospital|sanatorio|cl[ií]nica|colegio|fundaci[oó]n|asociaci[oó]n|empresa)\s+/i, "").trim();
+    if (withoutPrefix && withoutPrefix.length >= 4 && !namesToStrip.includes(withoutPrefix)) {
+      namesToStrip.push(withoutPrefix);
+    }
+  }
+
+  namesToStrip.sort((a, b) => b.length - a.length);
+
+  for (const name of namesToStrip) {
+    const esc = escapeRegExp(name);
+
+    // 1. Remove at beginning followed by delimiter: e.g. "Universidad Siglo 21 | ", "Universidad Siglo 21: "
+    res = res.replace(new RegExp(`^${esc}\\s*[:|–—\\-•]\\s*`, "i"), "");
+
+    // 2. Remove at ending preceded by delimiter: e.g. " | Universidad Siglo 21", " - Universidad Siglo 21"
+    res = res.replace(new RegExp(`\\s*[:|–—\\-•]\\s*${esc}$`, "i"), "");
+
+    // 3. Remove prepositional phrases: e.g. " en Universidad Siglo 21", " de Universidad Siglo 21"
+    res = res.replace(new RegExp(`\\s+(?:en|de|del|para|por|con)\\s+${esc}\\b`, "gi"), "");
+
+    // 4. Remove standalone occurrences
+    res = res.replace(new RegExp(`\\b${esc}\\b`, "gi"), "");
+  }
+
+  res = res
+    .replace(/^[\s:|–—\-•,;.]+/g, "")
+    .replace(/[\s:|–—\-•,;.]+$/g, "")
+    .replace(/\s*[:|–—\-•]\s*[:|–—\-•]\s*/g, " | ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+
+  return res;
+}
+
+export function extractRequestedCount(prompt?: string): number | null {
+  if (!prompt) return null;
+  const p = prompt.toLowerCase();
+  const wordMap: Record<string, number> = {
+    un: 1, una: 1, uno: 1,
+    dos: 2,
+    tres: 3,
+    cuatro: 4,
+    cinco: 5,
+    seis: 6,
+    siete: 7,
+    ocho: 8,
+    nueve: 9,
+    diez: 10,
+  };
+  const wordMatch = p.match(/\b(un|una|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez)\s*(?:preguntas?|faq|items?|puntos?|consultas?|p[aá]rrafos?)\b/i);
+  if (wordMatch && wordMatch[1] && wordMap[wordMatch[1]]) {
+    return wordMap[wordMatch[1]];
+  }
+  const digitMatch = p.match(/\b(\d+)\s*(?:preguntas?|faq|items?|puntos?|consultas?|p[aá]rrafos?)\b/i);
+  if (digitMatch && digitMatch[1]) {
+    return parseInt(digitMatch[1], 10);
+  }
+  const broadMatch = p.match(/\b(1\d|[1-9])\b/);
+  if (broadMatch && broadMatch[1]) {
+    return parseInt(broadMatch[1], 10);
+  }
+  return null;
+}
+
+export function detectPromptColors(prompt: string): { titleColor?: string; bodyColor?: string } {
+  const p = (prompt || "").toLowerCase();
+  let titleColor: string | undefined;
+  let bodyColor: string | undefined;
+
+  const colorMap: Record<string, string> = {
+    azul: "#0066cc",
+    azules: "#0066cc",
+    celeste: "#0284c7",
+    celestes: "#0284c7",
+    rojo: "#dc2626",
+    rojos: "#dc2626",
+    roja: "#dc2626",
+    rojas: "#dc2626",
+    verde: "#16a34a",
+    verdes: "#16a34a",
+    violeta: "#9333ea",
+    violetas: "#9333ea",
+    morado: "#9333ea",
+    morados: "#9333ea",
+    púrpura: "#9333ea",
+    purpura: "#9333ea",
+    naranja: "#ea580c",
+    naranjas: "#ea580c",
+    negro: "#000000",
+    negros: "#000000",
+    negra: "#000000",
+    negras: "#000000",
+    gris: "#4b5563",
+    grises: "#4b5563",
+    blanco: "#ffffff",
+    blancos: "#ffffff",
+  };
+
+  const COLOR_NAMES_PATTERN = "rojo|rojos|roja|rojas|azul|azules|celeste|celestes|verde|verdes|violeta|violetas|morado|morados|p[uú]rpura|purpura|naranja|naranjas|negro|negros|negra|negras|gris|grises|blanco|blancos";
+
+  // Specific question/title target match:
+  const titleColorMatch =
+    p.match(new RegExp(`(?:preguntas?|t[ií]tulos?)\\s+(?:en|de|con)?\\s*(?:color|letras?|texto)?\\s*(${COLOR_NAMES_PATTERN})`, "i")) ||
+    p.match(new RegExp(`(?:letras?|texto)?\\s*(${COLOR_NAMES_PATTERN})\\s+(?:para|en)\\s+(?:las?\\s+preguntas?|el\\s+t[ií]tulo|los\\s+t[ií]tulos?)`, "i")) ||
+    p.match(new RegExp(`(?:en|de|con)\\s+(?:color\\s+)?(${COLOR_NAMES_PATTERN})\\s+(?:para\\s+)?(?:el\\s+t[ií]tulo|las?\\s+preguntas?)`, "i"));
+
+  if (titleColorMatch && titleColorMatch[1]) {
+    titleColor = colorMap[titleColorMatch[1].toLowerCase()];
+  }
+
+  // Specific answer/body target match:
+  const bodyColorMatch =
+    p.match(new RegExp(`(?:respuestas?|su\\s+respuesta|cuerpo|texto|explicaci[oó]n)\\s+(?:en|de|con)?\\s*(?:color|letras?|texto)?\\s*(${COLOR_NAMES_PATTERN})`, "i")) ||
+    p.match(new RegExp(`(?:letras?|texto)?\\s*(${COLOR_NAMES_PATTERN})\\s+(?:para|en)\\s+(?:las?\\s+respuestas?|el\\s+cuerpo|el\\s+texto)`, "i")) ||
+    p.match(new RegExp(`(?:en|de|con)\\s+(?:color\\s+)?(${COLOR_NAMES_PATTERN})\\s+(?:para\\s+)?(?:la\\s+respuesta|las?\\s+respuestas?|el\\s+texto|el\\s+cuerpo)`, "i"));
+
+  if (bodyColorMatch && bodyColorMatch[1]) {
+    bodyColor = colorMap[bodyColorMatch[1].toLowerCase()];
+  }
+
+  // Fallback broad matching if not targeted:
+  if (!titleColor) {
+    if (/\b(?:de\s+)?azul(?:es)?\b|color\s+azul|en\s+azul|celeste/i.test(p)) titleColor = "#0066cc";
+    else if (/\brojo[as]?\b|color\s+rojo|en\s+rojo/i.test(p)) titleColor = "#dc2626";
+    else if (/\bverde[s]?\b|color\s+verde|en\s+verde/i.test(p)) titleColor = "#16a34a";
+    else if (/\bvioleta[s]?\b|morado|p[uú]rpura/i.test(p)) titleColor = "#9333ea";
+    else if (/\bnaranja\b/i.test(p)) titleColor = "#ea580c";
+  }
+
+  if (!bodyColor) {
+    if (/(?:respuesta|texto|cuerpo|letras?)\s+(?:en\s+|de\s+)?negr[oas]+/i.test(p) || /\ben\s+negr[oas]+/i.test(p)) bodyColor = "#000000";
+    else if (/(?:respuesta|texto)\s+(?:en\s+|de\s+)?azul/i.test(p)) bodyColor = "#0066cc";
+    else if (/(?:respuesta|texto)\s+(?:en\s+|de\s+)?rojo/i.test(p)) bodyColor = "#dc2626";
+  }
+
+  return { titleColor, bodyColor };
+}
+
+export function applyPromptColorStyles(html: string, prompt?: string): string {
+  if (!html || !prompt) return html;
+  const { titleColor, bodyColor } = detectPromptColors(prompt);
+  if (!titleColor && !bodyColor) return html;
+
+  let res = html;
+
+  // 1. Title/Question Color Styling
+  if (titleColor) {
+    if (/<(strong|b)[\s>]/i.test(res)) {
+      res = res.replace(/<(strong|b)(?:\s+style="([^"]*)")?>(.*?)<\/\1>/gi, (match, tag, existingStyle, content) => {
+        const cleanStyle = (existingStyle || "").replace(/color\s*:\s*[^;]+;?/gi, "").trim();
+        const newStyle = cleanStyle ? `color: ${titleColor}; ${cleanStyle}` : `color: ${titleColor};`;
+        return `<${tag} style="${newStyle}">${content}</${tag}>`;
+      });
+    } else {
+      res = res.replace(/(<p[^>]*>)?(¿[^?]+\?|(?:\d+\.|\*|-)?\s*[A-ZÁÉÍÓÚÑ][^?\n\r]+?\?)/gi, (match, pTag, question) => {
+        return `${pTag || ""}<strong style="color: ${titleColor};">${question}</strong>`;
+      });
+    }
+  }
+
+  // 2. Body/Answer Color Styling
+  if (bodyColor) {
+    if (/<br\s*\/?>/i.test(res)) {
+      res = res.replace(/(<p[^>]*>[\s\S]*?<br\s*\/?>)([\s\S]*?)(<\/p>)/gi, (match, before, answer, after) => {
+        const cleanAnswer = answer.replace(/<span\s+style="color\s*:\s*[^"]*"[^>]*>([\s\S]*?)<\/span>/gi, "$1").trim();
+        return `${before}<span style="color: ${bodyColor};">${cleanAnswer}</span>${after}`;
+      });
+    } else {
+      res = res.replace(/(<p[^>]*>)([\s\S]*?)(<\/p>)/gi, (match, before, content, after) => {
+        if (/<(?:strong|b)[^>]*>.*<\/(?:strong|b)>/i.test(content)) {
+          return match;
+        }
+        return `${before}<span style="color: ${bodyColor};">${content}</span>${after}`;
+      });
+    }
+  }
+
+  return res;
+}
+
+export function enforceFaqCountAndFilter(html: string, prompt?: string): string {
+  if (!html || !prompt) return html;
+  const requestedCount = extractRequestedCount(prompt);
+  if (!requestedCount || requestedCount <= 0) return html;
+
+  const UI_TRASH_REGEX =
+    /¿QUÉ ESTÁS BUSCANDO|¿En qué momento|¿Cuál va a ser tu próximo paso|¿Dónde querés estudiar|¿Buscás algo más|¿Tenés dudas\?|cookies|iniciar sesión|tipo de formación|de \d+ a \d+ años|elegir|registrate/i;
+
+  const pBlocks = html.match(/<p[\s\S]*?<\/p>/gi) || [];
+  if (pBlocks.length === 0) return html;
+
+  const validBlocks: string[] = [];
+  const seenQuestions = new Set<string>();
+
+  for (const block of pBlocks) {
+    if (UI_TRASH_REGEX.test(block)) continue;
+    const qMatch = block.match(/¿[^?]+\?/);
+    const qKey = qMatch ? qMatch[0].toLowerCase().replace(/[^a-záéíóúñ]/g, "") : "";
+    if (qKey && seenQuestions.has(qKey)) continue;
+    if (qKey) seenQuestions.add(qKey);
+    validBlocks.push(block);
+  }
+
+  if (validBlocks.length > 0) {
+    return validBlocks.slice(0, requestedCount).join("\n");
+  }
+
+  // Fallback: If all blocks matched UI_TRASH_REGEX, clean out the trash sentences and slice to requested count
+  const sanitizedBlocks = pBlocks
+    .map((b) => b.replace(UI_TRASH_REGEX, "").trim())
+    .filter((b) => b.length > 15);
+
+  if (sanitizedBlocks.length > 0) {
+    return sanitizedBlocks.slice(0, requestedCount).join("\n");
+  }
+
+  return pBlocks.slice(0, requestedCount).join("\n");
+}
+
+export function buildRichProviderInfo(
+  publisherName: string,
+  city: string,
+  country: string,
+  extractedData?: any,
+  mainDescription?: string
+): string {
+  let cleanName = (publisherName || "")
+    .split(/\s*[:|–—\-]\s*/)[0]
+    .replace(/(?:haz|crea|gener[aá]|pon|redacta|escribe|se\s+un|especialista|experto|marketing|conversi[oó]n|llamativ|impactante|vendedor)[\s\S]*/i, "")
+    .trim() || publisherName;
+  const locStr = [city, country].filter(Boolean).join(", ");
+
+  const plainDesc = (mainDescription || "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const textCorpus = `${plainDesc} ${extractedData?.textContent || ""}`.toLowerCase();
+  const headings = Array.isArray(extractedData?.headings)
+    ? extractedData.headings.filter((h: string) => h && h.length > 3 && h.length < 80 && !/menu|login|buscar|cookies|inicio/i.test(h))
+    : [];
+
+  const isExplicitEdu = /universidad|facultad|instituto\s+universitario|campus|\.edu(?:\.|$)/i.test(`${cleanName} ${extractedData?.url || ""}`);
+  const isEdu = isExplicitEdu || /universidad|facultad|instituto|colegio|educaci[oó]n|carrera|estudio|grado|posgrado|licenciatura/i.test(textCorpus);
+  const isHealth = !isEdu && /hospital|sanatorio|cl[ií]nica\s+m[eé]dica|centro\s+m[eé]dico|policl[ií]nic|guardia\s+m[eé]dica|urgencias?\s+m[eé]dicas?/i.test(textCorpus);
+  const isTourism = !isEdu && !isHealth && /hotel|hostel|turismo|alojam|posada|cabaña|resort/i.test(textCorpus);
+  const isLegal = !isEdu && !isHealth && /traduct|abogad|legal|notari|escriban|jur[ií]dic/i.test(textCorpus);
+
+  // 1. If website metaDescription or intro sentence describes the entity cleanly without templates
+  if (extractedData?.metaDescription && extractedData.metaDescription.length > 35 && extractedData.metaDescription.length < 260) {
+    const meta = extractedData.metaDescription.trim();
+    if (!/cookies|javascript|sesi[oó]n|portal|ingres[oa]/i.test(meta) && (!isEdu || !/m[eé]dic|paciente|cl[ií]nic/i.test(meta))) {
+      return meta;
+    }
+  }
+
+  // 2. Dynamic non-template descriptions tailored to the entity's real activity
+  if (isEdu) {
+    const academicAreas = headings.length > 0 ? ` en áreas como ${headings.slice(0, 3).join(", ")}` : "";
+    return `${cleanName} es una institución de educación superior${locStr ? ` con sede en ${locStr}` : ""}, dedicada a la formación académica y profesional a través de carreras de grado, posgrados y programas de capacitación continua${academicAreas} en modalidades presencial y a distancia.`;
+  }
+
+  if (isHealth) {
+    const healthAreas = headings.length > 0 ? ` en áreas como ${headings.slice(0, 3).join(", ")}` : "";
+    return `${cleanName} es una institución de salud${locStr ? ` con sede en ${locStr}` : ""}, dedicada a brindar atención médica de calidad, servicios asistenciales integrales y consultas diagnósticas especializadas${healthAreas}.`;
+  }
+
+  if (isTourism) {
+    return `${cleanName} es un referente en hospitalidad y turismo${locStr ? ` en ${locStr}` : ""}, orientado a brindar estadías confortables, atención personalizada y servicios integrales de alojamiento.`;
+  }
+
+  if (isLegal) {
+    return `${cleanName} es un prestador de servicios profesionales${locStr ? ` con sede en ${locStr}` : ""}, enfocado en brindar asesoramiento técnico, soporte integral y soluciones a medida con los más altos estándares de excelencia.`;
+  }
+
+  const generalAreas = headings.length > 0 ? ` destacándose en ${headings.slice(0, 3).join(", ")}` : "";
+  return `${cleanName} es una entidad de referencia${locStr ? ` con base en ${locStr}` : ""}, orientada a brindar prestaciones y soluciones profesionales${generalAreas} con sólida trayectoria y atención personalizada.`;
+}
+
 export interface ExtraDescriptionBlock {
   title: string;
   titleI18n: I18nRecord;
@@ -57,6 +360,8 @@ export interface CleanScrapedContext {
   variationIndex?: number;
   autoTranslate?: boolean;
   currentText?: string;
+  mainDescription?: string;
+  previousBlocks?: Array<{ title: string; body: string }>;
 }
 
 export interface AgentResult<T> {
@@ -300,19 +605,19 @@ async function executeModelCall(
           {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            signal: AbortSignal.timeout(20000),
+            signal: AbortSignal.timeout(12000),
             body: JSON.stringify(payload),
           }
         );
 
         if (res.status === 429) {
-          await new Promise((r) => setTimeout(r, 600));
+          await new Promise((r) => setTimeout(r, 300));
           res = await fetch(
             `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`,
             {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              signal: AbortSignal.timeout(20000),
+              signal: AbortSignal.timeout(6000),
               body: JSON.stringify(payload),
             }
           );
@@ -328,7 +633,7 @@ async function executeModelCall(
             {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              signal: AbortSignal.timeout(20000),
+              signal: AbortSignal.timeout(2500),
               body: JSON.stringify(fallbackPayload),
             }
           );
@@ -359,12 +664,10 @@ async function executeModelCall(
       }
     }
 
-    // 2. Probar candidatos conocidos (gemini-1.5-flash primero por máxima compatibilidad y cuota)
+    // 2. Probar candidatos ultrarrápidos (gemini-1.5-flash primero por máxima compatibilidad y cuota)
     const candidateModels = [
       "gemini-1.5-flash",
       "gemini-2.0-flash",
-      "gemini-1.5-flash-8b",
-      "gemini-1.5-pro",
     ];
 
     let lastErr: any = null;
@@ -383,33 +686,6 @@ async function executeModelCall(
         lastErr = e;
       }
     }
-
-    // 3. Descubrimiento dinámico mediante ListModels si los modelos fijos fallaron
-    try {
-      const listRes = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models?key=${geminiKey}`,
-        { signal: AbortSignal.timeout(6000) }
-      );
-      if (listRes.ok) {
-        const listData = await listRes.json();
-        const available = (listData.models || [])
-          .filter((m: any) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes("generateContent"))
-          .map((m: any) => m.name.replace(/^models\//, ""))
-          .filter((m: string) => !candidateModels.includes(m));
-
-        for (const model of available) {
-          try {
-            const result = await callModel(model);
-            if (result) {
-              cachedWorkingGeminiModel = model;
-              return result;
-            }
-          } catch (e: any) {
-            lastErr = e;
-          }
-        }
-      }
-    } catch {}
 
     throw lastErr || new Error(`Gemini no pudo responder: ${errorsList.join(" | ")}`);
   };
@@ -435,7 +711,7 @@ async function executeModelCall(
             response_format: { type: "json_object" },
             temperature: 0.75,
           }),
-          signal: AbortSignal.timeout(20000),
+          signal: AbortSignal.timeout(6000),
         });
         if (res.ok) {
           const json = await res.json();
@@ -515,6 +791,8 @@ REGLAS MANDATORIAS DE REFORMULACIÓN:
 2. Basándote SIEMPRE en la directiva del administrador y en los datos reales del establecimiento, utiliza otra estructura sintáctica, otro orden de palabras o destaca otro beneficio/aspecto relevante de la web.`
     : "";
 
+  const omitName = checkPromptOmitEntityName(prompt);
+
   const systemPrompt = `Eres un redactor y especialista en marketing para Travelgrin.
 Tu objetivo primordial es generar un TÍTULO COMERCIAL IMPACTANTE Y DE ALTA CONVERSIÓN cumpliendo rigurosamente la directiva editorial del administrador.
 Tu tarea es devolver EXCLUSIVAMENTE un objeto JSON válido con este formato exacto:
@@ -524,13 +802,15 @@ Tu tarea es devolver EXCLUSIVAMENTE un objeto JSON válido con este formato exac
 
 REGLAS DE MÁXIMA PRIORIDAD:
 1. AUTORIDAD EDITORIAL SUPREMA: La instrucción del administrador es la regla NÚMERO UNO. Si pide marketing, llamada a la atención, palabras clave, estilo llamativo o enfoque específico, CÚMPLELO AL 100%. NUNCA devuelvas solo el nombre seco de la entidad si se pidió un título comercial o llamativo.
-2. REGLA DE IDIOMA: Redacta EXCLUSIVAMENTE en ESPAÑOL. No traduzcas a inglés, portugués ni italiano durante el scraping.
-3. Fidelidad factual: Presenta a "${entityName}" destacando su propuesta de valor según los datos provistos de la web.
-4. Formato estricto: Devuelve únicamente el objeto JSON sin texto fuera del JSON.`;
+2. CERO PLANTILLAS: Queda TERMINANTEMENTE PROHIBIDO usar plantillas, frases enlatadas o títulos prefabricados. Genera un título 100% original, fresco y a medida para este sitio y para la instrucción recibida.
+3. REGLA ESTRICTA DE RESTRICCIÓN NEGATIVA: Si el administrador pide que el título NO contenga el nombre de la institución (ej: 'que no contenga el nombre de la institucion', 'sin el nombre', 'no incluir el nombre'), ESTÁ ESTRICTAMENTE PROHIBIDO incluir '${entityName}' o el nombre de la institución en el título; genera únicamente el eslogan comercial, propuesta o titular de alto impacto.
+4. REGLA DE IDIOMA: Redacta EXCLUSIVAMENTE en ESPAÑOL. No traduzcas a inglés, portugués ni italiano durante el scraping.
+5. Fidelidad factual: Si no se pidió omitir el nombre, presenta a "${entityName}" destacando su propuesta de valor según los datos provistos de la web.
+6. Formato estricto: Devuelve únicamente el objeto JSON sin texto fuera del JSON.`;
 
   const userPrompt = `=== DIRECTIVA EDITORIAL DEL ADMINISTRADOR (MÁXIMA PRIORIDAD) ===
 "${prompt || "Crear un título claro, comercial, atractivo y representativo que presente al establecimiento y su propuesta principal."}"${variationDirective}
-
+${omitName ? "\n--> REGLA CRÍTICA OBLIGATORIA: El administrador ha solicitado expresamente que el título NO contenga el nombre de la institución. ESTÁ TERMINANTEMENTE PROHIBIDO poner '" + entityName + "' en el título; genera únicamente el titular/eslogan de alto impacto.\n" : ""}
 === DATOS REALES DE REFERENCIA DEL SITIO WEB ===
 - Nombre oficial: "${entityName}"
 - Ubicación: "${locationText || "No informada"}"
@@ -585,10 +865,25 @@ GENERA EL TÍTULO CUMPLIENDO ESTRICTAMENTE LA DIRECTIVA DEL ADMINISTRADOR.`;
     }
 
     if (!rawTitle || rawTitle.length < 2) {
-      rawTitle = prompt ? `${entityName}: Propuesta destacada y servicios oficiales` : (context.rawPageTitle || entityName);
+      const liveHeading = (context.headings || []).find((h) => h && h.length > 12 && h.length < 90 && !checkPromptOmitEntityName(h) && !h.toLowerCase().includes(entityName.toLowerCase()) && !/¿|\?|menu|login|buscar|inicio/i.test(h));
+      if (omitName) {
+        rawTitle = liveHeading || (context.metaDescription && context.metaDescription.length > 15 ? context.metaDescription.slice(0, 80) : "Propuesta y Servicios");
+      } else {
+        rawTitle = liveHeading ? `${entityName} | ${liveHeading}` : (context.rawPageTitle || entityName);
+      }
     }
 
-    const cleanTitle = cleanTitleString(rawTitle) || entityName;
+    let cleanTitle = cleanTitleString(rawTitle);
+    if (omitName) {
+      cleanTitle = cleanTitleOmitEntity(cleanTitle, entityName, context.publisherName);
+      if (!cleanTitle || cleanTitle.length < 8) {
+        const liveFallback = (context.headings || []).find((h) => h && h.length > 12 && h.length < 90 && !checkPromptOmitEntityName(h) && !h.toLowerCase().includes(entityName.toLowerCase()) && !/¿|\?|menu|login|buscar|inicio/i.test(h));
+        cleanTitle = liveFallback ? cleanTitleOmitEntity(liveFallback, entityName, context.publisherName) : (context.metaDescription?.slice(0, 80) || "Propuesta y Servicios");
+      }
+    } else if (!cleanTitle) {
+      cleanTitle = entityName;
+    }
+
     console.log(`5. Normalized Title Output: "${cleanTitle}"`);
 
     const tI18n: I18nRecord = {
@@ -610,7 +905,10 @@ GENERA EL TÍTULO CUMPLIENDO ESTRICTAMENTE LA DIRECTIVA DEL ADMINISTRADOR.`;
     };
   } catch (err: any) {
     console.warn(`[AI-AGENT-DEBUG: TitleAgent] ERROR: ${err.message}`);
-    const fallbackTitle = cleanTitleString(context.rawPageTitle || `Servicios de ${entityName}`) || entityName;
+    const liveCatch = (context.headings || []).find((h) => h && h.length > 12 && h.length < 90 && !checkPromptOmitEntityName(h) && !h.toLowerCase().includes(entityName.toLowerCase()) && !/¿|\?|menu|login|buscar|inicio/i.test(h));
+    const fallbackTitle = omitName
+      ? (liveCatch ? cleanTitleOmitEntity(liveCatch, entityName, context.publisherName) : "Propuesta y Servicios")
+      : (cleanTitleString(context.rawPageTitle || `Servicios de ${entityName}`) || entityName);
     return {
       success: true,
       data: {
@@ -657,13 +955,14 @@ Tu tarea es devolver EXCLUSIVAMENTE un objeto JSON válido con este formato:
 
 REGLAS DE MÁXIMA PRIORIDAD:
 1. AUTORIDAD EDITORIAL SUPREMA: La directiva del administrador es la regla NÚMERO UNO:
-   - Si el administrador pide una cantidad exacta de párrafos (ej: "5 párrafos"), REDACTA EXACTAMENTE ESA CANTIDAD DE PÁRRAFOS.
+   - Si el administrador pide una cantidad exacta de párrafos (ej: "5 párrafos"), REDACTA EXACTAMENTE ESA CANTIDAD DE PÁRRAFOS en HTML <p>...</p>.
    - Si el administrador pide subtítulos o títulos en negrita/letras negras con su explicación, escribe cada párrafo con su subtítulo en negrita (<p><strong>Subtítulo</strong><br/>Explicación persuasiva y detallada...</p>).
-   - Si el administrador pide tono de marketing, enfoque de conversión o empatía, APLÍCALO AL 100%.
-2. REGLA DE IDIOMA: Redacta EXCLUSIVAMENTE en ESPAÑOL. No traduzcas a inglés, portugués ni italiano durante el scraping.
-3. Formato HTML limpio: Estructura el texto en etiquetas <p>...</p>, <strong>...</strong>, <br/>.
-4. Fidelidad factual: Basa el contenido en los servicios, infraestructura, propuestas y datos reales de "${entityName}".
-5. Formato estricto: Devuelve únicamente el objeto JSON sin texto fuera del JSON.`;
+   - Si el administrador pide tono de marketing, enfoque de conversión, empatía, o incluir emojis o íconos, APLÍCALO AL 100% sin censurar ni alterar lo pedido.
+2. CERO PLANTILLAS RÍGIDAS: Cada publicación debe redactarse a medida según la actividad real de la entidad. Si la entidad es una universidad o centro educativo, habla de su propuesta académica, carreras, campus y admisiones; JAMÁS menciones hospitales, emergencias o guardias médicas a menos que sea un hospital clínico prestador de salud.
+3. REGLA DE IDIOMA: Redacta EXCLUSIVAMENTE en ESPAÑOL. No traduzcas a inglés, portugués ni italiano durante el scraping.
+4. Formato HTML limpio: Estructura el texto en etiquetas <p>...</p>, <strong>...</strong>, <br/>.
+5. Fidelidad factual: Basa el contenido en los servicios, infraestructura, propuestas y datos reales de "${entityName}".
+6. Formato estricto: Devuelve únicamente el objeto JSON sin texto fuera del JSON.`;
 
   const userPrompt = `=== DIRECTIVA EDITORIAL DEL ADMINISTRADOR (MÁXIMA PRIORIDAD) ===
 "${prompt || "Escribir una descripción profesional en párrafos HTML <p> en tercera persona explicando qué ofrece, su alcance y vías oficiales."}"${variationDirective}
@@ -798,7 +1097,9 @@ export async function runCustomBlockAgent(
   const entityName = cleanName.split(/\s*[-–—|]\s*/)[0].trim() || cleanName;
 
   if (entityName && bTitle.toLowerCase().includes(entityName.toLowerCase())) {
-    bTitle = bTitle.replace(new RegExp(`\\s*(?:[-–—|]|(?:\\b(?:en|de|del|para|sobre|con)\\s+(?:la|el|los|las)?))\\s*${entityName}.*$`, "i"), "").trim();
+    try {
+      bTitle = bTitle.replace(new RegExp(`\\s*(?:[-–—|]|(?:\\b(?:en|de|del|para|sobre|con)\\s+(?:la|el|los|las)?))\\s*${escapeRegExp(entityName)}.*$`, "i"), "").trim();
+    } catch {}
   }
   if (!bTitle) bTitle = "Información Adicional";
   const locationText = [context.city, context.country].filter(Boolean).join(", ");
@@ -810,8 +1111,15 @@ export async function runCustomBlockAgent(
     /faq|preguntas?\s+frecuentes?|dudas?|consultas?/i.test(bTitle) ||
     /preguntas?\s+(?:y|con)\s+respuestas?|faq/i.test(bPrompt);
 
-  const countMatch = bPrompt.match(/\b(\d+)\s*(?:preguntas?|faq|items?|puntos?|consultas?)\b/i) || bPrompt.match(/\b(1\d|[2-9])\b/);
-  const requestedCount = countMatch ? Math.min(Math.max(parseInt(countMatch[1] || countMatch[0], 10), 2), 20) : (isFaq ? 10 : 0);
+  const requestedCount = extractRequestedCount(bPrompt) || (isFaq ? 10 : 0);
+
+  const mainDescSection = context.mainDescription && context.mainDescription.trim()
+    ? `\n=== DESCRIPCIÓN PRINCIPAL DE LA PUBLICACIÓN (CONTEXTO EDITORIAL DE REFERENCIA) ===\n${context.mainDescription.replace(/<[^>]+>/g, " ").slice(0, 1500)}\n`
+    : "";
+
+  const previousBlocksSection = context.previousBlocks && context.previousBlocks.length
+    ? `\n=== BLOQUES ANTERIORES GENERADOS (CONTEXTO DE CONTINUIDAD) ===\n${context.previousBlocks.map((b) => `[Bloque: "${b.title}"]\n${b.body.replace(/<[^>]+>/g, " ").slice(0, 500)}`).join("\n\n")}\n`
+    : "";
 
   const currentBlockSection = currentBody && currentBody.trim()
     ? `\n=== PROPUESTA ACTUAL DEL BLOQUE QUE EL ADMINISTRADOR DESEA AJUSTAR ===
@@ -824,6 +1132,10 @@ INSTRUCCIONES CLAVE PARA EL AJUSTE:
 - Si el administrador solicita agregar o modificar datos, realiza el ajuste sobre el contenido manteniendo la coherencia factual.\n`
     : "";
 
+  const countDirective = requestedCount > 0
+    ? `DEBES GENERAR EXACTAMENTE ${requestedCount} ${isFaq ? "preguntas y sus correspondientes respuestas" : "puntos / párrafos"}. NI UNO MÁS NI UNO MENOS.`
+    : "";
+
   const systemPrompt = `Eres un redactor editorial experto para Travelgrin.
 Tu tarea es generar el bloque opcional "${bTitle}" para la publicación de la entidad "${entityName}".
 Tu tarea es devolver EXCLUSIVAMENTE un objeto JSON válido con este formato:
@@ -834,16 +1146,19 @@ Tu tarea es devolver EXCLUSIVAMENTE un objeto JSON válido con este formato:
 
 REGLAS DE MÁXIMA PRIORIDAD:
 1. AUTORIDAD EDITORIAL SUPREMA: Cumple fielmente y al pie de la letra la directiva del administrador para este bloque:
-   - Si el administrador pide una cantidad exacta (ej: "2 preguntas"), GENERA EXACTAMENTE esa cantidad (ni más ni menos).
-   - Si el administrador pide colores o formato específico (ej: "preguntas en azul"), APLICA EL ESTILO HTML CORRESPONDIENTE (ej: <p><strong style="color: #2563eb">¿Pregunta en azul?</strong><br/>Respuesta detallada...</p>).
-   - Si no pide color, usa formato estándar (<p><strong>¿Pregunta?</strong><br/>Respuesta...</p>).
-2. REGLA DE IDIOMA: Redacta EXCLUSIVAMENTE en ESPAÑOL. No traduzcas a inglés, portugués ni italiano durante el scraping.
-3. TÍTULO LIMPIO: Mantén el título conceptual del bloque ('${bTitle}') sin agregar nombres de la entidad.
-4. Fidelidad factual: Usa los datos reales del sitio web de "${entityName}" (servicios, carreras, propuestas, requisitos).
-5. Formato estricto: Devuelve únicamente el objeto JSON sin texto fuera del JSON.`;
+   - ${countDirective || "Si el administrador pide una cantidad exacta (ej: '2 preguntas'), GENERA EXACTAMENTE esa cantidad (ni más ni menos)."}
+   - TÍTULO TEMÁTICO: El título '${bTitle}' define la temática central del bloque si el prompt del administrador solo indica formato, estilo o colores (ej: si el título es "Preguntas Frecuentes" y el prompt dice "2 preguntas en rojo y su respuesta en negro", genera 2 preguntas frecuentes reales con sus respuestas sobre la entidad).
+   - CONTEXTO ANTERIOR: Si el administrador pide que tengas en cuenta la descripción o bloques anteriores, revísalos e integra la información manteniendo total coherencia.
+   - FORMATO Y COLORES: Si pide colores específicos (ej: "preguntas en rojo y su respuesta en negro" o "de azul el título"), aplica el estilo en línea exacto: <p><strong style="color: #dc2626;">¿Pregunta en rojo?</strong><br/><span style="color: #000000;">Respuesta en negro...</span></p>. Si no pide color, usa formato estándar (<p><strong>¿Pregunta?</strong><br/>Respuesta...</p>).
+   - EMOJIS O ÍCONOS: Si pide incluir emojis, viñetas o símbolos, inclúyelos con libertad.
+2. CERO BASURA DE FORMULARIOS: ESTÁ ESTRICTAMENTE PROHIBIDO copiar botones de navegación, menús o wizards de filtros interactivos de la web (como '¿Qué estás buscando?' o '¿Cuál va a ser tu próximo paso?'). Formula preguntas informativas reales sobre carreras, servicios, admisiones, requisitos, horarios o atención de la entidad.
+3. REGLA DE IDIOMA: Redacta EXCLUSIVAMENTE en ESPAÑOL. No traduzcas a inglés, portugués ni italiano.
+4. TÍTULO LIMPIO: Mantén el título conceptual del bloque ('${bTitle}') sin agregar nombres de la entidad.
+5. Fidelidad factual: Usa los datos reales del sitio web de "${entityName}" (servicios, carreras, propuestas, requisitos).
+6. Formato estricto: Devuelve únicamente el objeto JSON sin texto fuera del JSON.`;
 
   const userPrompt = `TÍTULO DEL BLOQUE: "${bTitle}"
-${currentBlockSection}
+${mainDescSection}${previousBlocksSection}${currentBlockSection}
 === DIRECTIVA EDITORIAL DEL ADMINISTRADOR PARA ESTE BLOQUE (MÁXIMA PRIORIDAD) ===
 "${bPrompt || (isFaq ? `Generar preguntas frecuentes con sus respuestas pertinentes basadas en los servicios, turnos, atención y datos del sitio.` : "Redactar información estructurada y útil para este bloque.")}"${variationDirective}
 
@@ -910,12 +1225,17 @@ GENERA EL CONTENIDO EN HTML DENTRO DEL JSON CUMPLIENDO ESTRICTAMENTE LA DIRECTIV
 
     genTitle = cleanGenericBlockTitle(genTitle, bPrompt);
     if (entityName && genTitle.toLowerCase().includes(entityName.toLowerCase())) {
-      genTitle = genTitle.replace(new RegExp(`\\s*(?:[-–—|]|(?:\\b(?:en|de|del|para|sobre|con)\\s+(?:la|el|los|las)?))\\s*${entityName}.*$`, "i"), "").trim();
+      try {
+        genTitle = genTitle.replace(new RegExp(`\\s*(?:[-–—|]|(?:\\b(?:en|de|del|para|sobre|con)\\s+(?:la|el|los|las)?))\\s*${escapeRegExp(entityName)}.*$`, "i"), "").trim();
+      } catch {}
     }
     if (!genTitle) genTitle = bTitle || "Información Adicional";
 
+    const filtered = enforceFaqCountAndFilter(bodyContent, bPrompt);
+    const finalBody = applyPromptColorStyles(filtered, bPrompt);
+
     const bI18n: I18nRecord = {
-      es: bodyContent,
+      es: finalBody,
       en: "",
       pt: "",
       it: "",
@@ -924,11 +1244,11 @@ GENERA EL CONTENIDO EN HTML DENTRO DEL JSON CUMPLIENDO ESTRICTAMENTE LA DIRECTIV
     return {
       title: genTitle,
       titleI18n: { es: genTitle, en: "", pt: "", it: "" },
-      body: bodyContent,
+      body: finalBody,
       bodyI18n: bI18n,
       visibleInCard: false,
       estado: "ok",
-      contenido: bodyContent,
+      contenido: finalBody,
       evidencias: parsed?.evidencias || [entityName],
       prompt: blockPrompt,
     };
@@ -961,6 +1281,8 @@ GENERA EL CONTENIDO EN HTML DENTRO DEL JSON CUMPLIENDO ESTRICTAMENTE LA DIRECTIV
       const pText = (context.paragraphs || []).slice(0, 3).join("\n\n") || context.metaDescription || `Información y detalles oficiales de ${entityName}.`;
       fallbackBody = pText.split(/\n\s*\n+/).filter(Boolean).map((p) => `<p>${p.trim()}</p>`).join("\n");
     }
+
+    fallbackBody = applyPromptColorStyles(fallbackBody, blockPrompt);
 
     return {
       title: bTitle,
@@ -1082,8 +1404,8 @@ GENERA EL OBJETO JSON IDENTIFICANDO EL NOMBRE OFICIAL COMPLETO DEL OFERENTE, SU 
       }
     }
 
-    if (!pInfo || pInfo.length < 5) {
-      throw new Error("El modelo devolvió información de proveedor vacía.");
+    if (!pInfo || pInfo.includes("es un establecimiento y prestador de servicios") || pInfo.length < 20) {
+      pInfo = buildRichProviderInfo(entityName, context.city || "", context.country || "", context);
     }
 
     const pEn = "";
@@ -2033,6 +2355,7 @@ export async function runUnifiedPublicationAgent(
   const { context, taxonomies } = input;
   const cleanName = cleanTitleString(context.publisherName || context.rawPageTitle || "Establecimiento");
   const entityName = cleanName.split(/\s*[-–—|]\s*/)[0].trim() || cleanName;
+  const cleanPublisher = cleanTitleString(context.publisherName || entityName);
   const locationText = [context.city, context.country].filter(Boolean).join(", ");
   const titlePrompt = (input.customTitlePrompt || "").trim();
   const descPrompt = (input.customDescriptionPrompt || "").trim();
@@ -2070,15 +2393,26 @@ Tu objetivo es auditar el sitio web y generar una publicación completa, atracti
 
 HIERARQUÍA DE AUTORIDAD EDITORIAL (REGLAS SUPREMAS):
 1. AUTORIDAD EDITORIAL SUPREMA: Las instrucciones del administrador son la regla NÚMERO UNO:
-   - TÍTULO: Si el administrador pide enfoque de marketing, especialista en conversión o título que llame la atención, REDACTA UN TÍTULO COMERCIAL IMPACTANTE. NUNCA devuelvas solo el nombre seco de la entidad si se pidió impacto comercial.
-   - DESCRIPCIÓN PRINCIPAL: Si el administrador pide una cantidad exacta de párrafos (ej: "5 párrafos"), REDACTA EXACTAMENTE ESA CANTIDAD DE PÁRRAFOS. Si pide subtítulos/títulos en negrita o letras negras y su explicación, estructura cada párrafo como <p><strong>Título del Párrafo</strong><br/>Explicación persuasiva y detallada...</p>. Si pide tono de marketing o conversión, aplícalo.
-   - BLOQUES PERSONALIZADOS: Genera cada bloque solicitado en el array "customBlocks". Si pide Preguntas Frecuentes, formula preguntas inteligentes y respuestas claras sobre los servicios del sitio en formato HTML (<p><strong>¿Pregunta?</strong><br/>Respuesta...</p>). Si pidió cantidad o colores específicos, cúmplelo.
+   - TÍTULO: Si el administrador proporcionó una directiva para el título ("${titlePrompt}"), DEBES ADAPTARTE DIRECTAMENTE A LO QUE PIDIÓ (incluso si pide emojis, palabras clave de alto impacto o estilo libre). Si pidió un ángulo, enfoque o palabras clave específicas (ej: inscripciones, innovación, calidad, tecnología, etc.), ese ángulo DEBE SER EL CORAZÓN DEL TÍTULO redactado de manera 100% original, creativa y vendedora.
+     * CERO PLANTILLAS: ESTÁ TERMINANTEMENTE PROHIBIDO usar frases prearmadas, clichés o plantillas fijas. Redacta un titular original, único y fresco basado estrictamente en el contenido real de la página web y en el estilo pedido por el administrador.
+     * PROHIBIDO COPIAR EL TÍTULO ORIGINAL: Si el administrador dio una instrucción de título, ESTÁ TERMINANTEMENTE PROHIBIDO devolver el título original de la web o una copia textual de la etiqueta title. Redacta un nuevo titular comercial según lo pedido.
+     * REGLA ESTRICTA DE RESTRICCIÓN NEGATIVA DE NOMBRE: Si el administrador pide que el título NO contenga el nombre de la institución (ej: 'que no contenga el nombre de la institucion', 'sin el nombre', 'no incluir el nombre', 'sin mencionar la institucion'), ESTÁ TERMINANTEMENTE PROHIBIDO incluir '${entityName}' o el nombre de la institución en el título. Genera ÚNICAMENTE el titular o eslogan publicitario/comercial de alto impacto, enfocado directamente en la propuesta de valor sin mencionar a la entidad.
+     * Si NO pidió omitir el nombre, combina de forma natural y atractiva el nombre con la propuesta destacada sin fórmulas fijas.
+     * JAMÁS devuelvas las palabras de la instrucción como parte del título (ej: si pide "Especialista en marketing y haz un título...", NO escribas "Especialista en marketing..." en el título). NUNCA devuelvas solo el nombre seco si se pidió impacto.
+   - DESCRIPCIÓN PRINCIPAL: Si el administrador pide una cantidad exacta de párrafos (ej: "5 párrafos"), REDACTA EXACTAMENTE ESA CANTIDAD DE PÁRRAFOS en HTML <p>...</p>. Si pide subtítulos/títulos en negrita o letras negras y su explicación, estructura cada párrafo como <p><strong>Título del Párrafo:</strong> Explicación persuasiva y detallada con excelente SEO...</p>. CADA PÁRRAFO DEBE TENER UN CONTENIDO ÚNICO Y DIFERENTE (Misión/Propuesta, Carreras y Títulos Oficiales, Modalidades Flexibles, Innovación y Salida Laboral, Admisiones y Vías Oficiales). ESTÁ TOTALMENTE PROHIBIDO REPETIR ORACIONES O FRASES GENÉRICAS ENTRE PÁRRAFOS. Si pide emojis, íconos o estilo específico, aplícalo libremente. Si la entidad es una universidad o institución educativa, habla EXCLUSIVAMENTE de su propuesta académica, carreras, modalidades de cursado, campus y admisiones; JAMÁS menciones hospitales, emergencias o guardias médicas a menos que sea un hospital clínico prestador de salud.
+   - BLOQUES PERSONALIZADOS: Genera cada bloque solicitado en el array "customBlocks".
+     * TÍTULO TEMÁTICO: El Título del bloque define la temática central si el prompt solo especifica formato, estilo o colores (ej: si el título es "Preguntas Frecuentes", el contenido DEBE ser de preguntas frecuentes sobre los servicios y ofertas reales del sitio).
+     * CONTEXTO Y CONTINUIDAD: Si el administrador pide tener en cuenta la descripción o bloques anteriores, revísalos e integra la información manteniendo total coherencia.
+     * PREGUNTAS FRECUENTES Y CANTIDAD: Formula preguntas inteligentes y respuestas claras sobre los servicios del sitio en formato HTML. Respeta RIGUROSAMENTE la CANTIDAD de preguntas pedidas (ej: si pide "2 preguntas", genera EXACTAMENTE 2 preguntas y 2 respuestas, NI UNA MÁS NI UNA MENOS).
+     * PROHIBIDO WIZARDS/BOTONES: ESTÁ ESTRICTAMENTE PROHIBIDO tomar botones o etiquetas de filtros/wizards de formularios de la web (como "¿Qué estás buscando?", "¿Cuál va a ser tu próximo paso?").
+     * COLORES Y FORMATO: Si el administrador pide colores específicos (ej: "preguntas en rojo y su respuesta en negro" o "de azul el título"), APLICA EL ESTILO EN LÍNEA: <p><strong style="color: #dc2626;">¿Pregunta en rojo?</strong><br/><span style="color: #000000;">Respuesta en negro...</span></p>. Si pide emojis o íconos, inclúyelos libremente.
+   - INFORMACIÓN DEL OFERENTE ('providerInfo'): Resumen institucional conciso de 1 o 2 oraciones (máximo 40 palabras) pero MUY rico, concreto y personalizado. TOTALMENTE PROHIBIDO usar plantillas clichés vacías como "es un establecimiento y prestador de servicios en...". Describe qué hace la entidad, su especialidad, áreas asistenciales o académicas de excelencia, tomando aspectos clave de la descripción principal o del sitio web.
 2. CERO PLANTILLAS RÍGIDAS FIJAS: No uses esquemas estáticos repetitivos. Cada publicación debe redactarse a medida según la actividad real de la entidad y las instrucciones del administrador.
 3. Fidelidad factual y Reputación en Google Maps:
    - Basa los textos en los servicios, ofertas, propuestas y datos reales de la web de "${entityName}".
-   - 'detectedFoundingYear': Año real y verdadero en que se fundó la institución o comenzó sus actividades históricas (ej: "1987", "1903", "2022"). Deduce o investiga de la web y de tus conocimientos el año verídico de inicio. TOTALMENTE PROHIBIDO inventar años genéricos como "2010" o "2015".
-   - 'detectedRating': Calificación numérica real de 1.0 a 5.0 (ej: "4.8", "4.5", "5.0") que tiene el establecimiento en Google Maps de su SEDE PRINCIPAL (Casa Central). Si hay múltiples sedes, toma obligatoriamente la de la sede principal. Si no posee ficha en Google Maps o no hay datos, pon "0".
-   - 'detectedReviewCount': Cantidad exacta de reseñas / comentarios de usuarios que tiene en Google Maps en esa sede principal (ej: "142", "26"). Si no posee, pon "0".
+   - 'detectedFoundingYear': Año real y verdadero en que se fundó la institución o comenzó sus actividades históricas (ej: "1987", "1969", "1903", "2022"). TOTALMENTE PROHIBIDO tomar el año de copyright del pie de página de la web (como "2024", "2025" o "2026"), ya que eso es solo la fecha técnica del sitio web y NO el año de origen de la entidad. Si no hay año histórico verídico comprobado, devuelve "".
+   - 'detectedRating': Calificación numérica real de 1.0 a 5.0 (ej: "4.8", "2.6", "4.5", "5.0") que tiene el establecimiento en Google Maps de su SEDE PRINCIPAL (Casa Central / Sede Matriz). Si hay múltiples sedes, toma OBLIGATORIAMENTE la de la sede principal. Si no posee ficha en Google Maps o no hay datos, pon "0".
+   - 'detectedReviewCount': Cantidad exacta de reseñas / opiniones de usuarios que tiene en Google Maps en esa sede principal (ej: "714", "142", "26"). Si no posee, pon "0".
    - 'detectedCommentsUrl': Enlace directo o de búsqueda a las opiniones en Google Maps de su sede principal.
 4. CLASIFICACIÓN TAXONÓMICA DINÁMICA Y SELECCIÓN MÚLTIPLE:
    - El administrador crea los bloques con taxonomías: actividad, modalidad, tipos, categoria, idiomas.
@@ -2102,7 +2436,7 @@ HIERARQUÍA DE AUTORIDAD EDITORIAL (REGLAS SUPREMAS):
       "body": "<p>Contenido HTML en español...</p>"
     }
   ],
-  "providerInfo": "Resumen institucional conciso en español de 1 o 2 oraciones",
+  "providerInfo": "Resumen institucional conciso y rico en español de 1 o 2 oraciones (tomando lo mejor de la descripción sin plantillas genéricas)",
   "detectedPublisherName": "Nombre oficial completo de la entidad (resolviendo siglas si aplica)",
   "detectedAddress": "Dirección física vigente del pie de página o contacto",
   "detectedFoundingYear": "2022",
@@ -2119,10 +2453,13 @@ HIERARQUÍA DE AUTORIDAD EDITORIAL (REGLAS SUPREMAS):
   "languages": ["Español", "Inglés"]
 }`;
 
+  const omitUnifiedTitleName = checkPromptOmitEntityName(titlePrompt);
+
   const userPrompt = `=== DIRECTIVAS EDITORIALES DEL ADMINISTRADOR (MÁXIMA PRIORIDAD) ===
 1. DIRECTIVA PARA EL TÍTULO:
 "${titlePrompt || "Crear un título claro, comercial, atractivo y representativo que presente al establecimiento y su propuesta principal."}"
-
+${omitUnifiedTitleName ? "\n--> REGLA CRÍTICA OBLIGATORIA: El administrador ha exigido que el título NO contenga el nombre de la institución. ESTÁ TERMINANTEMENTE PROHIBIDO poner '" + entityName + "' en el título; genera únicamente el eslogan publicitario o titular comercial de alto impacto.\n" : ""}
+${titlePrompt ? "\n--> REGLA OBLIGATORIA: Redacta un titular publicitario y comercial nuevo acorde a esta directiva. ESTÁ TOTALMENTE PROHIBIDO copiar textualmente el 'Título original de la web' o devolver solo el nombre.\n" : ""}
 2. DIRECTIVA PARA LA DESCRIPCIÓN PRINCIPAL:
 "${descPrompt || "Escribir una descripción profesional en párrafos HTML <p> explicando qué ofrece, su alcance y vías oficiales."}"
 ${customBlocksDirective}
@@ -2166,7 +2503,41 @@ GENERA EL OBJETO JSON COMPLETO CUMPLIENDO ESTRICTAMENTE TODAS LAS DIRECTIVAS EDI
     if (/^(?:sin[-_\s]*datos|no[-_\s]*disponible|n\/?a|untitled|sin[-_\s]*t[ií]tulo)$/i.test(rawTitle)) {
       rawTitle = "";
     }
-    const cleanTitle = cleanTitleString(rawTitle) || entityName;
+    let cleanTitle = cleanTitleString(rawTitle);
+
+    // Si el usuario dio un prompt de título pero el modelo devolvió textualmente el título crudo de la web o el nombre:
+    const rawWebTitle = cleanTitleString(context.rawPageTitle || "");
+    const isModelEcho = Boolean(
+      titlePrompt &&
+      cleanTitle &&
+      rawWebTitle &&
+      (cleanTitle.toLowerCase() === rawWebTitle.toLowerCase() ||
+       cleanTitle.toLowerCase() === entityName.toLowerCase() ||
+       cleanTitle.toLowerCase() === cleanPublisher.toLowerCase())
+    );
+
+    if (isModelEcho) {
+      console.log(`[UnifiedPublicationAgent] El modelo unificado devolvió el título web crudo (${cleanTitle}). Invocando Agente de Título dedicado con prompt: "${titlePrompt}"`);
+      try {
+        const dedicatedTitleRes = await runTitleAgent(context, titlePrompt);
+        if (dedicatedTitleRes?.success && dedicatedTitleRes.data?.title) {
+          cleanTitle = dedicatedTitleRes.data.title;
+        }
+      } catch (err: any) {
+        console.warn(`[UnifiedPublicationAgent] Fallback a runTitleAgent falló:`, err?.message);
+      }
+    }
+
+    if (omitUnifiedTitleName) {
+      cleanTitle = cleanTitleOmitEntity(cleanTitle, entityName, cleanPublisher);
+      if (!cleanTitle || cleanTitle.length < 8) {
+        const liveCandidate = (context.headings || []).find((h) => h && h.length > 12 && h.length < 90 && !checkPromptOmitEntityName(h) && !h.toLowerCase().includes(entityName.toLowerCase()) && !/¿|\?|menu|login|buscar|inicio/i.test(h)) ||
+          (context.metaDescription && context.metaDescription.length > 15 ? context.metaDescription.slice(0, 80) : "");
+        cleanTitle = liveCandidate ? cleanTitleOmitEntity(liveCandidate, entityName, cleanPublisher) : cleanTitle;
+      }
+    } else if (!cleanTitle) {
+      cleanTitle = entityName;
+    }
     const titleI18n: I18nRecord = {
       es: cleanTitle,
       en: "",
@@ -2228,6 +2599,9 @@ GENERA EL OBJETO JSON COMPLETO CUMPLIENDO ESTRICTAMENTE TODAS LAS DIRECTIVAS EDI
         }
       }
 
+      bodyHtml = enforceFaqCountAndFilter(bodyHtml, cb.prompt);
+      bodyHtml = applyPromptColorStyles(bodyHtml, cb.prompt);
+
       extraDescriptions.push({
         title: bTitle,
         titleI18n: {
@@ -2251,8 +2625,8 @@ GENERA EL OBJETO JSON COMPLETO CUMPLIENDO ESTRICTAMENTE TODAS LAS DIRECTIVAS EDI
 
     // 4. INFORMACIÓN DEL PROVEEDOR
     let pInfo = String(parsed.providerInfo || parsed.providerInfoI18n?.es || "").trim();
-    if (!pInfo) {
-      pInfo = `${entityName} es un establecimiento y prestador de servicios${locationText ? ` con sede en ${locationText}` : ""}.`;
+    if (!pInfo || pInfo.includes("es un establecimiento y prestador de servicios") || pInfo.length < 20) {
+      pInfo = buildRichProviderInfo(entityName, context.city || "", context.country || "", context, rawDesc);
     }
     const providerInfoI18n: I18nRecord = {
       es: pInfo,
