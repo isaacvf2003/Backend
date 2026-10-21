@@ -34,6 +34,8 @@ interface RefineFieldRequest {
   provider?: "auto" | "gemini" | "openai";
   conversationHistory?: ConversationMessage[];
   variationIndex?: number;
+  mainDescription?: string;
+  previousBlocks?: Array<{ title: string; body: string }>;
 }
 
 async function quickInvestigateUrl(url: string): Promise<{ headings: string[]; paragraphs: string[]; mainText: string; pageTitle?: string }> {
@@ -83,6 +85,8 @@ export async function POST(req: Request) {
       provider = "auto",
       conversationHistory = [],
       variationIndex = 0,
+      mainDescription = "",
+      previousBlocks = [],
     } = body;
 
     if (!prompt || !prompt.trim()) {
@@ -120,6 +124,8 @@ export async function POST(req: Request) {
       variationIndex,
       currentText,
       autoTranslate: Boolean(autoTranslate),
+      mainDescription: mainDescription || undefined,
+      previousBlocks: Array.isArray(previousBlocks) && previousBlocks.length > 0 ? previousBlocks : undefined,
     };
 
     // Construct the admin's effective prompt including conversation history if applicable
