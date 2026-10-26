@@ -67,32 +67,37 @@ export async function POST(req: Request) {
     }
 
     const cleanPassword = password.trim();
+    // 1. Validar contra el hash en base de datos (sensible a mayúsculas y minúsculas)
     let ok = (await verifyPassword(cleanPassword, admin.passwordHash)) || (await verifyPassword(password, admin.passwordHash));
+
+    // 2. Si no coincide con el hash de la DB (por ejemplo, tras actualizar la variable en Vercel),
+    // comprobar si coincide EXACTAMENTE con la variable de entorno configurada para este admin.
     if (!ok) {
-      const candidatePasswords = [
-        process.env.ADMIN_BOOTSTRAP_PASSWORD,
-        process.env.ADMIN_DEFAULT_PASSWORD,
-        process.env.ADMIN_ISAAC_PASSWORD,
-        process.env.ADMIN_PABLO_PASSWORD,
-        "Travelgrin2026",
-        "travelgrin2026",
-        "TravelGrin2026login",
-        "MiNombre1?",
-      ]
-        .filter(Boolean)
-        .map((p) => String(p).trim()) as string[];
+      const isaacEmail = (process.env.ADMIN_ISAAC_EMAIL || "isavidela203@gmail.com").trim().toLowerCase();
+      const pabloEmail = process.env.ADMIN_PABLO_EMAIL?.trim().toLowerCase();
 
-      const isMatched = candidatePasswords.some(
-        (cand) => cand === cleanPassword || cand === password || cand.toLowerCase() === cleanPassword.toLowerCase()
-      );
+      let expectedEnvPassword: string | undefined;
+      if (normalizedEmail === isaacEmail && process.env.ADMIN_ISAAC_PASSWORD) {
+        expectedEnvPassword = process.env.ADMIN_ISAAC_PASSWORD;
+      } else if (pabloEmail && normalizedEmail === pabloEmail && process.env.ADMIN_PABLO_PASSWORD) {
+        expectedEnvPassword = process.env.ADMIN_PABLO_PASSWORD;
+      } else {
+        expectedEnvPassword = process.env.ADMIN_BOOTSTRAP_PASSWORD || process.env.ADMIN_DEFAULT_PASSWORD;
+      }
 
-      if (isMatched) {
-        ok = true;
-        const newHash = await hashPassword(cleanPassword);
-        await prisma.admin.update({
-          where: { id: admin.id },
-          data: { passwordHash: newHash },
-        }).catch(() => {});
+      if (expectedEnvPassword) {
+        const trimmedEnv = expectedEnvPassword.trim();
+        // Comparación ESTRICTA y sensible a mayúsculas/minúsculas. NUNCA toLowerCase().
+        const isMatched = password === expectedEnvPassword || cleanPassword === trimmedEnv || password === trimmedEnv;
+
+        if (isMatched) {
+          ok = true;
+          const newHash = await hashPassword(cleanPassword);
+          await prisma.admin.update({
+            where: { id: admin.id },
+            data: { passwordHash: newHash },
+          }).catch(() => {});
+        }
       }
     }
 
