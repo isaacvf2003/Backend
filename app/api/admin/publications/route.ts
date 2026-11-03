@@ -21,7 +21,6 @@ export async function GET() {
 
   const items = await prisma.publication.findMany({
     orderBy: [{ createdAt: "desc" }],
-    take: 50,
     include: {
       filterOptions: {
         include: { filterOption: true },
