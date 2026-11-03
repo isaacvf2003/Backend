@@ -850,7 +850,7 @@ export async function GET(req: Request) {
     items,
   }, {
     headers: {
-      "Cache-Control": "public, max-age=15, s-maxage=15, stale-while-revalidate=15",
+      "Cache-Control": "public, max-age=60, s-maxage=180, stale-while-revalidate=300",
     },
   });
 }
