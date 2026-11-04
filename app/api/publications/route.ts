@@ -174,7 +174,7 @@ let cachedCategories: { data: any[]; timestamp: number } | null = null;
 export async function GET(req: Request) {
   const url = new URL(req.url);
   const page = toInt(url.searchParams.get("page"), 1);
-  const perPage = Math.min(toInt(url.searchParams.get("perPage"), 12), 50);
+  const perPage = Math.min(toInt(url.searchParams.get("perPage"), 12), 500);
 
   const status = url.searchParams.get("status") ?? "active";
 
