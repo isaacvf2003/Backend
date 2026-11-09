@@ -1,12 +1,13 @@
 /**
- * AI Smart Search Engine for Travelgrin Backend
- * Multi-layer hybrid NLP & LLM semantic query analyzer with Deep Intent Disambiguation,
- * Academic Career Offering Verifier, Healthcare / Telephony Domain Isolation, and Geographic Grounding.
+ * AI Smart Search Engine for Travelgrin Frontend & Backend
+ * Multi-layer hybrid NLP & LLM semantic query analyzer with Deep Multi-Intent Disambiguation,
+ * Academic Career Offering Verifier, Compound Queries Combiner, and Geographic Grounding.
  */
 
 export interface ParsedSearchIntent {
-  intent: "telephony" | "health" | "education" | "migration" | "housing" | "work" | "language" | "business" | "tourism" | "general";
+  intent: "telephony" | "health" | "education" | "migration" | "housing" | "work" | "language" | "business" | "automotive" | "legal" | "entertainment" | "general";
   secondaryIntents?: string[];
+  intents: string[];
   requiredCareer?: string | null;
   careerAliases?: string[];
   targetCategories: string[];
@@ -73,28 +74,28 @@ export const CONVERSATIONAL_STOPWORDS = new Set([
 ]);
 
 // Worldwide and Regional Geographies Map aligned with ApiCountries
-const KNOWN_LOCATIONS: Array<{
+export const KNOWN_LOCATIONS: Array<{
   names: string[];
   city?: string;
   country: string;
 }> = [
   // Argentina & Provinces / Cities
-  { names: ["mendoza", "ciudad de mendoza", "godoy cruz", "guaymallen", "lujan de cuyo", "san rafael"], city: "mendoza", country: "argentina" },
-  { names: ["cordoba", "cordoba capital", "villa maria", "rio cuarto"], city: "cordoba", country: "argentina" },
-  { names: ["buenos aires", "caba", "capital federal", "bs as", "gran buenos aires", "quilmes", "san isidro", "moron"], city: "buenos aires", country: "argentina" },
+  { names: ["mendoza", "ciudad de mendoza", "godoy cruz", "guaymallen", "lujan de cuyo", "san rafael", "maipu", "las heras"], city: "mendoza", country: "argentina" },
+  { names: ["cordoba", "cordoba capital", "villa maria", "rio cuarto", "carlos paz", "villa carlos paz"], city: "cordoba", country: "argentina" },
+  { names: ["buenos aires", "caba", "capital federal", "bs as", "gran buenos aires", "quilmes", "san isidro", "moron", "palermo", "recoleta", "belgrano"], city: "buenos aires", country: "argentina" },
   { names: ["rosario"], city: "rosario", country: "argentina" },
-  { names: ["salta"], city: "salta", country: "argentina" },
+  { names: ["salta", "salta capital"], city: "salta", country: "argentina" },
   { names: ["bariloche", "san carlos de bariloche"], city: "bariloche", country: "argentina" },
   { names: ["la plata"], city: "la plata", country: "argentina" },
-  { names: ["mar del plata"], city: "mar del plata", country: "argentina" },
+  { names: ["mar del plata", "mardel"], city: "mar del plata", country: "argentina" },
   { names: ["san juan"], city: "san juan", country: "argentina" },
   { names: ["tucuman", "san miguel de tucuman"], city: "tucuman", country: "argentina" },
   { names: ["neuquen"], city: "neuquen", country: "argentina" },
   { names: ["santa fe"], city: "santa fe", country: "argentina" },
-  { names: ["san luis"], city: "san luis", country: "argentina" },
+  { names: ["san luis", "villa mercedes"], city: "san luis", country: "argentina" },
   { names: ["jujuy", "san salvador de jujuy"], city: "jujuy", country: "argentina" },
   { names: ["corrientes"], city: "corrientes", country: "argentina" },
-  { names: ["posadas", "misiones"], city: "posadas", country: "argentina" },
+  { names: ["posadas", "misiones", "iguazu", "puerto iguazu"], city: "posadas", country: "argentina" },
   { names: ["argentina", "argentine", "argentinien"], country: "argentina" },
 
   // Spain
@@ -142,20 +143,20 @@ const KNOWN_LOCATIONS: Array<{
   { names: ["brasil", "brazil", "brasilien", "bresil"], country: "brasil" },
 
   // Americas
-  { names: ["santiago", "santiago de chile"], city: "santiago", country: "chile" },
+  { names: ["santiago", "santiago de chile", "vina del mar", "valparaiso", "concepcion"], city: "santiago", country: "chile" },
   { names: ["chile"], country: "chile" },
   { names: ["bogota"], city: "bogota", country: "colombia" },
   { names: ["medellin"], city: "medellin", country: "colombia" },
   { names: ["colombia"], country: "colombia" },
   { names: ["lima"], city: "lima", country: "peru" },
   { names: ["peru"], country: "peru" },
-  { names: ["ciudad de mexico", "cdmx", "guadalajara", "monterrey"], city: "ciudad de mexico", country: "mexico" },
+  { names: ["ciudad de mexico", "cdmx", "guadalajara", "monterrey", "cancun"], city: "ciudad de mexico", country: "mexico" },
   { names: ["mexico"], country: "mexico" },
-  { names: ["montevideo", "punta del este"], city: "montevideo", country: "uruguay" },
+  { names: ["montevideo", "punta del este", "colonia del sacramento"], city: "montevideo", country: "uruguay" },
   { names: ["uruguay"], country: "uruguay" },
-  { names: ["asuncion"], city: "asuncion", country: "paraguay" },
+  { names: ["asuncion", "ciudad del este"], city: "asuncion", country: "paraguay" },
   { names: ["paraguay"], country: "paraguay" },
-  { names: ["la paz", "santa cruz de la sierra"], city: "la paz", country: "bolivia" },
+  { names: ["la paz", "santa cruz de la sierra", "cochabamba"], city: "la paz", country: "bolivia" },
   { names: ["bolivia"], country: "bolivia" },
   { names: ["quito", "guayaquil"], city: "quito", country: "ecuador" },
   { names: ["ecuador"], country: "ecuador" },
@@ -270,7 +271,7 @@ export function extractPassportEntities(q: string): string | null {
 /**
  * Known Academic Careers & Aliases Dictionary
  */
-const ACADEMIC_CAREERS_MAP: Record<string, string[]> = {
+export const ACADEMIC_CAREERS_MAP: Record<string, string[]> = {
   medicina: ["medicina", "ciencias medicas", "medico", "medica", "fmed", "carrera de medicina", "facultad de medicina"],
   abogacia: ["abogacia", "derecho", "ciencias juridicas", "leyes", "abogado", "facultad de derecho", "carrera de abogacia"],
   odontologia: ["odontologia", "dentista", "odontologo", "odontologa", "facultad de odontologia"],
@@ -287,16 +288,12 @@ const ACADEMIC_CAREERS_MAP: Record<string, string[]> = {
   farmacia: ["farmacia", "bioquimica", "ciencias farmaceuticas"],
 };
 
-/**
- * Knowledge Base for Institutional Degree Programs & Location Availability
- * Enables exact verification of which institutions actually offer specific degrees in specific cities.
- */
-interface InstitutionKnowledge {
+export interface InstitutionKnowledge {
   nameAliases: string[];
   type: "university" | "health_provider" | "legal_provider" | "telephony_provider";
   offeredCareers: Array<{
     careerKey: string;
-    cities?: string[]; // ["cordoba"] or ["all"]
+    cities?: string[];
   }>;
   notOfferedInCities?: Array<{
     careerKey: string;
@@ -304,7 +301,7 @@ interface InstitutionKnowledge {
   }>;
 }
 
-const INSTITUTION_KNOWLEDGE_BASE: InstitutionKnowledge[] = [
+export const INSTITUTION_KNOWLEDGE_BASE: InstitutionKnowledge[] = [
   {
     nameAliases: ["siglo 21", "universidad siglo 21", "ues21", "siglo xxi"],
     type: "university",
@@ -335,7 +332,7 @@ const INSTITUTION_KNOWLEDGE_BASE: InstitutionKnowledge[] = [
       { careerKey: "contador", cities: ["all", "buenos aires", "distancia"] },
     ],
     notOfferedInCities: [
-      { careerKey: "medicina", city: "all" }, // KENNEDY NO TIENE MEDICINA
+      { careerKey: "medicina", city: "all" },
       { careerKey: "medicina", city: "mendoza" },
     ],
   },
@@ -343,7 +340,7 @@ const INSTITUTION_KNOWLEDGE_BASE: InstitutionKnowledge[] = [
     nameAliases: ["uncuyo", "universidad nacional de cuyo", "universidad de cuyo"],
     type: "university",
     offeredCareers: [
-      { careerKey: "medicina", cities: ["mendoza"] }, // FCM UNCUYO EN MENDOZA
+      { careerKey: "medicina", cities: ["mendoza"] },
       { careerKey: "odontologia", cities: ["mendoza"] },
       { careerKey: "enfermeria", cities: ["mendoza"] },
       { careerKey: "abogacia", cities: ["mendoza"] },
@@ -356,7 +353,7 @@ const INSTITUTION_KNOWLEDGE_BASE: InstitutionKnowledge[] = [
     nameAliases: ["universidad de mendoza", "um mendoza", "um"],
     type: "university",
     offeredCareers: [
-      { careerKey: "medicina", cities: ["mendoza", "rio cuarto"] }, // TIENE MEDICINA EN MENDOZA
+      { careerKey: "medicina", cities: ["mendoza", "rio cuarto"] },
       { careerKey: "odontologia", cities: ["mendoza"] },
       { careerKey: "kinesiologia", cities: ["mendoza"] },
       { careerKey: "abogacia", cities: ["mendoza"] },
@@ -408,7 +405,6 @@ const INSTITUTION_KNOWLEDGE_BASE: InstitutionKnowledge[] = [
 
 /**
  * Verified Offering Evaluator ("Agente Investigador y Proveedor")
- * Validates whether a publication actually offers a requested academic career in a target city.
  */
 export function verifyInstitutionCareerOffering(
   p: any,
@@ -419,7 +415,6 @@ export function verifyInstitutionCareerOffering(
   const category = normalizeSearchText(p.category || "");
   const primaryGroupKey = normalizeSearchText(p.primaryGroupKey || "");
 
-  // Must belong to education
   const isEducationPub =
     category.includes("educacion") ||
     category.includes("universidad") ||
@@ -450,7 +445,6 @@ export function verifyInstitutionCareerOffering(
   for (const inst of INSTITUTION_KNOWLEDGE_BASE) {
     const matchesInstName = inst.nameAliases.some((alias) => titleText.includes(alias) || fullText.includes(alias));
     if (matchesInstName) {
-      // Check if known to NOT be offered in this city / overall
       if (inst.notOfferedInCities) {
         for (const notOffered of inst.notOfferedInCities) {
           if (notOffered.careerKey === requiredCareerKey) {
@@ -465,7 +459,6 @@ export function verifyInstitutionCareerOffering(
         }
       }
 
-      // Check if offered in this institution
       const offering = inst.offeredCareers.find((c) => c.careerKey === requiredCareerKey);
       if (offering) {
         if (!normalizedCity) return { matches: true, confidence: 1 };
@@ -490,7 +483,6 @@ export function verifyInstitutionCareerOffering(
   });
 
   if (hasDirectCareerMention) {
-    // If a city is specified, verify if publication mentions this city or sede
     if (normalizedCity) {
       const travelDestinations = Array.isArray(fields.travelDestinations) ? fields.travelDestinations : [];
       const headquarterLocations = Array.isArray(fields.headquarterLocations) ? fields.headquarterLocations : [];
@@ -502,14 +494,22 @@ export function verifyInstitutionCareerOffering(
       ].join(" "));
 
       if (locText.includes(normalizedCity)) {
-        return { matches: true, confidence: 0.9 };
+        return { matches: true, confidence: 0.95 };
       }
-      return { matches: true, confidence: 0.7 };
+      return { matches: true, confidence: 0.75 };
     }
     return { matches: true, confidence: 0.9 };
   }
 
-  // 3. Fallback: Institution does not mention this career in its text/fields
+  // 3. If user is searching generally for study in this city without naming an incompatible institution,
+  // institutions physically located in that city should be valid alternatives
+  if (normalizedCity) {
+    const locText = normalizeSearchText([p.city, p.country].filter(Boolean).join(" "));
+    if (locText.includes(normalizedCity)) {
+      return { matches: true, confidence: 0.8, reason: "Institución educativa en la ciudad solicitada" };
+    }
+  }
+
   return {
     matches: false,
     confidence: 0.8,
@@ -517,9 +517,23 @@ export function verifyInstitutionCareerOffering(
   };
 }
 
+export const DOMAIN_CORE_ANCHORS: Record<string, string[]> = {
+  telephony: ["esim", "chip", "sim", "datos moviles", "celular", "movil", "telefonia", "roaming", "linea movil", "internet movil", "conectividad", "gigas", "5g", "4g", "cobertura movil", "cobertura mobil"],
+  health: ["salud", "medicina", "medico", "medica", "hospital", "clinica", "sanatorio", "obra social", "prepaga", "osep", "osde", "seguro de vida", "cobertura medica", "cobertura de salud", "seguro medico", "seguro de salud", "asistencia medica", "atencion medica", "doctor"],
+  education: ["universidad", "facultad", "estudiar", "estudio", "carrera", "carreras", "grado", "posgrado", "licenciatura", "medicina", "abogacia", "ingenieria", "instituto", "estudios", "academico", "master", "maestria", "formacion", "educacion"],
+  migration: ["visa", "visas", "visado", "ciudadania", "pasaporte", "migratorio", "migraciones", "radicacion", "residencia", "consulado", "embajada", "abogado migratorio", "tramite", "working holiday"],
+  housing: ["alojamiento", "hospedaje", "residencia estudiantil", "departamento", "depto", "habitacion", "hotel", "hoteles", "motel", "moteles", "hostel", "alquiler", "piso", "vivienda", "estadia"],
+  automotive: ["automotor", "auto", "autos", "alquiler de auto", "alquiler de autos", "rent a car", "vehiculo", "vehiculos", "coche", "coches", "registro automotor", "transferencia automotor"],
+  legal: ["abogado", "abogada", "abogados", "estudio juridico", "asesoria legal", "asistencia legal", "derecho", "legal"],
+  entertainment: ["entretenimiento", "ocio", "turismo", "tour", "tours", "excursion", "excursiones", "paseo", "paseos", "vida nocturna", "actividades", "espectaculos", "boliches"],
+  work: ["trabajo", "empleo", "pasantia", "pasantias", "practica", "practicas", "voluntariado", "laboral", "remunerado", "sueldo"],
+  language: ["idioma", "idiomas", "ingles", "italiano", "portugues", "aleman", "frances", "curso de ingles", "clases de ingles", "curso de idiomas", "aprender ingles"],
+  business: ["negocios", "emprendimiento", "empresa", "inversion", "sociedad", "comercio", "startup", "coworking", "oficinas"],
+};
+
 /**
- * Universal NLP Intent Analyzer (Tier 1 Offline Analyzer)
- * Deeply disambiguates Study/University vs Health/Insurance vs Legal/Lawyers vs Telephony.
+ * Universal NLP Multi-Intent Analyzer (Tier 1 Offline Analyzer)
+ * Supports multi-intent compound queries (e.g. study + telephony, housing + visa, etc.)
  */
 export function parseContextualIntent(queryRaw: string): ParsedSearchIntent {
   const q = normalizeSearchText(queryRaw);
@@ -531,162 +545,155 @@ export function parseContextualIntent(queryRaw: string): ParsedSearchIntent {
   const targetKeywords: string[] = [];
   const negativeKeywords: string[] = [];
   const prohibitedCategories: string[] = [];
-  let primaryIntent: ParsedSearchIntent["intent"] = "general";
+  const detectedIntents: Array<ParsedSearchIntent["intent"]> = [];
   let requiredCareer: string | null = null;
   let careerAliases: string[] = [];
   let isPrestacion = false;
 
-  // Detect Explicit Academic Study Markers
-  const hasStudyAction = /(estudiar|estudio|estudios|cursar|inscribirme|inscripcion|ingreso|carrera|carreras|grado|licenciatura|posgrado|master|maestria|doctorado|facultad|universidad|instituto|study|studying|degree|universita|laurea|faculdade|studieren|etudier|etudiant)/.test(q);
+  // Signal detectors
+  const hasStudySignal = /(estudiar|estudio|estudios|cursar|inscribirme|inscripcion|ingreso|carrera|carreras|grado|licenciatura|posgrado|master|maestria|doctorado|facultad|universidad|instituto|study|studying|degree|universita|laurea|faculdade|studieren|etudier|etudiant)/.test(q);
+  const hasTelephonySignal = /(movil|celular|telefono|telefonica|telefonia|esim|chip|sim\s*card|datos\s*moviles|roaming|internet\s*movil|linea\s*movil|conectividad|5g|4g|gigas|mobile\s*data|scheda\s*sim|cartao\s*sim|dados\s*moveis|sim\s*karte)/.test(q) ||
+    (/(cobertura|plan|pack)/.test(q) && /(movil|mobil|celular|datos|chip|esim|sim)/.test(q));
+  const hasHealthSignal = /(salud|obra\s*social|prepaga|cobertura\s*medica|cobertura\s*de\s*salud|seguro\s*medico|seguro\s*de\s*salud|asistencia\s*al\s*viajero|asistencia\s*medica|atencion\s*medica|sanatorio|clinica|hospital|osep|osde|swiss\s*medical|galeno|doctor|medicos)/.test(q);
+  const hasMigrationSignal = /(visa|visas|visado|ciudadania|pasaporte|migratorio|migraciones|radicacion|residencia|tramite\s*de\s*visa|tramite\s*de\s*ciudadania|gestor\s*migratorio|consulado|embajada|working\s*holiday|nomada\s*digital)/.test(q);
+  const hasHousingSignal = /(alojamiento|hospedaje|residencia\s*estudiantil|habitacion|cuarto|departamento|depto|hotel|hoteles|motel|moteles|hostel|hostels|alquiler|alquiler\s*temporario|vivienda|piso|estadia|estadias)/.test(q);
+  const hasAutomotiveSignal = /(automotor|auto|autos|alquiler\s*de\s*auto|alquiler\s*de\s*autos|rent\s*a\s*car|vehiculo|vehiculos|coche|coches|registro\s*automotor|transferencia\s*automotor|licencia\s*de\s*conducir)/.test(q);
+  const hasLegalSignal = /(abogado|abogada|abogados|estudio\s*juridico|asesoria\s*legal|asistencia\s*legal|derecho\s*legal|servicios\s*legales)/.test(q);
+  const hasEntertainmentSignal = /(entretenimiento|ocio|turismo|tour|tours|excursion|excursiones|paseo|paseos|vida\s*nocturna|actividades|espectaculos|boliches|guias)/.test(q);
+  const hasWorkSignal = /(trabajo|empleo|pasantia|pasantias|practica|practicas|voluntariado|laboral|remunerado|sueldo|work|job|internship)/.test(q);
+  const hasLanguageSignal = /(idioma|idiomas|aprender\s*ingles|clases\s*de\s*ingles|curso\s*de\s*ingles|curso\s*de\s*italiano|toefl|ielts|curso\s*de\s*idiomas)/.test(q);
+  const hasBusinessSignal = /(negocios|emprendimiento|empresa|coworking|oficinas|inversion|sociedad|comercio|startup)/.test(q);
 
-  // Detect Explicit Health / Obra Social / Insurance Markers
-  const hasHealthCoverageAction = /(cobertura|obra\s*social|prepaga|seguro|asistencia\s*al\s*viajero|asistencia\s*medica|atencion\s*medica|sanatorio|clinica|hospital|osep|osde|swiss\s*medical|galeno|guardia|medicamentos|farmacia|health\s*insurance|medical\s*coverage|plano\s*de\s*saude|assicurazione\s*sanitaria)/.test(q);
+  // Check career key match
+  for (const [careerKey, aliases] of Object.entries(ACADEMIC_CAREERS_MAP)) {
+    const matchCareer = aliases.some((alias) => new RegExp(`\\b${alias}\\b`, "i").test(q));
+    if (matchCareer) {
+      requiredCareer = careerKey;
+      careerAliases = aliases;
+      break;
+    }
+  }
 
-  // Detect Explicit Legal / Lawyer Service Markers
-  const hasLegalServiceAction = /(quiero\s*un\s*abogado|necesito\s*un\s*abogado|busco\s*abogado|abogado\s*migratorio|asesoria\s*legal|asistencia\s*legal|estudio\s*juridico|tramite\s*de\s*visa|tramite\s*de\s*ciudadania|gestor\s*migratorio|immigration\s*lawyer|legal\s*assistance)/.test(q);
-
-  // Detect Telephony / Connectivity Markers
-  const isTelephony =
-    /(movil|celular|telefono|telefonica|telefonia|esim|chip|sim\s*card|datos\s*moviles|roaming|internet\s*movil|linea\s*movil|conectividad|5g|4g|gigas|mobile\s*data|scheda\s*sim|cartao\s*sim|dados\s*moveis|sim\s*karte)/.test(q) ||
-    (/(cobertura|plan|pack)/.test(q) && /(movil|celular|datos|chip|esim|sim)/.test(q));
-
-  // 1. TELEPHONY / CONNECTIVITY
-  if (isTelephony && !hasStudyAction && !hasHealthCoverageAction) {
-    primaryIntent = "telephony";
+  // 1. TELEPHONY INTENT
+  if (hasTelephonySignal) {
+    detectedIntents.push("telephony");
     isPrestacion = true;
     matchedCategories.push("telefonia e internet", "telefonia", "internet", "prestacion");
     matchedSubcategories.push("telefonia movil", "esim", "conectividad", "chip", "datos moviles");
-    targetKeywords.push(
-      "telefonia", "internet", "datos", "esim", "chip", "celular", "movil", "conectividad",
-      "roaming", "linea", "telefonia e internet", "datos moviles", "sim", "sim card"
-    );
-    prohibitedCategories.push("educacion y centros de estudios", "salud y bienestar", "gestiones migratorias y visas", "alojamiento y vivienda");
-    negativeKeywords.push(
-      "salud", "medicina", "obra social", "osep", "sanatorio", "clinica", "prepaga", "hospital",
-      "doctor", "guardia", "consulta medica", "cobertura medica", "seguro de salud",
-      "universidad", "facultad", "carrera", "carreras", "educacion", "abogacia", "posgrado", "master"
-    );
+    targetKeywords.push("telefonia", "internet", "datos", "esim", "chip", "celular", "movil", "conectividad", "roaming", "datos moviles");
   }
 
-  // 2. ACADEMIC STUDY & CAREERS (Takes precedence over health when "estudiar" or "carrera" is present)
-  else if (hasStudyAction || /(estudiar\s*medicina|carrera\s*de\s*medicina|facultad\s*de\s*medicina|estudiar\s*abogacia|estudiar\s*derecho|estudiar\s*ingenieria|estudiar\s*odontologia)/.test(q)) {
-    primaryIntent = "education";
+  // 2. EDUCATION INTENT
+  if (hasStudySignal || requiredCareer) {
+    detectedIntents.push("education");
     matchedCategories.push("educacion y centros de estudios", "universidad y posgrado", "educacion", "carreras");
     matchedSubcategories.push("universidades", "carreras de grado", "posgrado", "centros de estudio");
-    targetKeywords.push(
-      "educacion", "universidad", "estudios", "instituto", "facultad", "carrera", "carreras",
-      "academico", "formacion", "licenciatura", "grado", "posgrado", "master", "maestria",
-      "estudiante", "ingreso", "inscripcion"
-    );
-
-    // Extract Specific Academic Career
-    for (const [careerKey, aliases] of Object.entries(ACADEMIC_CAREERS_MAP)) {
-      const matchCareer = aliases.some((alias) => new RegExp(`\\b${alias}\\b`, "i").test(q));
-      if (matchCareer) {
-        requiredCareer = careerKey;
-        careerAliases = aliases;
-        matchedSubcategories.push(careerKey);
-        targetKeywords.push(...aliases);
-        break;
-      }
+    targetKeywords.push("educacion", "universidad", "estudios", "instituto", "facultad", "carrera", "carreras", "academico", "formacion");
+    if (requiredCareer) {
+      matchedSubcategories.push(requiredCareer);
+      targetKeywords.push(...careerAliases);
     }
-
-    // STRICT PROHIBITION: Study queries must NOT match Health Insurances or Phone chips
-    prohibitedCategories.push("salud y bienestar", "salud", "obra social", "telefonia e internet", "telefonia", "gestiones migratorias y visas");
-    negativeKeywords.push(
-      "obra social", "prepaga", "osep", "osde", "swiss medical", "galeno", "cobertura medica", "cobertura de salud",
-      "cobertura de vida", "seguro de vida", "seguro medico", "asistencia al viajero", "atencion medica",
-      "guardia", "consulta medica", "farmacia", "esim", "chip", "datos moviles", "estudio juridico", "abogado migratorio"
-    );
   }
 
-  // 3. HEALTHCARE, OBRA SOCIAL, PREPAGAS & MEDICAL INSURANCE (No study intent)
-  else if (hasHealthCoverageAction || /(medicos|atencion\s*medica|cobertura\s*medica|seguro\s*de\s*salud|obra\s*social|prepaga)/.test(q)) {
-    primaryIntent = "health";
-    matchedCategories.push("salud y bienestar", "salud", "obra social", "prestacion", "atencion medica");
-    matchedSubcategories.push("obra social", "prepaga", "seguro de salud", "cobertura medica", "seguro de vida", "asistencia medica");
-    targetKeywords.push(
-      "salud", "medicina", "medico", "medica", "hospital", "clinica", "sanatorio", "obra social",
-      "prepaga", "osep", "osde", "atencion", "asistencia", "doctor", "guardia", "consulta",
-      "seguro de vida", "cobertura medica", "cobertura de vida", "seguro medico", "seguro", "bienestar"
-    );
-
-    // STRICT PROHIBITION: Healthcare queries must NOT match Universities or Degree programs
-    prohibitedCategories.push("educacion y centros de estudios", "educacion", "universidades", "carreras de grado", "posgrado", "colegios", "telefonia e internet");
-    negativeKeywords.push(
-      "universidad", "facultad", "carrera", "carreras", "grado", "licenciatura", "posgrado",
-      "master", "maestria", "cursar", "estudiar", "estudio", "inscripcion", "matricula",
-      "esim", "chip", "datos moviles", "roaming"
-    );
+  // 3. HEALTH INTENT
+  if (hasHealthSignal) {
+    detectedIntents.push("health");
+    isPrestacion = true;
+    matchedCategories.push("centros medicos, salud y bienestar", "salud y bienestar", "salud", "obra social", "prestacion");
+    matchedSubcategories.push("obra social", "prepaga", "seguro de salud", "cobertura medica", "asistencia medica");
+    targetKeywords.push("salud", "medicina", "medico", "hospital", "clinica", "sanatorio", "obra social", "prepaga", "cobertura medica", "asistencia medica");
   }
 
-  // 4. MIGRATION, VISAS, LEGAL ASSISTANCE & LAWYERS (Services)
-  else if (hasLegalServiceAction || /(visa|visas|visado|ciudadania|pasaporte|migratorio|migraciones|radicacion|residencia|consulado|embajada|nacionalidad|dni|working\s*holiday|nomada\s*digital)/.test(q)) {
-    primaryIntent = "migration";
+  // 4. MIGRATION INTENT
+  if (hasMigrationSignal) {
+    detectedIntents.push("migration");
     matchedCategories.push("gestiones migratorias y visas", "legal", "tramites");
     matchedSubcategories.push("visas", "ciudadania", "radicacion", "residencia", "tramites migratorios", "asesoria legal");
-    targetKeywords.push(
-      "visa", "visas", "visado", "ciudadania", "pasaporte", "migratorio", "migraciones",
-      "radicacion", "residencia", "consulado", "embajada", "abogado", "legal", "juridico",
-      "leyes", "tramite", "nacionalidad", "documentacion"
-    );
-    prohibitedCategories.push("educacion y centros de estudios", "educacion", "salud y bienestar", "telefonia e internet");
-    negativeKeywords.push(
-      "universidad", "facultad", "carrera", "carreras", "grado", "licenciatura", "cursar", "estudiar",
-      "obra social", "prepaga", "osep", "esim", "chip"
-    );
+    targetKeywords.push("visa", "visas", "visado", "ciudadania", "pasaporte", "migratorio", "migraciones", "radicacion", "residencia", "tramite");
   }
 
-  // 5. HOUSING & ACCOMMODATION
-  else if (/(alojamiento|hospedaje|residencia\s*estudiantil|habitacion|cuarto|departamento|depto|hotel|hostel|alquiler|vivienda|piso|apartment|housing|accommodation|alloggio|affitto|aluguel|wohnung|unterkunft)/.test(q)) {
-    primaryIntent = "housing";
+  // 5. HOUSING / HOSPITALITY INTENT
+  if (hasHousingSignal) {
+    detectedIntents.push("housing");
     matchedCategories.push("alojamiento y vivienda", "hospedaje", "alquiler");
-    matchedSubcategories.push("residencia estudiantil", "departamentos", "alquiler temporario", "hostels");
-    targetKeywords.push(
-      "alojamiento", "hospedaje", "hotel", "hostel", "residencia", "habitacion",
-      "departamento", "depto", "alquiler", "estudiantes", "vivienda", "piso"
-    );
-    prohibitedCategories.push("telefonia e internet", "salud y bienestar");
-    negativeKeywords.push("telefonia", "esim", "chip", "datos moviles", "obra social", "sanatorio");
+    matchedSubcategories.push("residencia estudiantil", "departamentos", "alquiler temporario", "hostels", "hoteles");
+    targetKeywords.push("alojamiento", "hospedaje", "hotel", "motel", "hostel", "residencia", "departamento", "estadia", "alquiler");
   }
 
-  // 6. WORK & INTERNSHIPS
-  else if (/(trabajo|empleo|pasantia|pasantias|practica|practicas|voluntariado|laboral|remunerado|sueldo|work|job|internship|volunteer|lavoro|stage|trabalho|estagio|arbeit|praktikum)/.test(q)) {
-    primaryIntent = "work";
-    matchedCategories.push("trabajo y pasantias", "voluntariado", "empleo");
-    matchedSubcategories.push("pasantias", "trabajo", "voluntariado");
-    targetKeywords.push(
-      "trabajo", "empleo", "pasantia", "voluntariado", "laboral", "voluntario",
-      "ong", "social", "intercambio", "practica", "profesional", "remunerado"
-    );
+  // 6. AUTOMOTIVE INTENT
+  if (hasAutomotiveSignal) {
+    detectedIntents.push("automotive");
+    matchedCategories.push("automotor", "transporte y movilidad", "alquiler de autos");
+    matchedSubcategories.push("alquiler de autos", "rent a car", "vehiculos");
+    targetKeywords.push("automotor", "auto", "autos", "alquiler de auto", "rent a car", "vehiculo", "coche");
   }
 
-  // 7. LANGUAGES
-  else if (/(idioma|idiomas|ingles|english|italiano|portugues|aleman|frances|aprender\s*idioma|clases\s*de\s*ingles|curso\s*de\s*ingles|curso\s*de\s*italiano|toefl|ielts|dele|cils|language|sprachkurs)/.test(q)) {
-    primaryIntent = "language";
-    matchedCategories.push("idiomas", "educacion y centros de estudios", "cursos");
-    matchedSubcategories.push("clases de ingles", "clases de italiano", "cursos de idiomas");
-    targetKeywords.push(
-      "idioma", "idiomas", "ingles", "italiano", "portugues", "aleman", "frances",
-      "curso", "aprender", "profesor", "clases", "toefl", "ielts", "cils"
-    );
+  // 7. LEGAL / LAWYERS INTENT
+  if (hasLegalSignal && !detectedIntents.includes("migration")) {
+    detectedIntents.push("legal");
+    matchedCategories.push("gestiones migratorias y visas", "legal", "servicios juridicos");
+    matchedSubcategories.push("abogados", "asesoria legal", "estudio juridico");
+    targetKeywords.push("abogado", "abogada", "abogados", "estudio juridico", "asesoria legal", "derecho");
   }
 
-  // 8. BUSINESS & ENTREPRENEURSHIP
-  else if (/(negocios|emprendimiento|empresa|inversion|sociedad|comercio|negocio|business|company)/.test(q)) {
-    primaryIntent = "business";
+  // 8. ENTERTAINMENT INTENT
+  if (hasEntertainmentSignal) {
+    detectedIntents.push("entertainment");
+    matchedCategories.push("entretenimiento", "turismo", "actividades");
+    matchedSubcategories.push("tours", "excursiones", "vida nocturna", "paseos");
+    targetKeywords.push("entretenimiento", "turismo", "tour", "tours", "excursion", "actividades", "paseos");
+  }
+
+  // 9. WORK INTENT
+  if (hasWorkSignal) {
+    detectedIntents.push("work");
+    matchedCategories.push("trabajo y pasantias", "voluntariado", "puesto laboral o vacante");
+    matchedSubcategories.push("pasantias", "trabajo", "voluntariado", "practicas");
+    targetKeywords.push("trabajo", "empleo", "pasantia", "voluntariado", "laboral", "practica", "profesional");
+  }
+
+  // 10. LANGUAGE INTENT
+  if (hasLanguageSignal) {
+    detectedIntents.push("language");
+    matchedCategories.push("idiomas", "educacion y centros de estudios", "curso o formacion");
+    matchedSubcategories.push("clases de ingles", "cursos de idiomas", "aprender idiomas");
+    targetKeywords.push("idioma", "idiomas", "ingles", "italiano", "portugues", "curso", "aprender");
+  }
+
+  // 11. BUSINESS INTENT
+  if (hasBusinessSignal) {
+    detectedIntents.push("business");
     matchedCategories.push("negocios y emprendimientos", "empresas", "emprendimientos");
-    targetKeywords.push("negocios", "emprendimiento", "empresa", "inversion", "comercio", "startup");
+    targetKeywords.push("negocios", "emprendimiento", "empresa", "inversion", "coworking", "oficinas");
   }
 
-  // Fallback raw tokens
+  // Prohibited categories and negative keywords ONLY when a single, isolated domain is requested
+  // When multiple domains are requested (compound query), we DO NOT prohibit any detected domain!
+  if (detectedIntents.length === 1) {
+    const single = detectedIntents[0];
+    if (single === "telephony") {
+      prohibitedCategories.push("educacion y centros de estudios", "salud y bienestar");
+      negativeKeywords.push("universidad", "carrera", "facultad", "hospital", "sanatorio");
+    } else if (single === "education") {
+      prohibitedCategories.push("salud y bienestar", "telefonia e internet");
+      negativeKeywords.push("prepaga", "osep", "osde", "esim", "chip movil");
+    } else if (single === "health") {
+      prohibitedCategories.push("educacion y centros de estudios", "telefonia e internet");
+      negativeKeywords.push("universidad", "facultad", "carrera", "esim", "chip");
+    }
+  }
+
   const cleanTokens = q.split(/\s+/).filter((t) => t.length >= 2 && !CONVERSATIONAL_STOPWORDS.has(t));
   cleanTokens.forEach((token) => {
     if (!targetKeywords.includes(token)) targetKeywords.push(token);
   });
 
+  const finalIntents = detectedIntents.length > 0 ? detectedIntents : ["general" as const];
+
   return {
-    intent: primaryIntent,
+    intent: finalIntents[0],
+    secondaryIntents: finalIntents.slice(1),
+    intents: finalIntents,
     requiredCareer,
     careerAliases,
     targetCategories: Array.from(new Set(matchedCategories)),
@@ -703,23 +710,18 @@ export function parseContextualIntent(queryRaw: string): ParsedSearchIntent {
 }
 
 /**
- * Universal Multilingual LLM Query Expander & Deep Research Agent
- * Uses Gemini 2.0/1.5 Flash or OpenAI GPT-4o-mini with local memory cache.
+ * Universal Multilingual LLM Query Expander
  */
 export async function expandQueryWithAI(queryRaw: string, customApiKey?: string): Promise<ParsedSearchIntent> {
   const cleanQ = normalizeSearchText(queryRaw);
   if (!cleanQ) return parseContextualIntent(queryRaw);
 
-  // 1. Check in-memory LRU cache
   const cached = AI_INTENT_CACHE.get(cleanQ);
   if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
     return cached.intent;
   }
 
-  // 2. Base Tier-1 contextual NLP parsing
   const baseIntent = parseContextualIntent(queryRaw);
-
-  // 3. Check for API keys
   const geminiKey = customApiKey || process.env.GEMINI_API_KEY || process.env.NEXT_PUBLIC_GEMINI_API_KEY;
   const openAiKey = customApiKey?.startsWith("sk-") ? customApiKey : process.env.OPENAI_API_KEY;
 
@@ -729,34 +731,20 @@ export async function expandQueryWithAI(queryRaw: string, customApiKey?: string)
   }
 
   try {
-    const systemPrompt = `You are the master intelligent search engine and research agent for Travelgrin, a global travel & relocation marketplace.
-
-Marketplace Verticals & Rules:
-1. "Educación y centros de estudios": Universities, degrees, academic programs (e.g. estudiar medicina, abogacía, ingeniería). MUST NOT return health insurance (obra social) or individual lawyers.
-2. "Telefonía e Internet": eSIM, mobile data, SIM cards, roaming.
-3. "Salud y Bienestar": Medical coverage, health insurance, prepagas, OSEP, OSDE, life insurance, hospitals. MUST NOT return universities or study degrees.
-4. "Gestiones migratorias y visas": Immigration lawyers, visa services, citizenship procedures. MUST NOT return law degrees/universities.
-5. "Alojamiento y vivienda": Student housing, apartments, hotels.
-6. "Trabajo y pasantías": Jobs, internships.
-7. "Idiomas": Language courses, certifications.
-
-Given the user query in ANY language: "${cleanQ}", parse the exact intent, disambiguate study vs service, extract required career and location, and identify non-matching institutions.
-Return ONLY a valid JSON object matching this schema:
-{
-  "intent": "telephony" | "health" | "education" | "migration" | "housing" | "work" | "language" | "business" | "tourism" | "general",
-  "requiredCareer": "medicina" | "abogacia" | "ingenieria" | "odontologia" | null,
-  "careerAliases": ["medicina", "ciencias medicas", "fmed"],
-  "targetCategories": ["Educación y centros de estudios"],
-  "targetSubcategories": ["Universidades", "Medicina"],
-  "targetKeywords": ["medicina", "universidad", "estudios", "grado"],
-  "negativeKeywords": ["obra social", "prepaga", "osep", "esim", "chip"],
-  "prohibitedCategories": ["Salud y Bienestar", "Telefonía e Internet"],
-  "targetCountry": "Argentina" | null,
-  "targetCity": "Mendoza" | null,
-  "targetPassport": null,
-  "isPrestacionQuery": false,
-  "nonMatchingInstitutions": ["Universidad Siglo 21", "Universidad Kennedy"]
-}`;
+    const systemPrompt = `You are the master intelligent search engine for Travelgrin, a global travel, study and relocation marketplace.
+Given query: "${cleanQ}", return JSON with:
+- "intents": array of detected intents from ["education", "telephony", "health", "migration", "housing", "automotive", "legal", "entertainment", "work", "language", "business", "general"]
+- "primaryIntent": primary intent string
+- "secondaryIntents": other intent strings
+- "requiredCareer": career key if mentioned (e.g. "medicina", "abogacia") or null
+- "careerAliases": array of string aliases or []
+- "targetCategories": array of categories
+- "targetSubcategories": array of subcategories
+- "targetKeywords": array of important search keywords
+- "targetCountry": country mentioned (e.g. "argentina", "chile") or null
+- "targetCity": city or province mentioned (e.g. "mendoza", "cordoba", "buenos aires", "santiago") or null
+- "targetPassport": user origin country if mentioned or null
+- "isPrestacionQuery": boolean, true if query involves mobile data, health insurance, or prestations`;
 
     let parsed: any = null;
 
@@ -814,13 +802,18 @@ Return ONLY a valid JSON object matching this schema:
     }
 
     if (parsed) {
+      const allIntents: Array<ParsedSearchIntent["intent"]> = Array.isArray(parsed.intents) && parsed.intents.length > 0
+        ? parsed.intents
+        : [parsed.primaryIntent || baseIntent.intent];
+
       const aiIntent: ParsedSearchIntent = {
-        intent: parsed.intent || baseIntent.intent,
+        intent: allIntents[0],
+        secondaryIntents: allIntents.slice(1),
+        intents: allIntents,
         requiredCareer: parsed.requiredCareer ? normalizeSearchText(parsed.requiredCareer) : baseIntent.requiredCareer,
         careerAliases: Array.isArray(parsed.careerAliases)
           ? parsed.careerAliases.map(normalizeSearchText)
           : baseIntent.careerAliases,
-        secondaryIntents: Array.isArray(parsed.secondaryIntents) ? parsed.secondaryIntents : [],
         targetCategories: Array.from(new Set([
           ...baseIntent.targetCategories,
           ...(Array.isArray(parsed.targetCategories) ? parsed.targetCategories.map(normalizeSearchText) : [])
@@ -833,47 +826,28 @@ Return ONLY a valid JSON object matching this schema:
           ...baseIntent.targetKeywords,
           ...(Array.isArray(parsed.targetKeywords) ? parsed.targetKeywords.map(normalizeSearchText) : [])
         ])),
-        negativeKeywords: Array.from(new Set([
-          ...baseIntent.negativeKeywords,
-          ...(Array.isArray(parsed.negativeKeywords) ? parsed.negativeKeywords.map(normalizeSearchText) : [])
-        ])),
-        prohibitedCategories: Array.from(new Set([
-          ...baseIntent.prohibitedCategories,
-          ...(Array.isArray(parsed.prohibitedCategories) ? parsed.prohibitedCategories.map(normalizeSearchText) : [])
-        ])),
-        targetLocation: parsed.targetCity ? normalizeSearchText(parsed.targetCity) : (parsed.targetCountry ? normalizeSearchText(parsed.targetCountry) : baseIntent.targetLocation),
+        negativeKeywords: baseIntent.negativeKeywords,
+        prohibitedCategories: baseIntent.prohibitedCategories,
+        targetLocation: parsed.targetCity || parsed.targetCountry || baseIntent.targetLocation,
         targetCountry: parsed.targetCountry ? normalizeSearchText(parsed.targetCountry) : baseIntent.targetCountry,
         targetCity: parsed.targetCity ? normalizeSearchText(parsed.targetCity) : baseIntent.targetCity,
         targetPassport: parsed.targetPassport ? normalizeSearchText(parsed.targetPassport) : baseIntent.targetPassport,
-        isPrestacionQuery: typeof parsed.isPrestacionQuery === "boolean" ? parsed.isPrestacionQuery : baseIntent.isPrestacionQuery,
-        nonMatchingInstitutions: Array.isArray(parsed.nonMatchingInstitutions) ? parsed.nonMatchingInstitutions.map(normalizeSearchText) : [],
+        isPrestacionQuery: Boolean(parsed.isPrestacionQuery || baseIntent.isPrestacionQuery),
       };
       AI_INTENT_CACHE.set(cleanQ, { intent: aiIntent, timestamp: Date.now() });
       return aiIntent;
     }
   } catch {
-    // Graceful fallback to base contextual intent
+    // Fallback
   }
 
   AI_INTENT_CACHE.set(cleanQ, { intent: baseIntent, timestamp: Date.now() });
   return baseIntent;
 }
 
-// Core Anchor Dictionary per Domain Intent
-const DOMAIN_CORE_ANCHORS: Record<string, string[]> = {
-  telephony: ["esim", "chip", "sim", "datos moviles", "celular", "movil", "telefonia", "roaming", "linea movil", "internet movil", "conectividad", "gigas", "5g", "4g"],
-  health: ["salud", "medicina", "medico", "medica", "hospital", "clinica", "sanatorio", "obra social", "prepaga", "osep", "osde", "seguro de vida", "cobertura medica", "cobertura de salud", "seguro medico", "seguro de salud", "asistencia medica", "atencion medica", "doctor"],
-  education: ["universidad", "facultad", "estudiar", "estudio", "carrera", "carreras", "grado", "posgrado", "licenciatura", "medicina", "abogacia", "ingenieria", "instituto", "estudios", "academico", "master", "maestria", "formacion"],
-  migration: ["visa", "visas", "visado", "ciudadania", "pasaporte", "migratorio", "migraciones", "radicacion", "residencia", "consulado", "embajada", "abogado migratorio", "tramite"],
-  housing: ["alojamiento", "hospedaje", "residencia estudiantil", "departamento", "depto", "habitacion", "hotel", "hostel", "alquiler", "piso", "vivienda"],
-  work: ["trabajo", "empleo", "pasantia", "pasantias", "practica", "practicas", "voluntariado", "laboral", "remunerado", "sueldo"],
-  language: ["idioma", "idiomas", "ingles", "italiano", "portugues", "aleman", "frances", "curso de ingles", "clases de ingles", "curso de idiomas", "aprender ingles"],
-  business: ["negocios", "emprendimiento", "empresa", "inversion", "sociedad", "comercio", "startup"],
-};
-
 /**
  * Universal Scoring function with Multi-dimensional Semantic Relevance,
- * Academic Career Offering Verification, Domain Isolation, and Negative Disambiguation Gates.
+ * Academic Career Offering Verification, Multi-Intent Compound Bonus, and Geographic Grounding.
  */
 export function calculateSmartSearchScore(
   p: any,
@@ -886,10 +860,9 @@ export function calculateSmartSearchScore(
   const rawTokens = qClean.split(/\s+/).filter(Boolean);
   if (!rawTokens.length) return 1;
 
-  // 1. Get parsed semantic intent
   const intent = preParsedIntent || parseContextualIntent(queryRaw);
+  const activeIntents = (intent.intents && intent.intents.length > 0) ? intent.intents : [intent.intent];
 
-  // Extract all target fields from the publication
   const fields = ((p as any)?.fields ?? {}) as Record<string, unknown>;
   const titleI18nValues = Object.values((p as any).titleI18n ?? {}).map(String);
   const descI18nValues = Object.values((p as any).descriptionI18n ?? {}).map(String);
@@ -942,36 +915,46 @@ export function calculateSmartSearchScore(
   const isPrestacionItem = (p as any).primaryGroupKey === "prestacion" || tagsText.includes("prestacion") || categoryText.includes("prestacion");
   const fullHaystack = `${titleText} ${publisherText} ${categoryText} ${locationText} ${descText} ${tagsText}`;
 
-  // 2. Prohibited Categories Gate (Strict Domain Separation)
+  // 1. Prohibited Categories Gate (only when active in single intent)
   if (intent.prohibitedCategories && intent.prohibitedCategories.length > 0) {
     for (const prohibited of intent.prohibitedCategories) {
       if (categoryText.includes(prohibited)) {
-        return 0; // Immediate rejection: e.g. Obra Social in a Study Medicine query, or University in a Healthcare query
+        return 0;
       }
     }
   }
 
-  // 3. Academic Career Offering Verification Gate (For Educational Queries)
-  if (intent.intent === "education" && intent.requiredCareer) {
+  // 2. Academic Career Offering Verification Gate
+  if (activeIntents.includes("education") && intent.requiredCareer) {
     const verification = verifyInstitutionCareerOffering(p, intent.requiredCareer, intent.targetCity);
     if (!verification.matches) {
-      return 0; // Rejection: institution does not offer this career in this city (e.g. Siglo 21 in Mendoza has no Medicine)
-    }
-  }
-
-  // 4. Strict Domain Isolation Gate
-  if (intent.intent !== "general") {
-    const domainAnchors = DOMAIN_CORE_ANCHORS[intent.intent] || [];
-    const hasCategoryMatch = intent.targetCategories.some((cat) => categoryText.includes(cat) || tagsText.includes(cat));
-    const hasSubcategoryMatch = intent.targetSubcategories.some((sub) => categoryText.includes(sub) || tagsText.includes(sub) || titleText.includes(sub));
-    const hasAnchorMatch = domainAnchors.some((anchor) => titleText.includes(anchor) || tagsText.includes(anchor) || descText.includes(anchor) || categoryText.includes(anchor));
-
-    if (!hasCategoryMatch && !hasSubcategoryMatch && !hasAnchorMatch) {
       return 0;
     }
   }
 
-  // 5. Disambiguation Negative Conflict Check
+  // 3. Domain Matching & Gate
+  let matchedIntentsCount = 0;
+  for (const it of activeIntents) {
+    if (it === "general") {
+      matchedIntentsCount++;
+      continue;
+    }
+    const anchors = DOMAIN_CORE_ANCHORS[it] || [];
+    const hasCategoryMatch = intent.targetCategories.some((cat) => categoryText.includes(cat) || tagsText.includes(cat));
+    const hasSubcategoryMatch = intent.targetSubcategories.some((sub) => categoryText.includes(sub) || tagsText.includes(sub) || titleText.includes(sub));
+    const hasAnchorMatch = anchors.some((anchor) => titleText.includes(anchor) || tagsText.includes(anchor) || descText.includes(anchor) || categoryText.includes(anchor));
+
+    if (hasCategoryMatch || hasSubcategoryMatch || hasAnchorMatch) {
+      matchedIntentsCount++;
+    }
+  }
+
+  // If query had explicit domains and none matched this publication, exclude it
+  if (activeIntents.length > 0 && !activeIntents.includes("general") && matchedIntentsCount === 0) {
+    return 0;
+  }
+
+  // 4. Disambiguation Negative Conflict Check
   if (intent.negativeKeywords.length > 0) {
     let hasNegativeConflict = false;
     for (const neg of intent.negativeKeywords) {
@@ -990,16 +973,23 @@ export function calculateSmartSearchScore(
 
   let score = 0;
 
+  // 5. Multi-Intent Combo Bonus (+800 points!)
+  // If the user requested multiple things (e.g. study + mobile coverage, or hotel + visa)
+  // and this publication fulfills 2 or more of those requests simultaneously, rank it at top!
+  if (matchedIntentsCount >= 2) {
+    score += 800 * (matchedIntentsCount - 1);
+  }
+
   // 6. Exact full query phrase match bonus
   if (fullHaystack.includes(qClean)) {
-    score += 300;
+    score += 350;
     if (titleText.includes(qClean)) score += 200;
     if (publisherText.includes(qClean)) score += 150;
     if (categoryText.includes(qClean)) score += 120;
   }
 
   // 7. Verified Career Match Bonus
-  if (intent.intent === "education" && intent.requiredCareer) {
+  if (activeIntents.includes("education") && intent.requiredCareer) {
     score += 500;
   }
 
@@ -1026,13 +1016,12 @@ export function calculateSmartSearchScore(
   if (intent.targetCity) {
     const cityMatches = locationText.includes(intent.targetCity);
     if (cityMatches) {
-      score += 400;
+      score += 450;
     } else {
-      // If user specifically asked for a city and the publication is only in a completely different city:
       const otherCities = KNOWN_LOCATIONS.filter((l) => l.city && l.city !== intent.targetCity).map((l) => l.city!);
       const hasOtherCityOnly = otherCities.some((c) => locationText.includes(c)) && !locationText.includes("distancia") && !locationText.includes("online");
       if (hasOtherCityOnly && !locationText.includes(intent.targetCity)) {
-        score -= 200;
+        score -= 250;
       }
     }
   } else if (intent.targetCountry) {
@@ -1047,9 +1036,9 @@ export function calculateSmartSearchScore(
   }
 
   // 10. Prestaciones Specific Routing
-  if (intent.isPrestacionQuery || intent.intent === "telephony") {
+  if (intent.isPrestacionQuery || activeIntents.includes("telephony") || activeIntents.includes("health")) {
     if (isPrestacionItem) {
-      score += 500;
+      score += 550;
     }
   }
 
@@ -1077,13 +1066,11 @@ export function calculateSmartSearchScore(
     }
   }
 
-  // Multi-term synergy bonus
   if (matchedCount > 1) {
     score += matchedCount * 30;
   }
 
-  // Final relevance threshold gate
-  if (intent.intent !== "general" && score < 100) {
+  if (activeIntents.length > 0 && !activeIntents.includes("general") && score < 80) {
     return 0;
   }
 
