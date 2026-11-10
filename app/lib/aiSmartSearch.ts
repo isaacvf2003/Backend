@@ -5,7 +5,7 @@
  */
 
 export interface ParsedSearchIntent {
-  intent: "telephony" | "health" | "education" | "migration" | "housing" | "work" | "language" | "business" | "automotive" | "legal" | "entertainment" | "general";
+  intent: "telephony" | "health" | "education" | "migration" | "housing" | "work" | "language" | "business" | "automotive" | "legal" | "entertainment" | "teaching" | "sports" | "documents" | "volunteering" | "general";
   secondaryIntents?: string[];
   intents: string[];
   requiredCareer?: string | null;
@@ -18,6 +18,8 @@ export interface ParsedSearchIntent {
   targetLocation?: string | null;
   targetCountry?: string | null;
   targetCity?: string | null;
+  targetCities?: string[];
+  targetCountries?: string[];
   targetPassport?: string | null;
   isPrestacionQuery?: boolean;
   verifiedMatchingInstitutions?: string[];
@@ -28,14 +30,39 @@ export interface ParsedSearchIntent {
 const AI_INTENT_CACHE = new Map<string, { intent: ParsedSearchIntent; timestamp: number }>();
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
+export const COMMON_TYPO_REPLACEMENTS: Array<[RegExp, string]> = [
+  [/\buan\b/gi, "una"],
+  [/\bcovertura\b/gi, "cobertura"],
+  [/\bmobil\b/gi, "movil"],
+  [/\bcel\b/gi, "celular"],
+  [/\bmenodza\b/gi, "mendoza"],
+  [/\bestuio\b/gi, "estudio"],
+  [/\bestudios\b/gi, "estudio"],
+  [/\btelefona\b/gi, "telefonia"],
+  [/\bmedisina\b/gi, "medicina"],
+  [/\bhosptial\b/gi, "hospital"],
+  [/\bunivercidad\b/gi, "universidad"],
+  [/\bunivercity\b/gi, "universidad"],
+  [/\bsiglo21\b/gi, "siglo 21"],
+  [/\bsigloxxi\b/gi, "siglo 21"],
+  [/\buncuyo\b/gi, "uncuyo"],
+  [/\bcuyo\b/gi, "cuyo"],
+  [/\bobrasocial\b/gi, "obra social"],
+];
+
 export function normalizeSearchText(input: unknown): string {
-  return String(input ?? "")
+  let text = String(input ?? "")
     .toLowerCase()
     .normalize("NFD")
     .replace(/\p{Diacritic}/gu, "")
     .replace(/[^a-z0-9\s]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
+
+  for (const [pattern, rep] of COMMON_TYPO_REPLACEMENTS) {
+    text = text.replace(pattern, rep);
+  }
+  return text;
 }
 
 export const CONVERSATIONAL_STOPWORDS = new Set([
@@ -54,6 +81,10 @@ export const CONVERSATIONAL_STOPWORDS = new Set([
   "y", "e", "o", "u", "pero", "sino", "mas", "más", "ademas", "además", "tambien", "también",
   "si", "no", "ni", "ya", "muy", "mucho", "mucha", "muchos", "muchas", "poco", "poca",
   "viaje", "viajes", "viajar", "viajero", "viajeros", "viajera", "viajeras",
+  "poder", "puedo", "pueda", "podria", "podemos", "pueden", "dar", "doy", "hacer", "hago", "tener", "tengo",
+  "ir", "voy", "estar", "ser", "soy", "eres", "somos", "son", "yo", "vos", "ella", "nosotros", "ustedes", "ellos", "ellas",
+  "porque", "pues", "entonces", "ver", "veo", "saber", "opciones", "opcion", "forma", "manera",
+  "algun", "alguna", "algunos", "algunas",
   "hola", "buen", "buenos", "buenas", "dias", "tardes", "noches", "gracias", "porfavor", "favor",
   // English
   "i", "you", "we", "they", "he", "she", "it", "my", "your", "our", "their",
@@ -206,20 +237,36 @@ export const KNOWN_LOCATIONS: Array<{
   { names: ["corea", "corea del sur", "korea"], country: "corea del sur" },
 ];
 
-export function extractLocationEntities(q: string): { country: string | null; city: string | null; location: string | null } {
+export function extractLocationEntities(q: string): {
+  country: string | null;
+  city: string | null;
+  location: string | null;
+  targetCities: string[];
+  targetCountries: string[];
+} {
+  const cities = new Set<string>();
+  const countries = new Set<string>();
+
   for (const loc of KNOWN_LOCATIONS) {
     for (const name of loc.names) {
       const regex = new RegExp(`\\b${name}\\b`, "i");
       if (regex.test(q)) {
-        return {
-          country: loc.country,
-          city: loc.city || null,
-          location: loc.city || loc.country,
-        };
+        if (loc.city) cities.add(loc.city);
+        if (loc.country) countries.add(loc.country);
       }
     }
   }
-  return { country: null, city: null, location: null };
+
+  const cityList = Array.from(cities);
+  const countryList = Array.from(countries);
+
+  return {
+    country: countryList[0] || null,
+    city: cityList[0] || null,
+    location: cityList[0] || countryList[0] || null,
+    targetCities: cityList,
+    targetCountries: countryList,
+  };
 }
 
 export function extractPassportEntities(q: string): string | null {
@@ -252,7 +299,7 @@ export function extractPassportEntities(q: string): string | null {
   };
 
   for (const [demonym, country] of Object.entries(demonymMap)) {
-    const regex = new RegExp(`\\b(?:pasaporte|ciudadan[io]a?|nacionalidad|soy)?\\s*${demonym}\\b`, "i");
+    const regex = new RegExp(`\\b(?:pasaporte|ciudadan[io]a?|nacionalidad|soy|origen)\\s+${demonym}\\b`, "i");
     if (regex.test(q)) {
       return country;
     }
@@ -272,20 +319,29 @@ export function extractPassportEntities(q: string): string | null {
  * Known Academic Careers & Aliases Dictionary
  */
 export const ACADEMIC_CAREERS_MAP: Record<string, string[]> = {
-  medicina: ["medicina", "ciencias medicas", "medico", "medica", "fmed", "carrera de medicina", "facultad de medicina"],
-  abogacia: ["abogacia", "derecho", "ciencias juridicas", "leyes", "abogado", "facultad de derecho", "carrera de abogacia"],
-  odontologia: ["odontologia", "dentista", "odontologo", "odontologa", "facultad de odontologia"],
+  medicina: ["medicina", "ciencias medicas", "fmed", "carrera de medicina", "facultad de medicina"],
+  abogacia: ["abogacia", "ciencias juridicas", "leyes", "facultad de derecho", "carrera de abogacia", "carrera de derecho"],
+  odontologia: ["odontologia", "odontologo", "odontologa", "facultad de odontologia"],
   enfermeria: ["enfermeria", "enfermero", "enfermera", "licenciatura en enfermeria"],
   psicologia: ["psicologia", "psicologo", "psicologa", "facultad de psicologia"],
   ingenieria: ["ingenieria", "ingeniero", "ingenieria en sistemas", "ingenieria informatica", "ingenieria civil", "ingenieria industrial", "ingenieria electronica", "ingenieria mecanica"],
   arquitectura: ["arquitectura", "arquitecto", "arquitecta", "diseno y arquitectura", "facultad de arquitectura"],
-  administracion: ["administracion", "administracion de empresas", "business administration", "gestion de empresas"],
-  contador: ["contador", "contabilidad", "contador publico", "ciencias economicas", "finanzas"],
-  comunicacion: ["comunicacion", "periodismo", "publicidad", "marketing", "relaciones publicas"],
+  administracion: ["administracion de empresas", "business administration", "gestion de empresas", "licenciatura en administracion"],
+  contador: ["contabilidad", "contador publico", "ciencias economicas", "licenciatura en finanzas"],
+  comunicacion: ["periodismo", "publicidad", "marketing", "relaciones publicas", "ciencias de la comunicacion"],
   kinesiologia: ["kinesiologia", "fisioterapia", "kinesiologo"],
   veterinaria: ["veterinaria", "veterinario", "medicina veterinaria"],
   nutricion: ["nutricion", "licenciatura en nutricion", "nutricionista"],
   farmacia: ["farmacia", "bioquimica", "ciencias farmaceuticas"],
+};
+
+export const STUDY_CONTEXT_CAREER_ALIASES: Record<string, string[]> = {
+  medicina: ["medico", "medica"],
+  abogacia: ["derecho", "abogado", "abogada"],
+  odontologia: ["dentista"],
+  administracion: ["administracion", "negocios"],
+  contador: ["contador", "finanzas", "economia"],
+  comunicacion: ["comunicacion"],
 };
 
 export interface InstitutionKnowledge {
@@ -303,13 +359,13 @@ export interface InstitutionKnowledge {
 
 export const INSTITUTION_KNOWLEDGE_BASE: InstitutionKnowledge[] = [
   {
-    nameAliases: ["siglo 21", "universidad siglo 21", "ues21", "siglo xxi"],
+    nameAliases: ["universidad siglo 21", "siglo 21", "ues21", "siglo xxi"],
     type: "university",
     offeredCareers: [
-      { careerKey: "abogacia", cities: ["all", "cordoba", "mendoza", "buenos aires", "distancia"] },
-      { careerKey: "contador", cities: ["all", "cordoba", "mendoza", "buenos aires", "distancia"] },
-      { careerKey: "administracion", cities: ["all", "cordoba", "mendoza", "buenos aires", "distancia"] },
-      { careerKey: "marketing", cities: ["all", "cordoba", "mendoza", "buenos aires", "distancia"] },
+      { careerKey: "abogacia", cities: ["all", "cordoba", "mendoza", "buenos aires", "rosario", "santa fe", "salta", "tucuman", "distancia"] },
+      { careerKey: "contador", cities: ["all", "cordoba", "mendoza", "buenos aires", "rosario", "santa fe", "salta", "tucuman", "distancia"] },
+      { careerKey: "administracion", cities: ["all", "cordoba", "mendoza", "buenos aires", "rosario", "santa fe", "salta", "tucuman", "distancia"] },
+      { careerKey: "comunicacion", cities: ["all", "cordoba", "mendoza", "buenos aires", "rosario", "santa fe", "salta", "tucuman", "distancia"] },
       { careerKey: "psicologia", cities: ["cordoba"] },
       { careerKey: "ingenieria", cities: ["all", "cordoba", "distancia"] },
       { careerKey: "medicina", cities: ["cordoba"] }, // MEDICINA SOLO PRESENCIAL EN CÓRDOBA
@@ -317,19 +373,20 @@ export const INSTITUTION_KNOWLEDGE_BASE: InstitutionKnowledge[] = [
     notOfferedInCities: [
       { careerKey: "medicina", city: "mendoza" }, // NO TIENE MEDICINA EN MENDOZA
       { careerKey: "medicina", city: "buenos aires" },
-      { careerKey: "odontologia", city: "mendoza" },
+      { careerKey: "odontologia", city: "all" },
     ],
   },
   {
-    nameAliases: ["kennedy", "universidad kennedy", "universidad john f kennedy", "uk"],
+    nameAliases: ["universidad kennedy", "universidad john f kennedy", "kennedy", "kennedymendoza"],
     type: "university",
     offeredCareers: [
-      { careerKey: "psicologia", cities: ["all", "buenos aires", "distancia"] },
-      { careerKey: "abogacia", cities: ["all", "buenos aires", "distancia"] },
-      { careerKey: "periodismo", cities: ["buenos aires"] },
+      { careerKey: "psicologia", cities: ["all", "buenos aires", "mendoza", "distancia"] },
+      { careerKey: "abogacia", cities: ["all", "buenos aires", "mendoza", "distancia"] },
+      { careerKey: "comunicacion", cities: ["all", "buenos aires", "distancia"] },
       { careerKey: "odontologia", cities: ["buenos aires"] },
-      { careerKey: "administracion", cities: ["all", "buenos aires", "distancia"] },
-      { careerKey: "contador", cities: ["all", "buenos aires", "distancia"] },
+      { careerKey: "farmacia", cities: ["buenos aires"] },
+      { careerKey: "administracion", cities: ["all", "buenos aires", "mendoza", "distancia"] },
+      { careerKey: "contador", cities: ["all", "buenos aires", "mendoza", "distancia"] },
     ],
     notOfferedInCities: [
       { careerKey: "medicina", city: "all" },
@@ -347,10 +404,12 @@ export const INSTITUTION_KNOWLEDGE_BASE: InstitutionKnowledge[] = [
       { careerKey: "ingenieria", cities: ["mendoza"] },
       { careerKey: "administracion", cities: ["mendoza"] },
       { careerKey: "contador", cities: ["mendoza"] },
+      { careerKey: "comunicacion", cities: ["mendoza"] },
+      { careerKey: "arquitectura", cities: ["mendoza"] },
     ],
   },
   {
-    nameAliases: ["universidad de mendoza", "um mendoza", "um"],
+    nameAliases: ["universidad de mendoza"],
     type: "university",
     offeredCareers: [
       { careerKey: "medicina", cities: ["mendoza", "rio cuarto"] },
@@ -363,14 +422,14 @@ export const INSTITUTION_KNOWLEDGE_BASE: InstitutionKnowledge[] = [
     ],
   },
   {
-    nameAliases: ["universidad del aconcagua", "aconcagua", "uda"],
+    nameAliases: ["universidad del aconcagua"],
     type: "university",
     offeredCareers: [
       { careerKey: "psicologia", cities: ["mendoza"] },
       { careerKey: "abogacia", cities: ["mendoza"] },
       { careerKey: "nutricion", cities: ["mendoza"] },
-      { careerKey: "fonoaudiologia", cities: ["mendoza"] },
       { careerKey: "administracion", cities: ["mendoza"] },
+      { careerKey: "contador", cities: ["mendoza"] },
     ],
     notOfferedInCities: [
       { careerKey: "medicina", city: "all" },
@@ -378,7 +437,7 @@ export const INSTITUTION_KNOWLEDGE_BASE: InstitutionKnowledge[] = [
     ],
   },
   {
-    nameAliases: ["uba", "universidad de buenos aires"],
+    nameAliases: ["universidad de buenos aires", "uba"],
     type: "university",
     offeredCareers: [
       { careerKey: "medicina", cities: ["buenos aires", "caba"] },
@@ -388,10 +447,17 @@ export const INSTITUTION_KNOWLEDGE_BASE: InstitutionKnowledge[] = [
       { careerKey: "ingenieria", cities: ["buenos aires", "caba"] },
       { careerKey: "arquitectura", cities: ["buenos aires", "caba"] },
       { careerKey: "psicologia", cities: ["buenos aires", "caba"] },
+      { careerKey: "administracion", cities: ["buenos aires", "caba"] },
+      { careerKey: "contador", cities: ["buenos aires", "caba"] },
+      { careerKey: "comunicacion", cities: ["buenos aires", "caba"] },
+      { careerKey: "kinesiologia", cities: ["buenos aires", "caba"] },
+      { careerKey: "veterinaria", cities: ["buenos aires", "caba"] },
+      { careerKey: "nutricion", cities: ["buenos aires", "caba"] },
+      { careerKey: "enfermeria", cities: ["buenos aires", "caba"] },
     ],
   },
   {
-    nameAliases: ["unc", "universidad nacional de cordoba"],
+    nameAliases: ["universidad nacional de cordoba", "unc"],
     type: "university",
     offeredCareers: [
       { careerKey: "medicina", cities: ["cordoba"] },
@@ -399,6 +465,74 @@ export const INSTITUTION_KNOWLEDGE_BASE: InstitutionKnowledge[] = [
       { careerKey: "odontologia", cities: ["cordoba"] },
       { careerKey: "ingenieria", cities: ["cordoba"] },
       { careerKey: "psicologia", cities: ["cordoba"] },
+      { careerKey: "arquitectura", cities: ["cordoba"] },
+      { careerKey: "administracion", cities: ["cordoba"] },
+      { careerKey: "contador", cities: ["cordoba"] },
+      { careerKey: "comunicacion", cities: ["cordoba"] },
+      { careerKey: "kinesiologia", cities: ["cordoba"] },
+      { careerKey: "nutricion", cities: ["cordoba"] },
+      { careerKey: "enfermeria", cities: ["cordoba"] },
+      { careerKey: "farmacia", cities: ["cordoba"] },
+    ],
+  },
+  {
+    nameAliases: ["universidad nacional del litoral", "unl"],
+    type: "university",
+    offeredCareers: [
+      { careerKey: "medicina", cities: ["santa fe"] },
+      { careerKey: "abogacia", cities: ["santa fe"] },
+      { careerKey: "ingenieria", cities: ["santa fe"] },
+      { careerKey: "arquitectura", cities: ["santa fe"] },
+      { careerKey: "administracion", cities: ["santa fe"] },
+      { careerKey: "contador", cities: ["santa fe"] },
+      { careerKey: "nutricion", cities: ["santa fe"] },
+      { careerKey: "farmacia", cities: ["santa fe"] },
+      { careerKey: "veterinaria", cities: ["santa fe"] },
+    ],
+  },
+  {
+    nameAliases: ["universidad de chile", "uchile"],
+    type: "university",
+    offeredCareers: [
+      { careerKey: "medicina", cities: ["santiago"] },
+      { careerKey: "abogacia", cities: ["santiago"] },
+      { careerKey: "odontologia", cities: ["santiago"] },
+      { careerKey: "ingenieria", cities: ["santiago"] },
+      { careerKey: "arquitectura", cities: ["santiago"] },
+      { careerKey: "psicologia", cities: ["santiago"] },
+      { careerKey: "administracion", cities: ["santiago"] },
+      { careerKey: "contador", cities: ["santiago"] },
+      { careerKey: "comunicacion", cities: ["santiago"] },
+      { careerKey: "kinesiologia", cities: ["santiago"] },
+      { careerKey: "veterinaria", cities: ["santiago"] },
+      { careerKey: "nutricion", cities: ["santiago"] },
+      { careerKey: "enfermeria", cities: ["santiago"] },
+      { careerKey: "farmacia", cities: ["santiago"] },
+    ],
+  },
+  {
+    nameAliases: ["instituto saber"],
+    type: "university",
+    offeredCareers: [
+      { careerKey: "administracion", cities: ["cordoba", "distancia"] },
+      { careerKey: "contador", cities: ["cordoba", "distancia"] },
+      { careerKey: "comunicacion", cities: ["cordoba", "distancia"] },
+    ],
+    notOfferedInCities: [
+      { careerKey: "medicina", city: "all" },
+      { careerKey: "abogacia", city: "all" },
+      { careerKey: "ingenieria", city: "all" },
+      { careerKey: "odontologia", city: "all" },
+      { careerKey: "psicologia", city: "all" },
+      { careerKey: "arquitectura", city: "all" },
+    ],
+  },
+  {
+    nameAliases: ["evolve academies"],
+    type: "university",
+    offeredCareers: [],
+    notOfferedInCities: [
+      { careerKey: "medicina", city: "all" },
     ],
   },
 ];
@@ -409,24 +543,37 @@ export const INSTITUTION_KNOWLEDGE_BASE: InstitutionKnowledge[] = [
 export function verifyInstitutionCareerOffering(
   p: any,
   requiredCareerKey: string,
-  targetCity?: string | null
+  targetCitiesInput?: string[] | string | null
 ): { matches: boolean; confidence: number; reason?: string } {
   const fields = ((p as any)?.fields ?? {}) as Record<string, unknown>;
   const category = normalizeSearchText(p.category || "");
+  const subcategory = normalizeSearchText(p.subcategory || "");
   const primaryGroupKey = normalizeSearchText(p.primaryGroupKey || "");
+  const titleText = normalizeSearchText([p.title, (p as any).publisherName].filter(Boolean).join(" "));
+
+  // Reject internships, volunteering, sports training, and language tourism when verifying an academic career
+  if (
+    /\b(voluntariado|voluntario|ensena a ninos|ensena ingles|pasantia|pasantias|practicas profesionales|entrena en clubes|cultura futbolistica|pasion del futbol|alto rendimiento deportivo|tenis|aprende espanol|estudia espanol|verano cultural)\b/i.test(
+      titleText
+    )
+  ) {
+    return { matches: false, confidence: 1, reason: "Non-academic degree program" };
+  }
 
   const isEducationPub =
     category.includes("educacion") ||
     category.includes("universidad") ||
     category.includes("estudios") ||
     category.includes("carreras") ||
-    primaryGroupKey === "educacion";
+    category.includes("curso") ||
+    subcategory.includes("universidad") ||
+    primaryGroupKey === "educacion" ||
+    /\b(universidad|facultad|instituto|educacion superior|carreras universitarias|unc|uba|uncuyo|ues21|uchile|unl)\b/i.test(titleText);
 
   if (!isEducationPub) {
     return { matches: false, confidence: 1, reason: "Not an educational institution" };
   }
 
-  const titleText = normalizeSearchText([p.title, (p as any).publisherName].filter(Boolean).join(" "));
   const extraDesc = Array.isArray(fields.extraDescriptions)
     ? fields.extraDescriptions.flatMap((e: any) => [e?.title, e?.body]).join(" ")
     : "";
@@ -439,20 +586,25 @@ export function verifyInstitutionCareerOffering(
   const fullText = normalizeSearchText(`${titleText} ${p.description || ""} ${extraDesc} ${careerSelections} ${subcategorySelections}`);
 
   const aliases = ACADEMIC_CAREERS_MAP[requiredCareerKey] || [requiredCareerKey];
-  const normalizedCity = targetCity ? normalizeSearchText(targetCity) : null;
+  const rawCities = Array.isArray(targetCitiesInput)
+    ? targetCitiesInput
+    : targetCitiesInput
+      ? [targetCitiesInput]
+      : [];
+  const normalizedCities = rawCities.map((c) => normalizeSearchText(c)).filter(Boolean);
 
-  // 1. Check against Known Institution Knowledge Base
+  // 1. Check against Known Institution Knowledge Base (strictly matched on title/publisher with word boundaries)
   for (const inst of INSTITUTION_KNOWLEDGE_BASE) {
-    const matchesInstName = inst.nameAliases.some((alias) => titleText.includes(alias) || fullText.includes(alias));
+    const matchesInstName = inst.nameAliases.some((alias) => new RegExp(`\\b${alias}\\b`, "i").test(titleText));
     if (matchesInstName) {
       if (inst.notOfferedInCities) {
         for (const notOffered of inst.notOfferedInCities) {
           if (notOffered.careerKey === requiredCareerKey) {
-            if (notOffered.city === "all" || (normalizedCity && notOffered.city === normalizedCity)) {
+            if (notOffered.city === "all" || (normalizedCities.length > 0 && normalizedCities.every((c) => notOffered.city === c))) {
               return {
                 matches: false,
                 confidence: 1,
-                reason: `${inst.nameAliases[0]} no ofrece la carrera de ${requiredCareerKey}${normalizedCity ? ` en ${normalizedCity}` : ""}`,
+                reason: `${inst.nameAliases[0]} no ofrece la carrera de ${requiredCareerKey}`,
               };
             }
           }
@@ -461,29 +613,36 @@ export function verifyInstitutionCareerOffering(
 
       const offering = inst.offeredCareers.find((c) => c.careerKey === requiredCareerKey);
       if (offering) {
-        if (!normalizedCity) return { matches: true, confidence: 1 };
+        if (normalizedCities.length === 0) return { matches: true, confidence: 1 };
         const allowedCities = offering.cities || ["all"];
-        if (allowedCities.includes("all") || allowedCities.includes(normalizedCity)) {
+        const matchesAnyCity = allowedCities.includes("all") || normalizedCities.some((c) => allowedCities.includes(c));
+        if (matchesAnyCity) {
           return { matches: true, confidence: 1 };
         } else {
           return {
             matches: false,
             confidence: 1,
-            reason: `${inst.nameAliases[0]} solo ofrece ${requiredCareerKey} en: ${allowedCities.join(", ")} (no en ${normalizedCity})`,
+            reason: `${inst.nameAliases[0]} solo ofrece ${requiredCareerKey} en: ${allowedCities.join(", ")}`,
           };
         }
       }
+
+      return {
+        matches: false,
+        confidence: 1,
+        reason: `${inst.nameAliases[0]} no tiene registrada la carrera de ${requiredCareerKey}`,
+      };
     }
   }
 
-  // 2. Direct Explicit Match in Publication Text & Career Fields
+  // 2. Direct Explicit Match in Publication Text & Career Fields (for institutions not in KB)
   const hasDirectCareerMention = aliases.some((alias) => {
     const regex = new RegExp(`\\b${alias}\\b`, "i");
     return regex.test(fullText);
   });
 
   if (hasDirectCareerMention) {
-    if (normalizedCity) {
+    if (normalizedCities.length > 0) {
       const travelDestinations = Array.isArray(fields.travelDestinations) ? fields.travelDestinations : [];
       const headquarterLocations = Array.isArray(fields.headquarterLocations) ? fields.headquarterLocations : [];
       const locText = normalizeSearchText([
@@ -493,26 +652,17 @@ export function verifyInstitutionCareerOffering(
         ...headquarterLocations.flatMap((d: any) => [d?.city, d?.country]),
       ].join(" "));
 
-      if (locText.includes(normalizedCity)) {
+      if (normalizedCities.some((c) => locText.includes(c))) {
         return { matches: true, confidence: 0.95 };
       }
-      return { matches: true, confidence: 0.75 };
+      return { matches: false, confidence: 0.9, reason: `No ofrece ${requiredCareerKey} en la ciudad solicitada` };
     }
     return { matches: true, confidence: 0.9 };
   }
 
-  // 3. If user is searching generally for study in this city without naming an incompatible institution,
-  // institutions physically located in that city should be valid alternatives
-  if (normalizedCity) {
-    const locText = normalizeSearchText([p.city, p.country].filter(Boolean).join(" "));
-    if (locText.includes(normalizedCity)) {
-      return { matches: true, confidence: 0.8, reason: "Institución educativa en la ciudad solicitada" };
-    }
-  }
-
   return {
     matches: false,
-    confidence: 0.8,
+    confidence: 0.9,
     reason: `La publicación no tiene mención ni oferta registrada de ${requiredCareerKey}`,
   };
 }
@@ -529,7 +679,90 @@ export const DOMAIN_CORE_ANCHORS: Record<string, string[]> = {
   work: ["trabajo", "empleo", "pasantia", "pasantias", "practica", "practicas", "voluntariado", "laboral", "remunerado", "sueldo"],
   language: ["idioma", "idiomas", "ingles", "italiano", "portugues", "aleman", "frances", "curso de ingles", "clases de ingles", "curso de idiomas", "aprender ingles"],
   business: ["negocios", "emprendimiento", "empresa", "inversion", "sociedad", "comercio", "startup", "coworking", "oficinas"],
+  teaching: ["ensena", "ensenar", "docente", "docentes", "profesor", "profesores", "maestro", "escuelas", "dar clases", "dictar clases", "voluntario docente"],
+  sports: ["futbol", "futbolistica", "deporte", "deportivo", "tenis", "entrena en clubes", "alto rendimiento deportivo"],
+  documents: ["apostillar", "apostilla", "legalizar", "legalizaciones", "traductor", "traductores", "traducciones", "tad"],
+  volunteering: ["voluntariado", "voluntario", "ong", "conservacion", "aves", "planeta", "greenpeace"],
+  finance: ["banco", "bancos", "cuenta bancaria", "tarjeta", "credito", "debito", "dolares", "pesos", "cambio", "afip", "impuestos", "tributario", "finanzas", "transferencia", "remesas", "western union"],
+  logistics: ["mudanza", "mudanzas", "flete", "fletes", "envio", "envios", "paquete", "aduana", "equipaje", "valija", "transporte de carga"],
+  culture: ["fotografia", "musica", "tango", "teatro", "cine", "arte", "baile", "danza", "concierto", "museo", "galeria", "exposicion"],
+  gastronomy: ["restaurante", "restaurantes", "comida", "gastronomia", "bar", "bares", "cafe", "cafeteria", "vegetariano", "vegano", "asado", "bodega", "bodegas", "vino", "enoturismo"],
+  pets: ["mascota", "mascotas", "perro", "perros", "gato", "gatos", "veterinaria", "veterinario", "pet friendly", "guarderia canina"],
+  fitness: ["gimnasio", "gym", "fitness", "crossfit", "yoga", "pilates", "natacion", "entrenamiento", "padel", "maraton", "escalada"],
+  technology: ["programacion", "software", "desarrollo web", "diseno", "inteligencia artificial", "ia", "data science", "bootcamp", "computacion", "informatica"],
+  beauty: ["peluqueria", "barberia", "estetica", "spa", "masaje", "masajes", "unas", "tatuaje", "tatuajes", "piercing"],
+  realestate: ["inmobiliaria", "garantia", "contrato de alquiler", "propiedades", "alquileres", "departamentos", "casas"],
 };
+
+export function getSearchTokenVariations(token: string): string[] {
+  const norm = normalizeSearchText(token);
+  if (!norm || norm.length < 2) return [];
+
+  const variations = new Set<string>([norm]);
+
+  // Spanish & multilingual plurals and singulars
+  if (norm.endsWith("es") && norm.length > 3) {
+    variations.add(norm.slice(0, -2));
+    variations.add(norm.slice(0, -1));
+  } else if (norm.endsWith("s") && norm.length > 3) {
+    variations.add(norm.slice(0, -1));
+  } else {
+    variations.add(norm + "s");
+    variations.add(norm + "es");
+  }
+
+  // Gender inflections: o <-> a, os <-> as
+  if (norm.endsWith("o") && norm.length > 3) {
+    variations.add(norm.slice(0, -1) + "a");
+    variations.add(norm.slice(0, -1) + "as");
+    variations.add(norm + "s");
+  } else if (norm.endsWith("a") && norm.length > 3) {
+    variations.add(norm.slice(0, -1) + "o");
+    variations.add(norm.slice(0, -1) + "os");
+    variations.add(norm + "s");
+  }
+
+  // Common semantic stems & derivations
+  if (norm.startsWith("estud")) {
+    variations.add("estudiar"); variations.add("estudio"); variations.add("estudios"); variations.add("estudiante"); variations.add("estudiantes");
+  } else if (norm.startsWith("trabaj") || norm === "laburo" || norm === "empleo") {
+    variations.add("trabajar"); variations.add("trabajo"); variations.add("trabajos"); variations.add("trabajador"); variations.add("laboral"); variations.add("empleo");
+  } else if (norm.startsWith("viaj")) {
+    variations.add("viajar"); variations.add("viaje"); variations.add("viajes"); variations.add("viajero"); variations.add("viajeros");
+  } else if (norm.startsWith("alquil")) {
+    variations.add("alquilar"); variations.add("alquiler"); variations.add("alquileres");
+  } else if (norm.startsWith("invers") || norm.startsWith("invert")) {
+    variations.add("inversion"); variations.add("inversiones"); variations.add("inversionista"); variations.add("invertir");
+  } else if (norm.startsWith("hosped") || norm.startsWith("aloj")) {
+    variations.add("alojamiento"); variations.add("hospedaje"); variations.add("estadia"); variations.add("habitacion");
+  } else if (norm.startsWith("medic") || norm === "doctor" || norm === "fmed") {
+    variations.add("medicina"); variations.add("medico"); variations.add("medica"); variations.add("medicos"); variations.add("salud");
+  } else if (norm.startsWith("abog") || norm === "derecho" || norm === "leyes") {
+    variations.add("abogado"); variations.add("abogada"); variations.add("abogados"); variations.add("derecho"); variations.add("juridico");
+  } else if (norm.startsWith("banc") || norm === "banco") {
+    variations.add("banco"); variations.add("bancos"); variations.add("bancario"); variations.add("bancaria"); variations.add("cuenta");
+  } else if (norm.startsWith("inmob")) {
+    variations.add("inmobiliaria"); variations.add("inmobiliario"); variations.add("inmueble"); variations.add("propiedades");
+  } else if (norm === "bici" || norm === "bicis") {
+    variations.add("bicicleta"); variations.add("bicicletas");
+  } else if (norm === "depto" || norm === "deptos") {
+    variations.add("departamento"); variations.add("departamentos");
+  } else if (norm === "foto" || norm === "fotos") {
+    variations.add("fotografia"); variations.add("fotografo");
+  } else if (norm === "gym") {
+    variations.add("gimnasio"); variations.add("fitness");
+  }
+
+  return Array.from(variations);
+}
+
+const LOCATION_WORD_SET = new Set<string>(
+  KNOWN_LOCATIONS.flatMap((loc) => [
+    ...(loc.city ? loc.city.split(/\s+/) : []),
+    ...loc.country.split(/\s+/),
+    ...loc.names.flatMap((n) => n.split(/\s+/)),
+  ]).filter((w) => w.length >= 2)
+);
 
 /**
  * Universal NLP Multi-Intent Analyzer (Tier 1 Offline Analyzer)
@@ -551,26 +784,53 @@ export function parseContextualIntent(queryRaw: string): ParsedSearchIntent {
   let isPrestacion = false;
 
   // Signal detectors
+  const hasTeachingSignal = /(\bdar\s+clases?\b|\bdictar\s+clases?\b|\bensenar\b|\bensena\b|\bdocente\b|\bdocentes\b|\bprofesor\b|\bprofesora\b|\bprofesores\b|\bmaestro\b|\bmaestra\b|\bvoluntario\s+docente\b|\bteach\b|\bteaching\b|\bteacher\b)/.test(q);
+  const hasSportsSignal = /(\bfutbol\b|\bfutbolistica\b|\btenis\b|\bdeporte\b|\bdeportes\b|\bdeportivo\b|\bentrenar\b|\bentrena\b|\bclubes\b)/.test(q);
+  const hasDocumentsSignal = /(\bapostillar\b|\bapostilla\b|\blegalizar\b|\blegalizaciones\b|\btraductor\b|\btraductores\b|\btraducciones\b|\btraducir\b)/.test(q);
+  const hasVolunteeringSignal = /(\bvoluntariado\b|\bvoluntario\b|\bong\b|\bconservacion\b|\baves\b|\bplaneta\b|\bgreenpeace\b|\becologia\b)/.test(q);
   const hasStudySignal = /(estudiar|estudio|estudios|cursar|inscribirme|inscripcion|ingreso|carrera|carreras|grado|licenciatura|posgrado|master|maestria|doctorado|facultad|universidad|instituto|study|studying|degree|universita|laurea|faculdade|studieren|etudier|etudiant)/.test(q);
   const hasTelephonySignal = /(movil|celular|telefono|telefonica|telefonia|esim|chip|sim\s*card|datos\s*moviles|roaming|internet\s*movil|linea\s*movil|conectividad|5g|4g|gigas|mobile\s*data|scheda\s*sim|cartao\s*sim|dados\s*moveis|sim\s*karte)/.test(q) ||
     (/(cobertura|plan|pack)/.test(q) && /(movil|mobil|celular|datos|chip|esim|sim)/.test(q));
   const hasHealthSignal = /(salud|obra\s*social|prepaga|cobertura\s*medica|cobertura\s*de\s*salud|seguro\s*medico|seguro\s*de\s*salud|asistencia\s*al\s*viajero|asistencia\s*medica|atencion\s*medica|sanatorio|clinica|hospital|osep|osde|swiss\s*medical|galeno|doctor|medicos)/.test(q);
-  const hasMigrationSignal = /(visa|visas|visado|ciudadania|pasaporte|migratorio|migraciones|radicacion|residencia|tramite\s*de\s*visa|tramite\s*de\s*ciudadania|gestor\s*migratorio|consulado|embajada|working\s*holiday|nomada\s*digital)/.test(q);
-  const hasHousingSignal = /(alojamiento|hospedaje|residencia\s*estudiantil|habitacion|cuarto|departamento|depto|hotel|hoteles|motel|moteles|hostel|hostels|alquiler|alquiler\s*temporario|vivienda|piso|estadia|estadias)/.test(q);
+  const hasMigrationSignal = /(visa|visas|visado|ciudadania|pasaporte|migratorio|migratoria|migratorios|migratorias|migraciones|inmigracion|inmigrante|extranjero|extranjera|extranjeros|radicacion|residencia|permiso\s*de\s*trabajo|tramite\s*de\s*visa|tramite\s*de\s*ciudadania|tramites\s*legales|gestor\s*migratorio|consulado|embajada|working\s*holiday|nomada\s*digital)/.test(q);
+  const isOfficeRentalOnly = /\b(oficina|oficinas|coworking|espacio\s*de\s*trabajo|membresia|membresias)\b/.test(q) && !/\b(alojamiento|hospedaje|hotel|hostel|habitacion|dormir|vivienda|departamento)\b/.test(q);
+  const hasHousingSignal = !isOfficeRentalOnly && /(alojamiento|hospedaje|hospedarme|donde\s*dormir|donde\s*quedarme|donde\s*vivir|residencia\s*estudiantil|habitacion|cuarto|departamento|depto|hotel|hoteles|motel|moteles|hostel|hostels|alquiler|alquiler\s*temporario|vivienda|piso|estadia|estadias|accommodation|housing|lodging)/.test(q);
   const hasAutomotiveSignal = /(automotor|auto|autos|alquiler\s*de\s*auto|alquiler\s*de\s*autos|rent\s*a\s*car|vehiculo|vehiculos|coche|coches|registro\s*automotor|transferencia\s*automotor|licencia\s*de\s*conducir)/.test(q);
-  const hasLegalSignal = /(abogado|abogada|abogados|estudio\s*juridico|asesoria\s*legal|asistencia\s*legal|derecho\s*legal|servicios\s*legales)/.test(q);
+  const hasLegalSignal = /(abogado|abogada|abogados|estudio\s*juridico|asesoria|asesoramiento|asistencia\s*legal|derecho\s*legal|servicios\s*legales|tramites\s*legales|fiscal|tributaria|tributario)/.test(q);
   const hasEntertainmentSignal = /(entretenimiento|ocio|turismo|tour|tours|excursion|excursiones|paseo|paseos|vida\s*nocturna|actividades|espectaculos|boliches|guias)/.test(q);
-  const hasWorkSignal = /(trabajo|empleo|pasantia|pasantias|practica|practicas|voluntariado|laboral|remunerado|sueldo|work|job|internship)/.test(q);
-  const hasLanguageSignal = /(idioma|idiomas|aprender\s*ingles|clases\s*de\s*ingles|curso\s*de\s*ingles|curso\s*de\s*italiano|toefl|ielts|curso\s*de\s*idiomas)/.test(q);
+  const hasWorkSignal = /(trabajo|trabajar|trabajando|empleo|empleos|pasantia|pasantias|practica\s*profesional|practicas\s*profesionales|laboral|laborales|remunerado|sueldo|work|working|job|jobs|internship)/.test(q);
+  const hasLanguageSignal = /(idioma|idiomas|aprender\s*ingles|clases\s*de\s*ingles|curso\s*de\s*ingles|curso\s*de\s*italiano|aprender\s*espanol|estudiar\s*espanol|clases\s*de\s*espanol|curso\s*de\s*espanol|toefl|ielts|curso\s*de\s*idiomas)/.test(q);
   const hasBusinessSignal = /(negocios|emprendimiento|empresa|coworking|oficinas|inversion|sociedad|comercio|startup)/.test(q);
+  const hasFinanceSignal = /(banco|bancos|cuenta\s*bancaria|tarjeta|tarjetas|debito|credito|dolares|pesos|cambio\s*de\s*divisas|casa\s*de\s*cambio|afip|impuestos|tributario|finanzas|transferencia|remesas|western\s*union)/.test(q);
+  const hasLogisticsSignal = /(mudanza|mudanzas|flete|fletes|envio|envios|paquete|paquetes|aduana|equipaje|valija|valijas|transporte\s*de\s*carga)/.test(q);
+  const hasCultureSignal = /(fotografia|fotografo|musica|tango|teatro|cine|arte|baile|danza|concierto|museo|museos|galeria|exposicion)/.test(q);
+  const hasGastronomySignal = /(restaurante|restaurantes|comida|gastronomia|bar|bares|cafe|cafeteria|vegetariano|vegano|asado|bodega|bodegas|vino|vinos|enoturismo|cata)/.test(q);
+  const hasPetsSignal = /(mascota|mascotas|perro|perros|gato|gatos|veterinaria|veterinario|pet\s*friendly|guarderia\s*canina)/.test(q);
+  const hasFitnessSignal = /(gimnasio|gym|fitness|crossfit|yoga|pilates|natacion|entrenamiento|padel|maraton|escalada)/.test(q);
+  const hasTechnologySignal = /(programacion|software|desarrollo\s*web|diseno\s*ux|inteligencia\s*artificial|\bia\b|data\s*science|bootcamp|computacion|informatica)/.test(q);
+  const hasBeautySignal = /(peluqueria|barberia|estetica|spa|masaje|masajes|unas|tatuaje|tatuajes|piercing)/.test(q);
+  const hasRealEstateSignal = /(inmobiliaria|garantia\s*de\s*alquiler|contrato\s*de\s*alquiler|propiedades|tasacion)/.test(q);
 
   // Check career key match
-  for (const [careerKey, aliases] of Object.entries(ACADEMIC_CAREERS_MAP)) {
-    const matchCareer = aliases.some((alias) => new RegExp(`\\b${alias}\\b`, "i").test(q));
-    if (matchCareer) {
-      requiredCareer = careerKey;
-      careerAliases = aliases;
-      break;
+  const isHealthServiceOnly = /\b(medicina\s*prepaga|medicina\s*laboral|cobertura\s*medica|atencion\s*medica|asistencia\s*medica|seguro\s*medico)\b/i.test(q) && !hasStudySignal;
+  if (!isHealthServiceOnly) {
+    for (const [careerKey, aliases] of Object.entries(ACADEMIC_CAREERS_MAP)) {
+      const matchCareer = aliases.some((alias) => new RegExp(`\\b${alias}\\b`, "i").test(q));
+      if (matchCareer) {
+        requiredCareer = careerKey;
+        careerAliases = aliases;
+        break;
+      }
+    }
+    if (!requiredCareer && hasStudySignal) {
+      for (const [careerKey, extraAliases] of Object.entries(STUDY_CONTEXT_CAREER_ALIASES)) {
+        const matchExtra = extraAliases.some((alias) => new RegExp(`\\b${alias}\\b`, "i").test(q));
+        if (matchExtra) {
+          requiredCareer = careerKey;
+          careerAliases = [...(ACADEMIC_CAREERS_MAP[careerKey] || []), ...extraAliases];
+          break;
+        }
+      }
     }
   }
 
@@ -667,6 +927,97 @@ export function parseContextualIntent(queryRaw: string): ParsedSearchIntent {
     targetKeywords.push("negocios", "emprendimiento", "empresa", "inversion", "coworking", "oficinas");
   }
 
+  // 12. TEACHING / GIVING CLASSES INTENT
+  if (hasTeachingSignal) {
+    detectedIntents.push("teaching");
+    matchedCategories.push("voluntariado", "educacion", "trabajo");
+    targetKeywords.push("ensena", "ensenar", "docente", "profesor", "escuelas", "clases");
+  }
+
+  // 13. SPORTS INTENT
+  if (hasSportsSignal) {
+    detectedIntents.push("sports");
+    matchedCategories.push("deporte", "futbol", "tenis");
+    targetKeywords.push("futbol", "futbolistica", "tenis", "deporte", "deportivo", "entrena", "clubes");
+  }
+
+  // 14. DOCUMENTS / TRANSLATION / APOSTILLE INTENT
+  if (hasDocumentsSignal) {
+    detectedIntents.push("documents");
+    matchedCategories.push("gestiones migratorias y visas", "legalizaciones", "traducciones");
+    targetKeywords.push("apostillar", "apostilla", "legalizar", "legalizaciones", "traductor", "traductores", "traducciones");
+  }
+
+  // 15. VOLUNTEERING / ONG / ECOLOGY INTENT
+  if (hasVolunteeringSignal) {
+    detectedIntents.push("volunteering");
+    matchedCategories.push("ong", "voluntariado");
+    targetKeywords.push("voluntariado", "voluntario", "ong", "conservacion", "aves", "planeta", "greenpeace");
+  }
+
+  // 16. FINANCE / BANKING / TAX INTENT
+  if (hasFinanceSignal) {
+    detectedIntents.push("finance");
+    matchedCategories.push("negocios y emprendimientos", "finanzas", "bancos");
+    targetKeywords.push("banco", "bancos", "cuenta bancaria", "tarjeta", "debito", "credito", "dolares", "pesos", "cambio", "afip", "impuestos", "transferencia");
+  }
+
+  // 17. LOGISTICS / SHIPPING INTENT
+  if (hasLogisticsSignal) {
+    detectedIntents.push("logistics");
+    matchedCategories.push("transporte y movilidad", "mudanzas", "logistica");
+    targetKeywords.push("mudanza", "mudanzas", "flete", "fletes", "envio", "envios", "paquete", "aduana", "equipaje");
+  }
+
+  // 18. CULTURE / ART / MUSIC INTENT
+  if (hasCultureSignal) {
+    detectedIntents.push("culture");
+    matchedCategories.push("entretenimiento", "cultura", "arte");
+    targetKeywords.push("fotografia", "musica", "tango", "teatro", "cine", "arte", "baile", "danza", "concierto", "museo");
+  }
+
+  // 19. GASTRONOMY / FOOD / WINE INTENT
+  if (hasGastronomySignal) {
+    detectedIntents.push("gastronomy");
+    matchedCategories.push("gastronomia", "turismo", "restaurantes");
+    targetKeywords.push("restaurante", "restaurantes", "comida", "gastronomia", "bar", "cafe", "bodega", "bodegas", "vino", "enoturismo");
+  }
+
+  // 20. PETS / VETERINARY INTENT
+  if (hasPetsSignal) {
+    detectedIntents.push("pets");
+    matchedCategories.push("mascotas", "veterinaria");
+    targetKeywords.push("mascota", "mascotas", "perro", "perros", "gato", "gatos", "veterinaria", "veterinario");
+  }
+
+  // 21. FITNESS / SPORTS INTENT
+  if (hasFitnessSignal && !detectedIntents.includes("sports")) {
+    detectedIntents.push("fitness");
+    matchedCategories.push("deporte", "fitness", "gimnasios");
+    targetKeywords.push("gimnasio", "gym", "fitness", "crossfit", "yoga", "pilates", "entrenamiento");
+  }
+
+  // 22. TECHNOLOGY / IT INTENT
+  if (hasTechnologySignal) {
+    detectedIntents.push("technology");
+    matchedCategories.push("educacion", "tecnologia", "software");
+    targetKeywords.push("programacion", "software", "desarrollo web", "diseno", "inteligencia artificial", "ia", "data science");
+  }
+
+  // 23. BEAUTY / CARE INTENT
+  if (hasBeautySignal) {
+    detectedIntents.push("beauty");
+    matchedCategories.push("salud y bienestar", "estetica", "belleza");
+    targetKeywords.push("peluqueria", "barberia", "estetica", "spa", "masaje", "unas", "tatuaje");
+  }
+
+  // 24. REAL ESTATE INTENT
+  if (hasRealEstateSignal) {
+    detectedIntents.push("realestate");
+    matchedCategories.push("alojamiento y vivienda", "inmobiliaria", "alquiler");
+    targetKeywords.push("inmobiliaria", "garantia", "contrato de alquiler", "propiedades", "alquiler");
+  }
+
   // Prohibited categories and negative keywords ONLY when a single, isolated domain is requested
   // When multiple domains are requested (compound query), we DO NOT prohibit any detected domain!
   if (detectedIntents.length === 1) {
@@ -683,7 +1034,9 @@ export function parseContextualIntent(queryRaw: string): ParsedSearchIntent {
     }
   }
 
-  const cleanTokens = q.split(/\s+/).filter((t) => t.length >= 2 && !CONVERSATIONAL_STOPWORDS.has(t));
+  const cleanTokens = q
+    .split(/\s+/)
+    .filter((t) => t.length >= 2 && !CONVERSATIONAL_STOPWORDS.has(t) && !LOCATION_WORD_SET.has(t));
   cleanTokens.forEach((token) => {
     if (!targetKeywords.includes(token)) targetKeywords.push(token);
   });
@@ -704,15 +1057,286 @@ export function parseContextualIntent(queryRaw: string): ParsedSearchIntent {
     targetLocation: loc.location,
     targetCountry: loc.country,
     targetCity: loc.city,
+    targetCities: loc.targetCities,
+    targetCountries: loc.targetCountries,
     targetPassport: passport,
     isPrestacionQuery: isPrestacion,
   };
 }
 
+export interface AIProviderConfig {
+  provider?: "auto" | "gemini" | "openai" | "anthropic" | "custom";
+  apiKey?: string;
+  model?: string;
+  baseUrl?: string;
+  timeoutMs?: number;
+}
+
+const WEBSITE_SCRAPE_CACHE = new Map<string, { snippet: string; timestamp: number }>();
+
+function extractJsonObject(rawText: string): any {
+  if (!rawText) return null;
+  const trimmed = rawText.trim();
+  const fence = trimmed.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+  if (fence && fence[1]) {
+    try {
+      return JSON.parse(fence[1].trim());
+    } catch {}
+  }
+  try {
+    return JSON.parse(trimmed);
+  } catch {}
+  const first = trimmed.indexOf("{");
+  const last = trimmed.lastIndexOf("}");
+  if (first !== -1 && last > first) {
+    try {
+      return JSON.parse(trimmed.slice(first, last + 1));
+    } catch {}
+  }
+  return null;
+}
+
 /**
- * Universal Multilingual LLM Query Expander
+ * Pluggable Multi-Provider AI Adapter (Gemini, OpenAI, Anthropic/Claude, or any OpenAI-compatible Custom API)
+ * Ready to switch or combine providers via environment variables or runtime config.
  */
-export async function expandQueryWithAI(queryRaw: string, customApiKey?: string): Promise<ParsedSearchIntent> {
+export async function callUniversalSearchLLM(prompt: string, config?: AIProviderConfig): Promise<any> {
+  const providerPref = (config?.provider || process.env.AI_SEARCH_PROVIDER || "auto").toLowerCase();
+  const customKey = config?.apiKey || process.env.AI_SEARCH_API_KEY;
+  const customModel = config?.model || process.env.AI_SEARCH_MODEL;
+  const customBaseUrl = config?.baseUrl || process.env.AI_SEARCH_BASE_URL;
+  const timeoutMs = config?.timeoutMs ?? 2400;
+
+  const geminiKey =
+    (providerPref === "gemini" ? customKey : undefined) ||
+    (customKey && !customKey.startsWith("sk-") ? customKey : undefined) ||
+    process.env.GEMINI_API_KEY ||
+    process.env.NEXT_PUBLIC_GEMINI_API_KEY;
+
+  const openAiKey =
+    (providerPref === "openai" ? customKey : undefined) ||
+    (customKey && customKey.startsWith("sk-") && !customKey.startsWith("sk-ant-") ? customKey : undefined) ||
+    process.env.OPENAI_API_KEY ||
+    process.env.NEXT_PUBLIC_OPENAI_API_KEY;
+
+  const anthropicKey =
+    (providerPref === "anthropic" ? customKey : undefined) ||
+    (customKey && customKey.startsWith("sk-ant-") ? customKey : undefined) ||
+    process.env.ANTHROPIC_API_KEY;
+
+  // 1. Custom OpenAI-compatible provider (e.g. DeepSeek, Groq, OpenRouter, Mistral, Together, local vLLM)
+  if ((providerPref === "custom" || customBaseUrl) && customBaseUrl && (customKey || openAiKey)) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const endpoint = customBaseUrl.endsWith("/chat/completions")
+        ? customBaseUrl
+        : `${customBaseUrl.replace(/\/+$/, "")}/chat/completions`;
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${customKey || openAiKey}`,
+        },
+        body: JSON.stringify({
+          model: customModel || "gpt-4o-mini",
+          messages: [{ role: "user", content: prompt }],
+          response_format: { type: "json_object" },
+          temperature: 0.1,
+        }),
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (res.ok) {
+        const json = await res.json();
+        const parsed = extractJsonObject(json?.choices?.[0]?.message?.content || "");
+        if (parsed) return parsed;
+      }
+    } catch {
+      clearTimeout(timer);
+    }
+  }
+
+  // 2. Google Gemini Provider (default primary when GEMINI_API_KEY is available)
+  if ((providerPref === "auto" || providerPref === "gemini") && geminiKey) {
+    const geminiModels = customModel
+      ? [customModel]
+      : ["gemini-2.0-flash", "gemini-2.0-flash-lite", "gemini-1.5-flash"];
+    for (const model of geminiModels) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`;
+        const res = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: { responseMimeType: "application/json", temperature: 0.1 },
+          }),
+          signal: controller.signal,
+        });
+        clearTimeout(timer);
+        if (res.ok) {
+          const json = await res.json();
+          const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+          const parsed = extractJsonObject(rawText);
+          if (parsed) return parsed;
+        }
+      } catch {
+        clearTimeout(timer);
+      }
+    }
+  }
+
+  // 3. OpenAI Provider
+  if ((providerPref === "auto" || providerPref === "openai") && openAiKey) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch("https://api.openai.com/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${openAiKey}`,
+        },
+        body: JSON.stringify({
+          model: customModel || "gpt-4o-mini",
+          messages: [{ role: "user", content: prompt }],
+          response_format: { type: "json_object" },
+          temperature: 0.1,
+        }),
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (res.ok) {
+        const json = await res.json();
+        const parsed = extractJsonObject(json?.choices?.[0]?.message?.content || "");
+        if (parsed) return parsed;
+      }
+    } catch {
+      clearTimeout(timer);
+    }
+  }
+
+  // 4. Anthropic / Claude Provider
+  if ((providerPref === "auto" || providerPref === "anthropic") && anthropicKey) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch("https://api.anthropic.com/v1/messages", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-api-key": anthropicKey,
+          "anthropic-version": "2023-06-01",
+        },
+        body: JSON.stringify({
+          model: customModel || "claude-3-5-haiku-latest",
+          max_tokens: 512,
+          messages: [{ role: "user", content: `${prompt}\nRespond ONLY with valid JSON.` }],
+        }),
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (res.ok) {
+        const json = await res.json();
+        const parsed = extractJsonObject(json?.content?.[0]?.text || "");
+        if (parsed) return parsed;
+      }
+    } catch {
+      clearTimeout(timer);
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Lightweight Mini-Scraper with 24h In-Memory Cache for Publication Websites
+ * Extracts title, meta description, headings, and key service paragraphs from an oferente's URL.
+ */
+export async function scrapeWebsiteMiniContext(urlRaw: string, timeoutMs = 1500): Promise<string> {
+  const url = String(urlRaw ?? "").trim();
+  if (!url || !/^https?:\/\//i.test(url)) return "";
+
+  const cached = WEBSITE_SCRAPE_CACHE.get(url);
+  if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
+    return cached.snippet;
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      method: "GET",
+      headers: {
+        "User-Agent": "Mozilla/5.0 (compatible; TravelgrinSmartSearchBot/2.0)",
+        Accept: "text/html,application/xhtml+xml",
+      },
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
+    if (!res.ok) {
+      WEBSITE_SCRAPE_CACHE.set(url, { snippet: "", timestamp: Date.now() });
+      return "";
+    }
+    const html = (await res.text()).slice(0, 120000);
+    const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || "";
+    const metaDescMatch =
+      html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i)?.[1] ||
+      html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+name=["']description["']/i)?.[1] ||
+      "";
+    const headings = Array.from(html.matchAll(/<h[1-3][^>]*>([\s\S]*?)<\/h[1-3]>/gi))
+      .slice(0, 15)
+      .map((m) => m[1].replace(/<[^>]+>/g, " "));
+    const paragraphs = Array.from(html.matchAll(/<(?:p|li)[^>]*>([\s\S]*?)<\/(?:p|li)>/gi))
+      .slice(0, 25)
+      .map((m) => m[1].replace(/<[^>]+>/g, " "))
+      .filter((t) => t.trim().length > 25);
+
+    const snippet = normalizeSearchText([titleMatch, metaDescMatch, ...headings, ...paragraphs].join(" ")).slice(0, 2500);
+    WEBSITE_SCRAPE_CACHE.set(url, { snippet, timestamp: Date.now() });
+    return snippet;
+  } catch {
+    clearTimeout(timer);
+    WEBSITE_SCRAPE_CACHE.set(url, { snippet: "", timestamp: Date.now() });
+    return "";
+  }
+}
+
+/**
+ * Enriches candidate publications with cached or live mini-scraped website context
+ */
+export async function enrichPublicationsWithWebScraping(publications: any[], maxLiveFetches = 6): Promise<void> {
+  if (!Array.isArray(publications) || publications.length === 0) return;
+
+  const toFetch: Array<{ pub: any; url: string }> = [];
+  for (const p of publications) {
+    const url = String(p?.website || p?.fields?.website || "").trim();
+    if (!url || !/^https?:\/\//i.test(url)) continue;
+    const cached = WEBSITE_SCRAPE_CACHE.get(url);
+    if (cached) {
+      if (cached.snippet) (p as any).__scrapedWebSnippet = cached.snippet;
+    } else if (toFetch.length < maxLiveFetches) {
+      toFetch.push({ pub: p, url });
+    }
+  }
+
+  if (toFetch.length > 0) {
+    await Promise.allSettled(
+      toFetch.map(async ({ pub, url }) => {
+        const snippet = await scrapeWebsiteMiniContext(url, 1300);
+        if (snippet) (pub as any).__scrapedWebSnippet = snippet;
+      })
+    );
+  }
+}
+
+/**
+ * Universal Multilingual LLM Query Expander (Supports Gemini, OpenAI, Anthropic, or Custom API)
+ */
+export async function expandQueryWithAI(queryRaw: string, customConfig?: string | AIProviderConfig): Promise<ParsedSearchIntent> {
   const cleanQ = normalizeSearchText(queryRaw);
   if (!cleanQ) return parseContextualIntent(queryRaw);
 
@@ -722,84 +1346,25 @@ export async function expandQueryWithAI(queryRaw: string, customApiKey?: string)
   }
 
   const baseIntent = parseContextualIntent(queryRaw);
-  const geminiKey = customApiKey || process.env.GEMINI_API_KEY || process.env.NEXT_PUBLIC_GEMINI_API_KEY;
-  const openAiKey = customApiKey?.startsWith("sk-") ? customApiKey : process.env.OPENAI_API_KEY;
-
-  if (!geminiKey && !openAiKey) {
-    AI_INTENT_CACHE.set(cleanQ, { intent: baseIntent, timestamp: Date.now() });
-    return baseIntent;
-  }
+  const config: AIProviderConfig = typeof customConfig === "string" ? { apiKey: customConfig } : (customConfig || {});
 
   try {
     const systemPrompt = `You are the master intelligent search engine for Travelgrin, a global travel, study and relocation marketplace.
 Given query: "${cleanQ}", return JSON with:
-- "intents": array of detected intents from ["education", "telephony", "health", "migration", "housing", "automotive", "legal", "entertainment", "work", "language", "business", "general"]
+- "intents": array of detected intents from ["education", "telephony", "health", "migration", "housing", "automotive", "legal", "entertainment", "work", "language", "business", "teaching", "sports", "documents", "volunteering", "general"]
 - "primaryIntent": primary intent string
 - "secondaryIntents": other intent strings
 - "requiredCareer": career key if mentioned (e.g. "medicina", "abogacia") or null
 - "careerAliases": array of string aliases or []
 - "targetCategories": array of categories
 - "targetSubcategories": array of subcategories
-- "targetKeywords": array of important search keywords
+- "targetKeywords": array of important search keywords and synonyms
 - "targetCountry": country mentioned (e.g. "argentina", "chile") or null
 - "targetCity": city or province mentioned (e.g. "mendoza", "cordoba", "buenos aires", "santiago") or null
 - "targetPassport": user origin country if mentioned or null
 - "isPrestacionQuery": boolean, true if query involves mobile data, health insurance, or prestations`;
 
-    let parsed: any = null;
-
-    if (geminiKey) {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 2000);
-      try {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${geminiKey}`;
-        const res = await fetch(url, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            contents: [{ parts: [{ text: systemPrompt }] }],
-            generationConfig: { responseMimeType: "application/json" },
-          }),
-          signal: controller.signal,
-        });
-        clearTimeout(timeoutId);
-        if (res.ok) {
-          const json = await res.json();
-          const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text;
-          if (rawText) parsed = JSON.parse(rawText);
-        }
-      } catch {
-        clearTimeout(timeoutId);
-      }
-    }
-
-    if (!parsed && openAiKey) {
-      const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 2000);
-      try {
-        const res = await fetch("https://api.openai.com/v1/chat/completions", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${openAiKey}`,
-          },
-          body: JSON.stringify({
-            model: "gpt-4o-mini",
-            messages: [{ role: "user", content: systemPrompt }],
-            response_format: { type: "json_object" },
-          }),
-          signal: controller.signal,
-        });
-        clearTimeout(timeoutId);
-        if (res.ok) {
-          const json = await res.json();
-          const rawText = json?.choices?.[0]?.message?.content;
-          if (rawText) parsed = JSON.parse(rawText);
-        }
-      } catch {
-        clearTimeout(timeoutId);
-      }
-    }
+    const parsed = await callUniversalSearchLLM(systemPrompt, config);
 
     if (parsed) {
       const allIntents: Array<ParsedSearchIntent["intent"]> = Array.isArray(parsed.intents) && parsed.intents.length > 0
@@ -824,13 +1389,15 @@ Given query: "${cleanQ}", return JSON with:
         ])),
         targetKeywords: Array.from(new Set([
           ...baseIntent.targetKeywords,
-          ...(Array.isArray(parsed.targetKeywords) ? parsed.targetKeywords.map(normalizeSearchText) : [])
+          ...(Array.isArray(parsed.targetKeywords) ? parsed.targetKeywords.map(normalizeSearchText).filter((k: string) => !LOCATION_WORD_SET.has(k)) : [])
         ])),
         negativeKeywords: baseIntent.negativeKeywords,
         prohibitedCategories: baseIntent.prohibitedCategories,
         targetLocation: parsed.targetCity || parsed.targetCountry || baseIntent.targetLocation,
         targetCountry: parsed.targetCountry ? normalizeSearchText(parsed.targetCountry) : baseIntent.targetCountry,
         targetCity: parsed.targetCity ? normalizeSearchText(parsed.targetCity) : baseIntent.targetCity,
+        targetCities: baseIntent.targetCities,
+        targetCountries: baseIntent.targetCountries,
         targetPassport: parsed.targetPassport ? normalizeSearchText(parsed.targetPassport) : baseIntent.targetPassport,
         isPrestacionQuery: Boolean(parsed.isPrestacionQuery || baseIntent.isPrestacionQuery),
       };
@@ -846,13 +1413,14 @@ Given query: "${cleanQ}", return JSON with:
 }
 
 /**
- * Universal Scoring function with Multi-dimensional Semantic Relevance,
- * Academic Career Offering Verification, Multi-Intent Compound Bonus, and Geographic Grounding.
+ * Universal Scoring function with 360° Deep Publication Extraction,
+ * Academic Career Offering Verification, Multi-Intent Compound Bonus, and 3-Tier Geographic Grounding.
  */
 export function calculateSmartSearchScore(
   p: any,
   queryRaw: string,
-  preParsedIntent?: ParsedSearchIntent | null
+  preParsedIntent?: ParsedSearchIntent | null,
+  selectedDestinationCountry?: string | null
 ): number {
   const qClean = normalizeSearchText(queryRaw);
   if (!qClean) return 1;
@@ -868,15 +1436,46 @@ export function calculateSmartSearchScore(
   const descI18nValues = Object.values((p as any).descriptionI18n ?? {}).map(String);
   const catI18nValues = Object.values((p as any).categoryI18n ?? {}).map(String);
   const subcatI18nValues = Object.values((p as any).subcategoryI18n ?? {}).map(String);
+  const heroTitleI18nValues = Object.values((fields.prestationHeroTitleI18n as any) ?? {}).map(String);
+  const heroSubtitleI18nValues = Object.values((fields.prestationHeroSubtitleI18n as any) ?? {}).map(String);
+  const providerInfoI18nValues = Object.values((fields.providerInfoI18n as any) ?? {}).map(String);
 
-  const titleText = normalizeSearchText([p.title, ...titleI18nValues].filter(Boolean).join(" "));
-  const publisherText = normalizeSearchText((p as any).publisherName || "");
+  const titleText = normalizeSearchText([
+    p.title,
+    ...titleI18nValues,
+    fields.prestationHeroTitle,
+    ...heroTitleI18nValues,
+    fields.rawPageTitle,
+  ].filter(Boolean).join(" "));
+
+  const websiteUrlText = normalizeSearchText(
+    String((p as any).website || fields.website || "").replace(/^https?:\/\/(www\.)?/i, "")
+  );
+  const publisherText = normalizeSearchText([(p as any).publisherName, websiteUrlText].filter(Boolean).join(" "));
+
+  const providerActivities = Array.isArray(fields.providerActivities) ? fields.providerActivities : [];
+  const providerTypes = Array.isArray(fields.providerTypes) ? fields.providerTypes : [];
+  const providerModalities = Array.isArray(fields.providerModalities) ? fields.providerModalities : [];
+
   const categoryText = normalizeSearchText([
     p.category,
     ...catI18nValues,
     p.subcategory,
     ...subcatI18nValues,
-    (p as any).primaryGroupKey
+    (p as any).primaryGroupKey,
+    ...providerActivities,
+    fields.providerActivity,
+    fields.tourismType,
+  ].filter((v) => v && !/^general$/i.test(String(v).trim())).join(" "));
+
+  const providerInfoText = normalizeSearchText([
+    (p as any).providerInfo,
+    fields.providerInfo,
+    ...providerInfoI18nValues,
+    ...providerTypes,
+    fields.providerType,
+    ...providerModalities,
+    fields.providerModality,
   ].filter(Boolean).join(" "));
 
   const travelDestinations = Array.isArray(fields.travelDestinations) ? fields.travelDestinations : [];
@@ -890,7 +1489,48 @@ export function calculateSmartSearchScore(
     ...headquarterLocations.flatMap((d: any) => [d?.country, d?.city]),
   ].filter(Boolean).join(" "));
 
-  const descText = normalizeSearchText([p.description, ...descI18nValues].filter(Boolean).join(" "));
+  // Extract 360° content blocks (strictly excluding internal scraper system prompts `e.prompt`)
+  const extraDescriptions = Array.isArray(fields.extraDescriptions)
+    ? fields.extraDescriptions.flatMap((e: any) => [
+        e?.title,
+        ...Object.values(e?.titleI18n ?? {}),
+        e?.body,
+        ...Object.values(e?.bodyI18n ?? {}),
+        e?.contenido,
+        ...(Array.isArray(e?.evidencias) ? e.evidencias : []),
+      ])
+    : [];
+
+  const prestationFaqs = Array.isArray(fields.prestationFaqs)
+    ? fields.prestationFaqs.flatMap((f: any) => [f?.question, f?.answer, f?.q, f?.a, f?.title, f?.body])
+    : [];
+  const prestationSteps = Array.isArray(fields.prestationSteps)
+    ? fields.prestationSteps.flatMap((s: any) => [s?.title, s?.description, s?.body])
+    : [];
+  const prestationBlocks = [
+    ...(Array.isArray(fields.prestationHeroInfoBlocks) ? fields.prestationHeroInfoBlocks : []),
+    ...(Array.isArray(fields.prestationColorBlocks) ? fields.prestationColorBlocks : []),
+  ].flatMap((b: any) => [b?.title, b?.subtitle, b?.body, b?.description]);
+
+  const scrapedSnapshot = [
+    ...(Array.isArray(fields.scrapedHeadings) ? fields.scrapedHeadings : []),
+    ...(Array.isArray(fields.scrapedParagraphs) ? fields.scrapedParagraphs : []),
+    fields.scrapedTextContent,
+    (p as any).__scrapedWebSnippet,
+  ];
+
+  const descText = normalizeSearchText([
+    p.description,
+    ...descI18nValues,
+    fields.prestationHeroSubtitle,
+    ...heroSubtitleI18nValues,
+    ...providerInfoI18nValues,
+    ...extraDescriptions,
+    ...prestationFaqs,
+    ...prestationSteps,
+    ...prestationBlocks,
+    ...scrapedSnapshot,
+  ].filter(Boolean).join(" "));
 
   const filterOptionLabels = (p.filterOptions ?? []).flatMap((entry: any) => [
     String(entry?.filterOption?.label ?? ""),
@@ -902,49 +1542,312 @@ export function calculateSmartSearchScore(
   const categorySelections = Array.isArray(fields.categorySelections) ? fields.categorySelections : [];
   const subcategorySelections = Array.isArray(fields.subcategorySelections) ? fields.subcategorySelections : [];
   const prestacionesList = Array.isArray(fields.prestaciones) ? fields.prestaciones : [];
-  const extraDescriptions = Array.isArray(fields.extraDescriptions) ? fields.extraDescriptions.flatMap((e: any) => [e?.title, e?.body]) : [];
 
   const tagsText = normalizeSearchText([
     ...filterOptionLabels,
     ...categorySelections,
     ...subcategorySelections,
     ...prestacionesList,
-    ...extraDescriptions,
-  ].filter(Boolean).join(" "));
+    ...providerActivities,
+    ...providerModalities,
+  ].filter((v) => v && !/^general$/i.test(String(v).trim())).join(" "));
 
   const isPrestacionItem = (p as any).primaryGroupKey === "prestacion" || tagsText.includes("prestacion") || categoryText.includes("prestacion");
-  const fullHaystack = `${titleText} ${publisherText} ${categoryText} ${locationText} ${descText} ${tagsText}`;
+  const fullHaystack = `${titleText} ${publisherText} ${categoryText} ${providerInfoText} ${locationText} ${descText} ${tagsText}`;
 
-  // 1. Prohibited Categories Gate (only when active in single intent)
+  // 0. Invalid / Placeholder Scraped Publication Gate
+  if (
+    !p?.title ||
+    /^sin[_\s]*datos$/i.test(String(p.title).trim()) ||
+    titleText === "sin datos" ||
+    titleText.includes("sin_datos") ||
+    titleText.includes("estado sin datos")
+  ) {
+    return 0;
+  }
+
+  // 3-Tier Geographic Resolution:
+  // Tier 1: Explicit location in search query (`intent.targetCountries` / `intent.targetCities`)
+  // Tier 2: Selected Destination Country in UI (`selectedDestinationCountry`) when query has no location
+  // Tier 3: Global search across all countries when neither is specified
+  const citiesList = (intent.targetCities && intent.targetCities.length > 0)
+    ? intent.targetCities
+    : (intent.targetCity ? [intent.targetCity] : []);
+
+  const queryCountriesList = (intent.targetCountries && intent.targetCountries.length > 0)
+    ? intent.targetCountries
+    : (intent.targetCountry ? [intent.targetCountry] : []);
+
+  const uiSelectedCountry = selectedDestinationCountry ? normalizeSearchText(selectedDestinationCountry) : "";
+  const countriesList = queryCountriesList.length > 0
+    ? queryCountriesList
+    : (citiesList.length === 0 && uiSelectedCountry ? [uiSelectedCountry] : []);
+
+  // Primary card location (what the user sees on the card badge `Destino: Country, City`)
+  const explicitCardCountry = normalizeSearchText(p.country);
+  const explicitCardCity = normalizeSearchText([p.city, fields.province].filter(Boolean).join(" "));
+
+  // 0b. Strict Geographic Country Gate
+  if (countriesList.length > 0) {
+    const pubCountryText = explicitCardCountry
+      ? explicitCardCountry
+      : `${locationText} ${titleText}`;
+    const matchesCountry = countriesList.some((c) => pubCountryText.includes(c));
+    if (!matchesCountry) {
+      return 0;
+    }
+  }
+
+  // 0c. Origin Passport / Receiving Countries Compatibility Check
+  if (intent.targetPassport) {
+    const receivingCountries = Array.isArray(fields.receivingCountries)
+      ? fields.receivingCountries.map((c: any) => normalizeSearchText(c)).filter(Boolean)
+      : [];
+    const receivingAll = fields.receivingCountriesAll !== false;
+    if (!receivingAll && receivingCountries.length > 0 && !receivingCountries.some((c) => c.includes(intent.targetPassport!))) {
+      return 0;
+    }
+  }
+
+  const titleAndPublisher = `${titleText} ${publisherText}`;
+  const isNonAcademicProgram =
+    /\b(voluntariado|voluntario|ensena a ninos|ensena ingles|pasantia|pasantias|practicas profesionales|entrena en clubes|cultura futbolistica|pasion del futbol|alto rendimiento deportivo|tenis)\b/i.test(
+      titleAndPublisher
+    );
+
+  const isEducationPub =
+    categoryText.includes("educacion") ||
+    categoryText.includes("universidad") ||
+    categoryText.includes("carreras") ||
+    /\b(universidad|facultad|instituto|educacion superior|carreras universitarias|unc|uba|uncuyo|ues21|uchile|unl)\b/i.test(titleAndPublisher) ||
+    (categoryText.includes("curso") && !isNonAcademicProgram);
+
+  // 1. Prohibited Categories Gate (only when active in single intent, and never blocking a true university on education intent)
   if (intent.prohibitedCategories && intent.prohibitedCategories.length > 0) {
     for (const prohibited of intent.prohibitedCategories) {
       if (categoryText.includes(prohibited)) {
+        if (activeIntents.includes("education") && /\b(universidad|facultad)\b/i.test(titleAndPublisher)) {
+          continue;
+        }
         return 0;
       }
     }
   }
 
-  // 2. Academic Career Offering Verification Gate
-  if (activeIntents.includes("education") && intent.requiredCareer) {
-    const verification = verifyInstitutionCareerOffering(p, intent.requiredCareer, intent.targetCity);
-    if (!verification.matches) {
-      return 0;
+  // 2. Academic Career Offering & Named Institution Verification Gate
+  if (activeIntents.includes("education")) {
+    const requestedInst = INSTITUTION_KNOWLEDGE_BASE.find((inst) =>
+      inst.type === "university" &&
+      inst.nameAliases.some((alias) => new RegExp(`\\b${alias}\\b`, "i").test(qClean))
+    );
+    if (requestedInst && isEducationPub) {
+      const matchesRequestedInst = requestedInst.nameAliases.some((alias) =>
+        new RegExp(`\\b${alias}\\b`, "i").test(titleAndPublisher)
+      );
+      if (!matchesRequestedInst) {
+        return 0;
+      }
+    }
+
+    if (intent.requiredCareer) {
+      if (isEducationPub) {
+        const verification = verifyInstitutionCareerOffering(p, intent.requiredCareer, citiesList);
+        if (!verification.matches) {
+          return 0;
+        }
+      } else if (activeIntents.length === 1 && activeIntents[0] === "education") {
+        return 0;
+      }
+    }
+  }
+
+  // 2b. Strict Geographic City Gate for City-Specific Queries
+  if (citiesList.length > 0) {
+    const isCareerVerifiedEducation =
+      isEducationPub && activeIntents.includes("education") && Boolean(intent.requiredCareer) &&
+      verifyInstitutionCareerOffering(p, intent.requiredCareer!, citiesList).matches;
+
+    if (!isCareerVerifiedEducation) {
+      // Education institutions (e.g. Universidad Siglo 21) operate across multiple provincial sedes (`headquarterLocations` in `locationText`).
+      // Career-specific city restrictions (e.g. Medicina only in Córdoba) are already enforced in Step 2 above.
+      const pubCityText = isEducationPub
+        ? `${locationText} ${titleText}`
+        : (explicitCardCity ? `${explicitCardCity} ${titleText}` : `${locationText} ${titleText}`);
+      const cityMatches = citiesList.some((c) => pubCityText.includes(c));
+      if (!cityMatches) {
+        const hasExplicitPubCity = Boolean(p.city && String(p.city).trim());
+        const otherCities = KNOWN_LOCATIONS.filter((l) => l.city && !citiesList.includes(l.city)).map((l) => l.city!);
+        const mentionsOtherKnownCity = otherCities.some((c) => pubCityText.includes(c));
+        // Nationwide prestaciones (p.city == null and no other city mentioned) are allowed across all cities of the target country
+        if (hasExplicitPubCity || mentionsOtherKnownCity) {
+          return 0;
+        }
+      }
     }
   }
 
   // 3. Domain Matching & Gate
   let matchedIntentsCount = 0;
+  let housingMatchBonus = 0;
+
   for (const it of activeIntents) {
     if (it === "general") {
       matchedIntentsCount++;
       continue;
     }
-    const anchors = DOMAIN_CORE_ANCHORS[it] || [];
-    const hasCategoryMatch = intent.targetCategories.some((cat) => categoryText.includes(cat) || tagsText.includes(cat));
-    const hasSubcategoryMatch = intent.targetSubcategories.some((sub) => categoryText.includes(sub) || tagsText.includes(sub) || titleText.includes(sub));
-    const hasAnchorMatch = anchors.some((anchor) => titleText.includes(anchor) || tagsText.includes(anchor) || descText.includes(anchor) || categoryText.includes(anchor));
+    let domainMatched = false;
 
-    if (hasCategoryMatch || hasSubcategoryMatch || hasAnchorMatch) {
+    if (it === "telephony") {
+      const isTelephonyCategory = categoryText.includes("telefonia") || categoryText.includes("internet");
+      const isTelephonyPrestacion = isPrestacionItem && (
+        categoryText.includes("telefonia") ||
+        categoryText.includes("internet") ||
+        titleText.includes("datos moviles") ||
+        titleText.includes("esim") ||
+        descText.includes("gb") ||
+        tagsText.includes("telefonia") ||
+        tagsText.includes("datos moviles") ||
+        tagsText.includes("esim")
+      );
+      const isTelephonyAnchor = /\b(esim|chip|datos moviles|roaming|telefonia|linea movil|sim card)\b/i.test(titleText) ||
+        /\b(esim|chip|datos moviles|roaming|telefonia|linea movil|sim card)\b/i.test(publisherText);
+
+      if (isTelephonyCategory || isTelephonyPrestacion || isTelephonyAnchor) {
+        domainMatched = true;
+      }
+    } else if (it === "health") {
+      const isHealthCategory = categoryText.includes("salud") ||
+        categoryText.includes("medicos") ||
+        categoryText.includes("bienestar") ||
+        categoryText.includes("obra social");
+      const isHealthHeader = /\b(salud|medica|medico|medicos|hospital|clinica|sanatorio|obra social|prepaga|osep|osde|atencion medica|guardia)\b/i.test(titleText) ||
+        /\b(hospital|clinica|sanatorio|osep|osde|salud)\b/i.test(publisherText);
+
+      const isNonMedicalOrg =
+        /\b(conservacion|aves|fauna|futbol|futbolistica|entrena|deportes|deportivo|ingles|escuelas)\b/i.test(titleText) &&
+        !/\b(hospital|clinica|sanatorio|obra social|osep|osde|medica|medico)\b/i.test(titleAndPublisher);
+
+      if ((isHealthCategory || isHealthHeader) && !isNonMedicalOrg) {
+        domainMatched = true;
+      }
+    } else if (it === "housing") {
+      // Disambiguate residential/student/tourist accommodation from office/coworking spaces or consular visa checklists
+      const isOfficeCoworking =
+        /\b(oficinas flexibles|espacio de trabajo|coworking|membresias flexibles|red de pymes|regus|areatresworkplace)\b/i.test(titleAndPublisher) &&
+        !/\b(alojamiento|hospedaje|hotel|hostel|residencia estudiantil)\b/i.test(titleText);
+      const isConsularVisaOnly =
+        categoryText.includes("gestiones migratorias") &&
+        /\b(visa de entrada|visa de trabajo|residencia fiscal|asilo y refugio|reunificacion familiar|traducciones)\b/i.test(titleText) &&
+        !/\b(alojamiento|hospedaje|hotel|hostel)\b/i.test(titleText);
+
+      if (!isOfficeCoworking && !isConsularVisaOnly) {
+        const isPrimaryHousing =
+          /\b(alojamiento|hospedaje|residencia estudiantil|hotel|hoteles|motel|moteles|hostel|hostels|departamento|alquiler temporario|vivienda|estadia)\b/i.test(
+            `${titleText} ${categoryText}`
+          );
+        const includesAccommodationInScrapedContent =
+          /\b(alojamiento|hospedaje|residencia estudiantil|familia anfitriona|homestay|habitacion privada|habitacion compartida)\b/i.test(
+            `${providerInfoText} ${descText}`
+          );
+
+        if (isPrimaryHousing) {
+          domainMatched = true;
+          housingMatchBonus = 500;
+        } else if (includesAccommodationInScrapedContent) {
+          domainMatched = true;
+          housingMatchBonus = 250;
+        }
+      }
+    } else if (it === "education") {
+      if (intent.requiredCareer) {
+        const verification = verifyInstitutionCareerOffering(p, intent.requiredCareer, citiesList);
+        if (verification.matches && !isNonAcademicProgram) {
+          domainMatched = true;
+        }
+      } else {
+        const asksSpecificallyForUniversity = /\b(universidad|universidades|facultad|carrera universitaria|carreras universitarias|posgrado|licenciatura|grado)\b/i.test(qClean);
+        const isUniversityEntity =
+          /\b(universidad|facultad|unc|uba|uncuyo|ues21|siglo 21|uchile|unl)\b/i.test(titleAndPublisher) ||
+          categoryText.includes("universidad");
+
+        if (asksSpecificallyForUniversity) {
+          if (isUniversityEntity && !isNonAcademicProgram) {
+            domainMatched = true;
+          }
+        } else {
+          const isEduCategory =
+            categoryText.includes("educacion") ||
+            categoryText.includes("universidad") ||
+            categoryText.includes("carreras") ||
+            categoryText.includes("curso");
+          const isEduHeader =
+            /\b(universidad|facultad|instituto|carreras cortas|formacion superior|licenciatura|grado|posgrado|master|cursos|aprende espanol|estudia espanol)\b/i.test(titleText) ||
+            /\b(universidad|facultad|instituto)\b/i.test(publisherText);
+
+          if ((isEduCategory || isEduHeader) && !isNonAcademicProgram) {
+            domainMatched = true;
+          }
+        }
+      }
+    } else if (it === "migration" || it === "legal") {
+      const isNonLegalProgram =
+        /\b(aprende espanol|estudia espanol|entrena a jovenes|entrena en clubes|ensena a ninos|voluntario docente|espacio de trabajo|membresias flexibles|postula con tu startup|atencion medica|guardia 24hs)\b/i.test(
+          titleText
+        );
+      const isMigrationOrLegalService =
+        /\b(residencia|inmigracion|migratoria|migratorio|migratorios|migratorias|visa|visas|ciudadania|asilo|refugio|reunificacion|consular|cancilleria|legal|legales|juridico|abogado|abogada|abogados|asesoria|fiscal|tributaria|apostilla|apostillar|legalizaciones|ley laboral|ley local)\b/i.test(
+          `${titleAndPublisher} ${providerInfoText}`
+        );
+      if (isMigrationOrLegalService && !isNonLegalProgram) {
+        domainMatched = true;
+      }
+    } else if (it === "work") {
+      const isSportsOrHealthOrLanguage =
+        /\b(entrena en clubes|cultura futbolistica|pasion del futbol|atencion medica|guardia 24hs|aprende espanol|estudia espanol)\b/i.test(
+          titleText
+        );
+      const isWorkOrWorkPermitOrAdvisory =
+        /\b(trabajo|trabajar|laboral|empleado|empleados|personal|pasantia|pasantias|practicas profesionales|visa de trabajo|permisos de trabajo|residencia|inmigracion|migratoria|migratorio|asesoria|abogado|abogados)\b/i.test(
+          `${titleAndPublisher} ${providerInfoText}`
+        );
+      if (isWorkOrWorkPermitOrAdvisory && !isSportsOrHealthOrLanguage) {
+        domainMatched = true;
+      }
+    } else if (it === "teaching") {
+      const isStudentCourse = /\b(aprende espanol|estudia espanol|cursos intensivos)\b/i.test(titleText) && !/\b(ensena|docente)\b/i.test(titleText);
+      const isTeachingProgram =
+        /\b(ensena|ensenar|docente|docentes|voluntario docente|colabora con escuelas|apoya a ninos en escuelas|teaching)\b/i.test(titleAndPublisher) ||
+        /\b(voluntario docente|ensena ingles|ensena a ninos|dar clases)\b/i.test(descText);
+      if (isTeachingProgram && !isStudentCourse) {
+        domainMatched = true;
+      }
+    } else if (it === "sports") {
+      if (/\b(futbol|futbolistica|tenis|deporte|deportivo|entrena en clubes|alto rendimiento deportivo)\b/i.test(titleAndPublisher)) {
+        domainMatched = true;
+      }
+    } else if (it === "documents") {
+      if (/\b(apostillar|apostilla|legaliza|legalizar|legalizaciones|traductor|traductores|traducciones)\b/i.test(titleAndPublisher)) {
+        domainMatched = true;
+      }
+    } else if (it === "volunteering") {
+      if (/\b(voluntariado|voluntario|ong|conservacion|aves|planeta|greenpeace|vulnerables)\b/i.test(titleAndPublisher) || categoryText.includes("ong")) {
+        domainMatched = true;
+      }
+    } else {
+      const anchors = DOMAIN_CORE_ANCHORS[it] || [];
+      const hasCategoryMatch = intent.targetCategories.some((cat) => categoryText.includes(cat) || tagsText.includes(cat));
+      const hasSubcategoryMatch = intent.targetSubcategories.some((sub) => categoryText.includes(sub) || tagsText.includes(sub) || titleText.includes(sub));
+      const hasAnchorMatch = anchors.some((anchor) => {
+        const regex = new RegExp(`\\b${anchor}\\b`, "i");
+        return regex.test(titleText) || regex.test(publisherText) || regex.test(categoryText) || regex.test(providerInfoText);
+      });
+
+      if (hasCategoryMatch || hasSubcategoryMatch || hasAnchorMatch) {
+        domainMatched = true;
+      }
+    }
+
+    if (domainMatched) {
       matchedIntentsCount++;
     }
   }
@@ -973,6 +1876,19 @@ export function calculateSmartSearchScore(
 
   let score = 0;
 
+  if (housingMatchBonus > 0) {
+    score += housingMatchBonus;
+  }
+
+  const receivingCountries = Array.isArray(fields.receivingCountries)
+    ? fields.receivingCountries.map((c: any) => normalizeSearchText(c)).filter(Boolean)
+    : [];
+  const receivingCountriesText = receivingCountries.join(" ");
+
+  if (intent.targetPassport && receivingCountriesText.includes(intent.targetPassport)) {
+    score += 200;
+  }
+
   // 5. Multi-Intent Combo Bonus (+800 points!)
   // If the user requested multiple things (e.g. study + mobile coverage, or hotel + visa)
   // and this publication fulfills 2 or more of those requests simultaneously, rank it at top!
@@ -989,7 +1905,7 @@ export function calculateSmartSearchScore(
   }
 
   // 7. Verified Career Match Bonus
-  if (activeIntents.includes("education") && intent.requiredCareer) {
+  if (activeIntents.includes("education") && intent.requiredCareer && isEducationPub) {
     score += 500;
   }
 
@@ -1012,17 +1928,74 @@ export function calculateSmartSearchScore(
     }
   }
 
-  // 9. Geographic Entity Match
-  if (intent.targetCity) {
-    const cityMatches = locationText.includes(intent.targetCity);
+  // 9. Prestaciones Specific Routing
+  if (activeIntents.includes("telephony") && isPrestacionItem) {
+    score += 550;
+  }
+  if (activeIntents.includes("health")) {
+    if (categoryText.includes("salud") || categoryText.includes("medicos") || categoryText.includes("bienestar")) {
+      score += 400;
+    }
+    if (/\b(osep|osde|hospital|clinica|sanatorio)\b/i.test(titleText) || /\b(osep|osde|hospital|clinica|sanatorio)\b/i.test(publisherText)) {
+      score += 300;
+    }
+    if (isPrestacionItem) {
+      score += 250;
+    }
+  }
+
+  // 10. Meaningful non-location tokens + target intent keywords scoring (with word boundaries)
+  const searchTokens = Array.from(new Set([
+    ...rawTokens.filter((t) => t.length >= 2 && !CONVERSATIONAL_STOPWORDS.has(t) && !LOCATION_WORD_SET.has(t)),
+    ...intent.targetKeywords.filter((t) => !LOCATION_WORD_SET.has(t)),
+  ]));
+
+  let matchedCount = 0;
+
+  for (const token of searchTokens) {
+    let tokenScore = 0;
+    const variations = getSearchTokenVariations(token);
+    let matchedInTitle = false;
+    let matchedInCat = false;
+    let matchedInTags = false;
+    let matchedInPub = false;
+    let matchedInProvider = false;
+    let matchedInDesc = false;
+
+    for (const v of variations) {
+      const vRegex = v.length <= 4 ? new RegExp(`\\b${v}\\b`, "i") : new RegExp(`\\b${v}`, "i");
+      if (!matchedInTitle && vRegex.test(titleText)) { matchedInTitle = true; tokenScore += 75; }
+      if (!matchedInCat && vRegex.test(categoryText)) { matchedInCat = true; tokenScore += 50; }
+      if (!matchedInTags && vRegex.test(tagsText)) { matchedInTags = true; tokenScore += 45; }
+      if (!matchedInPub && vRegex.test(publisherText)) { matchedInPub = true; tokenScore += 40; }
+      if (!matchedInProvider && vRegex.test(providerInfoText)) { matchedInProvider = true; tokenScore += 35; }
+      if (!matchedInDesc && vRegex.test(descText)) { matchedInDesc = true; tokenScore += 25; }
+    }
+
+    if (tokenScore > 0) {
+      matchedCount++;
+      score += tokenScore;
+    }
+  }
+
+  if (activeIntents.includes("general") && matchedCount === 0) {
+    return 0;
+  }
+
+  if (matchedCount > 1) {
+    score += matchedCount * 30;
+  }
+
+  // Require real topic relevance before adding geographic bonuses so location alone never surfaces unrelated cards
+  if (score < 35) {
+    return 0;
+  }
+
+  // 11. Geographic Entity Match Bonus (only applied to publications that passed topic relevance)
+  if (citiesList.length > 0) {
+    const cityMatches = citiesList.some((c) => locationText.includes(c));
     if (cityMatches) {
       score += 450;
-    } else {
-      const otherCities = KNOWN_LOCATIONS.filter((l) => l.city && l.city !== intent.targetCity).map((l) => l.city!);
-      const hasOtherCityOnly = otherCities.some((c) => locationText.includes(c)) && !locationText.includes("distancia") && !locationText.includes("online");
-      if (hasOtherCityOnly && !locationText.includes(intent.targetCity)) {
-        score -= 250;
-      }
     }
   } else if (intent.targetCountry) {
     const countryMatches = locationText.includes(intent.targetCountry);
@@ -1033,41 +2006,6 @@ export function calculateSmartSearchScore(
     if (locationText.includes(intent.targetLocation)) {
       score += 200;
     }
-  }
-
-  // 10. Prestaciones Specific Routing
-  if (intent.isPrestacionQuery || activeIntents.includes("telephony") || activeIntents.includes("health")) {
-    if (isPrestacionItem) {
-      score += 550;
-    }
-  }
-
-  // 11. Meaningful tokens + target intent keywords scoring
-  const searchTokens = Array.from(new Set([
-    ...rawTokens.filter((t) => t.length >= 2 && !CONVERSATIONAL_STOPWORDS.has(t)),
-    ...intent.targetKeywords,
-  ]));
-
-  let matchedCount = 0;
-
-  for (const token of searchTokens) {
-    let tokenScore = 0;
-
-    if (titleText.includes(token)) tokenScore += 70;
-    if (categoryText.includes(token)) tokenScore += 50;
-    if (tagsText.includes(token)) tokenScore += 45;
-    if (publisherText.includes(token)) tokenScore += 40;
-    if (locationText.includes(token)) tokenScore += 30;
-    if (descText.includes(token)) tokenScore += 15;
-
-    if (tokenScore > 0) {
-      matchedCount++;
-      score += tokenScore;
-    }
-  }
-
-  if (matchedCount > 1) {
-    score += matchedCount * 30;
   }
 
   if (activeIntents.length > 0 && !activeIntents.includes("general") && score < 80) {

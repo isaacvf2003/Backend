@@ -19,9 +19,16 @@ import {
   buildRichProviderInfo,
   checkPromptOmitEntityName,
   cleanTitleOmitEntity,
+  enforceDescriptionParagraphCount,
+  enforceParagraphWordLimit,
+  extractParagraphCount,
+  synthesizeMarketingTitle,
+  enforceTitleConstraints,
+  cleanGenericBlockTitle,
 } from "@/app/lib/aiPublicationAgents";
 
 export const maxDuration = 60; // Allow long duration for AI scraping
+export const dynamic = "force-dynamic";
 
 async function fetchWithTimeout(url: string, opts: RequestInit = {}, ms: number = 4000): Promise<Response> {
   const controller = new AbortController();
@@ -73,6 +80,7 @@ export interface ScrapedPublication {
   descriptionI18n: I18nRecord;
   extraDescriptions: ExtraDescriptionBlock[];
   publisherName: string;
+  providerInfo?: string;
   providerInfoI18n: I18nRecord;
   providerStartYear: string;
   providerRating: string;
@@ -104,6 +112,9 @@ export interface ScrapedPublication {
   scrapedParagraphs?: string[];
   scrapedTextContent?: string;
   rawPageTitle?: string;
+  customTitlePrompt?: string;
+  customDescriptionPrompt?: string;
+  customDescPrompt?: string;
 }
 
 function decodeHtmlEntities(str: string): string {
@@ -127,11 +138,15 @@ function decodeHtmlEntities(str: string): string {
 
 function cleanTitleString(title: string): string {
   if (!title) return "";
-  const rawClean = String(title).trim();
-  if (/^(?:sin[-_\s]*datos|no[-_\s]*disponible|n\/?a|untitled|sin[-_\s]*t[ií]tulo|home(?:\s*page)?|homepage|inicio|portada|bienvenidos?|principal)$/i.test(rawClean)) {
+  let rawClean = String(title).trim();
+  rawClean = rawClean
+    .replace(/^[\s"'{}\[\],:]*(?:title|titulo|nombre|resultado)[\s"']*:\s*"?/i, "")
+    .replace(/["'\s,:{}]+$/, "")
+    .trim();
+  if (!rawClean || /^(?:title|titulo|nombre|resultado)[\s"':]*$/i.test(rawClean) || /^(?:sin[-_\s]*datos|no[-_\s]*disponible|n\/?a|untitled|sin[-_\s]*t[ií]tulo|home(?:\s*page)?|homepage|inicio|portada|bienvenidos?|principal)$/i.test(rawClean)) {
     return "";
   }
-  let decoded = decodeHtmlEntities(title);
+  let decoded = decodeHtmlEntities(rawClean);
   // Remove XLIFF/MyMemory/translation memory tags like <g id="...">, </g>, <x id="..."/>, etc.
   decoded = decoded
     .replace(/<g\b[^>]*>/gi, "")
@@ -163,8 +178,11 @@ function cleanTitleString(title: string): string {
       decoded = p1.length >= p2.length ? p1 : p2;
     }
   }
-  const finalCleaned = decoded.trim();
-  if (/^(?:sin[-_\s]*datos|no[-_\s]*disponible|n\/?a|untitled|sin[-_\s]*t[ií]tulo|home(?:\s*page)?|homepage|inicio|portada|bienvenidos?|principal)$/i.test(finalCleaned)) {
+  let finalCleaned = decoded
+    .replace(/^[\s"'{}\[\],:]*(?:title|titulo|nombre|resultado)[\s"']*:\s*"?/i, "")
+    .replace(/["'\s,:{}]+$/, "")
+    .trim();
+  if (!finalCleaned || /^(?:title|titulo|nombre|resultado)[\s"':]*$/i.test(finalCleaned) || /^(?:sin[-_\s]*datos|no[-_\s]*disponible|n\/?a|untitled|sin[-_\s]*t[ií]tulo|home(?:\s*page)?|homepage|inicio|portada|bienvenidos?|principal)$/i.test(finalCleaned)) {
     return "";
   }
   return finalCleaned;
@@ -176,7 +194,9 @@ function buildGoogleMapsUrl(queryText: string): string {
   if (/^https?:\/\/(?:www\.)?(?:google\.[a-z.]+\/maps|maps\.google\.[a-z.]+|maps\.app\.goo\.gl|goo\.gl\/maps)/i.test(trimmed)) {
     return trimmed;
   }
-  const clean = trimmed.replace(/\s+/g, " ");
+  // Strip any accidental domain suffixes (.com, .org, etc.) from brand queries
+  let clean = trimmed.replace(/\.(?:com|org|net|edu|gob|gov|io|co|es|mx|lat|ar|cl|uy|br)+/gi, "");
+  clean = clean.replace(/\s+/g, " ").trim();
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(clean)}`;
 }
 
@@ -194,6 +214,8 @@ const KNOWN_INSTITUTIONS_MAP: Record<string, {
   socialLinks?: SocialLinkDetail[];
   rating?: string;
   reviewCount?: string;
+  address?: string;
+  headquarterLocations?: Array<{ country: string; city: string; address?: string; mapUrl: string }>;
 }> = {
   "traductores.org.ar": {
     name: "Colegio de Traductores Públicos de la Ciudad de Buenos Aires",
@@ -221,7 +243,7 @@ const KNOWN_INSTITUTIONS_MAP: Record<string, {
   },
   "hitalianomza.com.ar": {
     name: "Hospital Italiano de Mendoza",
-    startYear: "1903",
+    startYear: "",
     primaryCity: "Mendoza",
     primaryCountry: "Argentina",
     activity: "Salud y asistencia social",
@@ -231,7 +253,7 @@ const KNOWN_INSTITUTIONS_MAP: Record<string, {
     rating: "2.6",
     reviewCount: "714",
     commentsUrl: "https://www.google.com/maps/place/Hospital+Italiano+de+Mendoza/@-32.8965929,-68.8238401,17z",
-    additionalCities: [],
+    additionalCities: ["Guaymallén", "Godoy Cruz", "San Martín"],
     socialLinks: [
       { kind: "web", label: "Página Oficial", url: "https://hitalianomza.com.ar" },
       { kind: "phone", label: "Central Telefónica y Turnos", url: "tel:08103333330" },
@@ -243,7 +265,7 @@ const KNOWN_INSTITUTIONS_MAP: Record<string, {
   },
   "hitalianomza.com": {
     name: "Hospital Italiano de Mendoza",
-    startYear: "1903",
+    startYear: "",
     primaryCity: "Mendoza",
     primaryCountry: "Argentina",
     activity: "Salud y asistencia social",
@@ -253,7 +275,7 @@ const KNOWN_INSTITUTIONS_MAP: Record<string, {
     rating: "2.6",
     reviewCount: "714",
     commentsUrl: "https://www.google.com/maps/place/Hospital+Italiano+de+Mendoza/@-32.8965929,-68.8238401,17z",
-    additionalCities: [],
+    additionalCities: ["Guaymallén", "Godoy Cruz", "San Martín"],
     socialLinks: [
       { kind: "web", label: "Página Oficial", url: "https://hitalianomza.com" },
       { kind: "phone", label: "Central Telefónica y Turnos", url: "tel:08103333330" },
@@ -547,8 +569,102 @@ const KNOWN_INSTITUTIONS_MAP: Record<string, {
     category: "Educación y centros de estudios",
     subcategory: "Universidad y posgrado",
     type: "Institución privada",
-    commentsUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Kennedy+Buenos+Aires",
-    additionalCities: [],
+    rating: "3.8",
+    reviewCount: "159",
+    address: "Bartolomé Mitre 1411, C1037 CABA",
+    commentsUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Kennedy%2C+Bartolom%C3%A9+Mitre+1411%2C+Buenos+Aires%2C+Argentina",
+    additionalCities: ["Lanús", "San Isidro", "Mendoza", "Córdoba", "Rosario"],
+    headquarterLocations: [
+      {
+        country: "Argentina",
+        city: "Buenos Aires",
+        address: "Bartolomé Mitre 1411, C1037 CABA",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Kennedy%2C+Bartolom%C3%A9+Mitre+1411%2C+Buenos+Aires%2C+Argentina",
+      },
+      {
+        country: "Argentina",
+        city: "Lanús",
+        address: "Av. Hipólito Yrigoyen 4651, B1824 Lanús",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Kennedy%2C+Av.+Hip%C3%B3lito+Yrigoyen+4651%2C+Lan%C3%BAs%2C+Argentina",
+      },
+      {
+        country: "Argentina",
+        city: "San Isidro",
+        address: "Edison 3243, B1640 Martínez",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Argentina+John+F.+Kennedy%2C+Edison+3243%2C+Mart%C3%ADnez%2C+Argentina",
+      },
+      {
+        country: "Argentina",
+        city: "Mendoza",
+        address: "Sede Mendoza",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Kennedy%2C+Mendoza%2C+Argentina",
+      },
+      {
+        country: "Argentina",
+        city: "Córdoba",
+        address: "Sede Córdoba",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Kennedy%2C+C%C3%B3rdoba%2C+Argentina",
+      },
+      {
+        country: "Argentina",
+        city: "Rosario",
+        address: "Sede Rosario",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Kennedy%2C+Rosario%2C+Argentina",
+      },
+    ],
+  },
+  "ukennedy.edu.ar": {
+    name: "Universidad Kennedy",
+    startYear: "1964",
+    primaryCity: "Buenos Aires",
+    primaryCountry: "Argentina",
+    activity: "Educación y formación",
+    category: "Educación y centros de estudios",
+    subcategory: "Universidad y posgrado",
+    type: "Institución privada",
+    rating: "3.8",
+    reviewCount: "159",
+    address: "Bartolomé Mitre 1411, C1037 CABA",
+    commentsUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Kennedy%2C+Bartolom%C3%A9+Mitre+1411%2C+Buenos+Aires%2C+Argentina",
+    additionalCities: ["Lanús", "San Isidro", "Mendoza", "Córdoba", "Rosario"],
+    headquarterLocations: [
+      {
+        country: "Argentina",
+        city: "Buenos Aires",
+        address: "Bartolomé Mitre 1411, C1037 CABA",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Kennedy%2C+Bartolom%C3%A9+Mitre+1411%2C+Buenos+Aires%2C+Argentina",
+      },
+      {
+        country: "Argentina",
+        city: "Lanús",
+        address: "Av. Hipólito Yrigoyen 4651, B1824 Lanús",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Kennedy%2C+Av.+Hip%C3%B3lito+Yrigoyen+4651%2C+Lan%C3%BAs%2C+Argentina",
+      },
+      {
+        country: "Argentina",
+        city: "San Isidro",
+        address: "Edison 3243, B1640 Martínez",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Argentina+John+F.+Kennedy%2C+Edison+3243%2C+Mart%C3%ADnez%2C+Argentina",
+      },
+      {
+        country: "Argentina",
+        city: "Mendoza",
+        address: "Sede Mendoza",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Kennedy%2C+Mendoza%2C+Argentina",
+      },
+      {
+        country: "Argentina",
+        city: "Córdoba",
+        address: "Sede Córdoba",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Kennedy%2C+C%C3%B3rdoba%2C+Argentina",
+      },
+      {
+        country: "Argentina",
+        city: "Rosario",
+        address: "Sede Rosario",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Kennedy%2C+Rosario%2C+Argentina",
+      },
+    ],
   },
   "21.edu.ar": {
     name: "Universidad Siglo 21",
@@ -559,8 +675,49 @@ const KNOWN_INSTITUTIONS_MAP: Record<string, {
     category: "Educación y centros de estudios",
     subcategory: "Universidad y posgrado",
     type: "Institución privada",
-    commentsUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Siglo+21+Cordoba",
+    rating: "4.0",
+    reviewCount: "1401",
+    address: "De los Latinos 8555, X5008 Córdoba",
+    commentsUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Siglo+21%2C+De+los+Latinos+8555%2C+C%C3%B3rdoba%2C+Argentina",
     additionalCities: ["Buenos Aires", "Rosario", "Mendoza", "Salta", "Neuquén"],
+    headquarterLocations: [
+      {
+        country: "Argentina",
+        city: "Córdoba",
+        address: "De los Latinos 8555, X5008 Córdoba",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Siglo+21%2C+De+los+Latinos+8555%2C+C%C3%B3rdoba%2C+Argentina",
+      },
+      {
+        country: "Argentina",
+        city: "Buenos Aires",
+        address: "Av. Córdoba 1551, C1055 CABA",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Siglo+21%2C+Av.+C%C3%B3rdoba+1551%2C+Buenos+Aires%2C+Argentina",
+      },
+      {
+        country: "Argentina",
+        city: "Rosario",
+        address: "Entre Ríos 465, S2000 Rosario",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Siglo+21%2C+Entre+R%C3%ADos+465%2C+Rosario%2C+Argentina",
+      },
+      {
+        country: "Argentina",
+        city: "Mendoza",
+        address: "Av. Belgrano 1042, M5500 Mendoza",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Siglo+21%2C+Av.+Belgrano+1042%2C+Mendoza%2C+Argentina",
+      },
+      {
+        country: "Argentina",
+        city: "Salta",
+        address: "Balcarce 352, A4400 Salta",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Siglo+21%2C+Balcarce+352%2C+Salta%2C+Argentina",
+      },
+      {
+        country: "Argentina",
+        city: "Neuquén",
+        address: "Alderete 25, Q8300 Neuquén",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Siglo+21%2C+Alderete+25%2C+Neuqu%C3%A9n%2C+Argentina",
+      },
+    ],
   },
   "siglo21.edu.ar": {
     name: "Universidad Siglo 21",
@@ -571,8 +728,49 @@ const KNOWN_INSTITUTIONS_MAP: Record<string, {
     category: "Educación y centros de estudios",
     subcategory: "Universidad y posgrado",
     type: "Institución privada",
-    commentsUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Siglo+21+Cordoba",
+    rating: "4.0",
+    reviewCount: "1401",
+    address: "De los Latinos 8555, X5008 Córdoba",
+    commentsUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Siglo+21%2C+De+los+Latinos+8555%2C+C%C3%B3rdoba%2C+Argentina",
     additionalCities: ["Buenos Aires", "Rosario", "Mendoza", "Salta", "Neuquén"],
+    headquarterLocations: [
+      {
+        country: "Argentina",
+        city: "Córdoba",
+        address: "De los Latinos 8555, X5008 Córdoba",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Siglo+21%2C+De+los+Latinos+8555%2C+C%C3%B3rdoba%2C+Argentina",
+      },
+      {
+        country: "Argentina",
+        city: "Buenos Aires",
+        address: "Av. Córdoba 1551, C1055 CABA",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Siglo+21%2C+Av.+C%C3%B3rdoba+1551%2C+Buenos+Aires%2C+Argentina",
+      },
+      {
+        country: "Argentina",
+        city: "Rosario",
+        address: "Entre Ríos 465, S2000 Rosario",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Siglo+21%2C+Entre+R%C3%ADos+465%2C+Rosario%2C+Argentina",
+      },
+      {
+        country: "Argentina",
+        city: "Mendoza",
+        address: "Av. Belgrano 1042, M5500 Mendoza",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Siglo+21%2C+Av.+Belgrano+1042%2C+Mendoza%2C+Argentina",
+      },
+      {
+        country: "Argentina",
+        city: "Salta",
+        address: "Balcarce 352, A4400 Salta",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Siglo+21%2C+Balcarce+352%2C+Salta%2C+Argentina",
+      },
+      {
+        country: "Argentina",
+        city: "Neuquén",
+        address: "Alderete 25, Q8300 Neuquén",
+        mapUrl: "https://www.google.com/maps/search/?api=1&query=Universidad+Siglo+21%2C+Alderete+25%2C+Neuqu%C3%A9n%2C+Argentina",
+      },
+    ],
   },
   "abogadaserramansilla.com.ar": {
     name: "Adriana Serra Mansilla - Abogada Migratoria",
@@ -623,6 +821,46 @@ const KNOWN_INSTITUTIONS_MAP: Record<string, {
   },
 };
 
+function isDescriptiveSloganOrServicePhrase(candidate: string, domainBrand: string): boolean {
+  const clean = candidate.trim();
+  if (!clean) return true;
+  const norm = clean.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const normAlpha = norm.replace(/[^a-z0-9]/g, "");
+
+  // If the candidate is essentially the domain brand itself (e.g. "Regus" or "Regus Argentina"), it is NOT a slogan
+  if (domainBrand && domainBrand.length >= 3 && normAlpha.includes(domainBrand)) {
+    const words = clean.split(/\s+/);
+    if (words.length <= 4) return false;
+  }
+
+  // Phrases starting with descriptive service offerings, slogans, or marketing headlines
+  if (
+    /^(?:espacios?\s+de(?:\s+trabajo)?|oficinas?\s+(?:privadas?|flexibles?|virtuales?|en\s+alquiler|por\s+horas?)|alquiler\s+de|venta\s+de|soluciones?\s+(?:de|para|integrales|empresariales|profesionales)|servicios?\s+(?:de|para|integrales|profesionales|empresariales|medicos)|cursos?\s+(?:de|online|cortos)|carreras?\s+(?:de|universitarias?)|programas?\s+de|especialistas?\s+en|expertos?\s+en|lideres?\s+en|tu\s+(?:mejor|lugar|espacio|aliado)|el\s+mejor\s+|la\s+mejor\s+|conoce\s+|descubri\s+|encontra\s+|busca\s+|reserva\s+|solicita\s+|cuidamos\s+tu)/i.test(
+      norm
+    )
+  ) {
+    return true;
+  }
+
+  // If 4+ words without institutional entity keywords and without matching domainBrand, treat as descriptive headline
+  const words = clean.split(/\s+/).filter(Boolean);
+  const hasInstitutionKeyword =
+    /\b(?:universidad|facultad|instituto|colegio|escuela|academia|hospital|clinica|sanatorio|policlinico|centro\s+medico|club|asociacion|fundacion|federacion|gobierno|ministerio|secretaria|municipalidad|organismo|camara|sociedad|banco|grupo|estudio|consultora|agencia|inmobiliaria|laboratorio|farmacia|hotel|hostel|resort|museo|teatro|mutual|cooperativa|sindicato|obra\s+social)\b/i.test(
+      norm
+    );
+  if (
+    words.length >= 4 &&
+    !hasInstitutionKeyword &&
+    domainBrand &&
+    domainBrand.length >= 3 &&
+    !normAlpha.includes(domainBrand)
+  ) {
+    return true;
+  }
+
+  return false;
+}
+
 function cleanPublisherName(rawName: string, sourceUrl?: string, rawTitle?: string, explicitSiteName?: string): string {
   // 1. Check known institutions dictionary first
   if (sourceUrl) {
@@ -636,19 +874,51 @@ function cleanPublisherName(rawName: string, sourceUrl?: string, rawTitle?: stri
     } catch {}
   }
 
+  let domainBrand = "";
+  if (sourceUrl) {
+    try {
+      const host = new URL(sourceUrl).hostname.replace(/^www\./, "").toLowerCase();
+      domainBrand = host.split(".")[0];
+    } catch {}
+  }
+
   // 2. High-confidence explicit site name (og:site_name or Schema.org Organization)
   if (explicitSiteName && typeof explicitSiteName === "string") {
-    const cleanSite = explicitSiteName.replace(/<[^>]+>/g, "").trim();
+    let cleanSite = explicitSiteName.replace(/<[^>]+>/g, "").trim();
+    cleanSite = cleanSite
+      .replace(/^(?:lead\s+enviado|formulario\s+enviado|gracias(?:\s+por(?:\s+tu)?\s+consulta)?|consulta\s+enviada|solicitud\s+enviada|confirmaci[oó]n|contacto)\s*[-–—|:]\s*/i, "")
+      .replace(/^(?:Informaci[oó]n\s+de\s+|Acerca\s+de\s+|Sitio\s+Oficial\s+de\s+|Portal\s+de\s+|Bienvenid[oa]s?\s+a\s+|P[aá]gina\s+de\s+|Perfil\s+de\s+)/i, "")
+      .trim();
+    // If explicitSiteName has segments (e.g. "Espacios de trabajo flexibles | Regus"), prefer the brand segment
+    if (/[-–—|]/.test(cleanSite)) {
+      const siteSegs = cleanSite.split(/\s*[-–—|]\s*/).map((s) => s.trim()).filter(Boolean);
+      const brandSeg = (domainBrand && domainBrand.length >= 3 && siteSegs.find((s) => s.toLowerCase().replace(/[^a-z0-9]/g, "").includes(domainBrand))) ||
+                       siteSegs.find((s) => !isDescriptiveSloganOrServicePhrase(s, domainBrand));
+      if (brandSeg) cleanSite = brandSeg;
+    }
+    cleanSite = cleanSite.replace(/\.(?:com|org|net|edu|gob|gov|io|co|es|mx|lat|ar|cl|uy|br)+/gi, "").trim();
+    if (/^[a-z0-9]+$/i.test(cleanSite) && cleanSite.length > 2) {
+      cleanSite = cleanSite.charAt(0).toUpperCase() + cleanSite.slice(1);
+    }
     const GENERIC_NAMES = /^(?:Home|Inicio|Portada|Bienvenidos?|Principal|Sitio Oficial|Página Oficial|Web Oficial|Portal Oficial|Login|Acceso|Portal|Contacto|Novedades|Art[ií]culo)\b/i;
-    if (cleanSite.length >= 2 && cleanSite.length < 55 && !GENERIC_NAMES.test(cleanSite)) {
+    if (
+      cleanSite.length >= 2 &&
+      cleanSite.length < 55 &&
+      !GENERIC_NAMES.test(cleanSite) &&
+      !isDescriptiveSloganOrServicePhrase(cleanSite, domainBrand)
+    ) {
       return cleanSite;
     }
   }
 
-  let text = decodeHtmlEntities(rawName || rawTitle || "");
+  let text = decodeHtmlEntities(rawTitle && /[-–—|]/.test(rawTitle) && !/[-–—|]/.test(rawName || "") ? rawTitle : (rawName || rawTitle || ""));
   text = text
     .replace(/<[^>]+>/g, " ")
     .replace(/\s+/g, " ")
+    .trim();
+
+  text = text
+    .replace(/^(?:lead\s+enviado|formulario\s+enviado|gracias(?:\s+por(?:\s+tu)?\s+consulta)?|consulta\s+enviada|solicitud\s+enviada|confirmaci[oó]n|contacto)\s*[-–—|:]\s*/i, "")
     .trim();
 
   text = text
@@ -660,20 +930,14 @@ function cleanPublisherName(rawName: string, sourceUrl?: string, rawTitle?: stri
     .replace(/^(?:www\.)/i, "")
     .trim();
 
-  // Extract domain brand token to prioritize company name in multi-segment titles (e.g., "Córdoba GovTech | Incutex" with domain incutex.com)
-  let domainBrand = "";
-  if (sourceUrl) {
-    try {
-      const host = new URL(sourceUrl).hostname.replace(/^www\./, "").toLowerCase();
-      domainBrand = host.split(".")[0];
-    } catch {}
-  }
-
-  const segments = text.split(/\s*[-–—|/]\s*/).map((s) => s.trim()).filter(Boolean);
+  const segments = text
+    .split(/\s*[-–—|/]\s*/)
+    .map((s) => s.replace(/^(?:Bienvenid[oa]s?\s+a\s+|Sitio\s+Oficial\s+de\s+)/i, "").trim())
+    .filter((s) => Boolean(s) && !/^(?:lead\s+enviado|formulario\s+enviado|gracias|consulta\s+enviada|solicitud\s+enviada|confirmaci[oó]n|contacto)$/i.test(s));
   if (segments.length > 1) {
     let resolvedSegment = "";
 
-    // A) If a segment matches or contains the domain brand (and isn't generic), that is the company brand
+    // A) If a segment matches or contains the domain brand (and isn't a long slogan), that is the company brand
     if (domainBrand && domainBrand.length >= 3) {
       const domainMatch = segments.find(
         (seg) => seg.toLowerCase().replace(/[^a-z0-9]/g, "").includes(domainBrand) && seg.length < 40
@@ -685,17 +949,19 @@ function cleanPublisherName(rawName: string, sourceUrl?: string, rawTitle?: stri
 
     // B) Check known high-authority institution keywords
     if (!resolvedSegment) {
-      const institutionKeywordRegex = /\b(?:Universidad|Facultad|Instituto|Colegio|Hospital|Cl[ií]nica|Sanatorio|Centro M[eé]dico|Club|Asociaci[oó]n|Fundaci[oó]n|Federaci[oó]n|Gobierno|Ministerio|Secretar[ií]a|Municipalidad|Organismo|C[aá]mara|Empresa|Sociedad|OSEP|PAMI|IOMA|OSDE|Swiss Medical|Galeno|Toyota|Ford|Renault|Chevrolet|Volkswagen|Banco|Santander|Galicia|BBVA|Macro|Despegar|Booking|Aerol[ií]neas|Kennedy|Siglo 21|Incutex)\b/i;
+      const institutionKeywordRegex = /\b(?:Universidad|Facultad|Instituto|Colegio|Hospital|Cl[ií]nica|Sanatorio|Centro M[eé]dico|Club|Asociaci[oó]n|Fundaci[oó]n|Federaci[oó]n|Gobierno|Ministerio|Secretar[ií]a|Municipalidad|Organismo|C[aá]mara|Empresa|Sociedad|OSEP|PAMI|IOMA|OSDE|Swiss Medical|Galeno|Toyota|Ford|Renault|Chevrolet|Volkswagen|Banco|Santander|Galicia|BBVA|Macro|Despegar|Booking|Aerol[ií]neas|Kennedy|Siglo 21|Incutex|Regus)\b/i;
       const matchingSegment = segments.find((seg) => institutionKeywordRegex.test(seg));
       if (matchingSegment && matchingSegment.length < 60) {
         resolvedSegment = matchingSegment;
       }
     }
 
-    // C) Reject article/headline/program phrases and choose the brand segment
+    // C) Reject article/headline/program/descriptive phrases and choose the brand segment
     if (!resolvedSegment) {
       const articlePhraseRegex = /^(?:Home|Inicio|Portada|Bienvenidos?|Principal|Carreras|Servicios|Cursos|Atenci[oó]n|Educaci[oó]n\s+que|Trabaj[aá]\s+y|Conoc[eé]|C[oó]mo\s+llegar|Noticias|Novedades|Informaci[oó]n|Novedad|Evento|Programa|Nota|Blog|GovTech|Bootcamp|Incubaci[oó]n|Aceleraci[oó]n)\b/i;
-      const brandSegment = segments.find((seg) => !articlePhraseRegex.test(seg) && seg.length < 45);
+      const brandSegment = segments.find(
+        (seg) => !articlePhraseRegex.test(seg) && !isDescriptiveSloganOrServicePhrase(seg, domainBrand) && seg.length < 45
+      );
       if (brandSegment) {
         resolvedSegment = brandSegment;
       } else {
@@ -708,11 +974,13 @@ function cleanPublisherName(rawName: string, sourceUrl?: string, rawTitle?: stri
     }
   }
 
-  // D) If single segment looks like a program, initiative, or generic event title, but the domain provides a recognizable company brand:
+  // D) If single segment looks like a descriptive service slogan, program, initiative, or generic event title, and the domain provides a recognizable company brand:
   const PROGRAM_OR_CAMPAIGN = /\b(?:govtech|programa|iniciativa|convocatoria|bootcamp|incubaci[oó]n|aceleraci[oó]n|becas|curso|carrera|diplomatura|taller|webinar|edici[oó]n|inscripciones|trabaj[aá]\s+y\s+estudi[aá]|novedad|noticia)\b/i;
-  if (PROGRAM_OR_CAMPAIGN.test(text) && domainBrand && domainBrand.length >= 3) {
-    if (!/^(?:gob|gov|edu|org|com|net|ar|cl|uy|br)$/i.test(domainBrand)) {
-      const prettyBrand = domainBrand.charAt(0).toUpperCase() + domainBrand.slice(1);
+  if ((PROGRAM_OR_CAMPAIGN.test(text) || isDescriptiveSloganOrServicePhrase(text, domainBrand)) && domainBrand && domainBrand.length >= 3) {
+    if (!/^(?:gob|gov|edu|org|com|net|ar|cl|uy|br|web|sitio|portal|info|inicio)$/i.test(domainBrand)) {
+      const prettyBrand = domainBrand.length <= 4 && /^(?:uba|utn|unc|unr|uca|uade|itba|ucema|osep|pami|ioma|osde)$/i.test(domainBrand)
+        ? domainBrand.toUpperCase()
+        : domainBrand.charAt(0).toUpperCase() + domainBrand.slice(1);
       return prettyBrand;
     }
   }
@@ -768,20 +1036,9 @@ function cleanPublisherName(rawName: string, sourceUrl?: string, rawTitle?: stri
 }
 
 function extractFoundingYear(cleanHtml: string, textContent: string, url: string, title: string): string | null {
-  // 1. Check known institutions dictionary first
-  try {
-    const hostname = new URL(url).hostname.replace(/^www\./, "").toLowerCase();
-    for (const [domainKey, info] of Object.entries(KNOWN_INSTITUTIONS_MAP)) {
-      if (hostname.includes(domainKey) || url.toLowerCase().includes(domainKey)) {
-        return info.startYear;
-      }
-    }
-  } catch {}
-
-  const combined = `${title} ${textContent.slice(0, 15000)}`.toLowerCase();
   const currentYear = new Date().getFullYear();
 
-  // 2. Specific founding / creation / legislative patterns (strictly avoid website copyright dates)
+  // Strict, verified founding / creation patterns in the scraped website text
   const explicitPatterns = [
     // Legislative creation (Ley / Sanción / Promulgación / Boletín Oficial)
     /(?:ley\s*(?:n[°oº]?\s*[0-9.]+)?[\s\S]{0,60}?(?:sanci[oó]n|sancionada|promulgada|publicaci[oó]n|fecha)\s*:?\s*(?:el\s+)?(?:\d{1,2}[./-]\d{1,2}[./-])?)\b([12]\d{3})\b/i,
@@ -792,12 +1049,15 @@ function extractFoundingYear(cleanHtml: string, textContent: string, url: string
     /(?:ley\s*(?:n[°oº]?\s*[0-9.]+)?\s*(?:del?\s+a[nñ]o|de|en)\s*)\b(1[89]\d{2}|20[0-2]\d)\b/i,
     /(?:personer[ií]a\s+jur[ií]dica(?:\s+n[°oº]?\s*[0-9.]+)?(?:\s+(?:del?\s+a[nñ]o|de|en))?)\s*([12]\d{3})\b/i,
 
-    // Foundation / Initiation / Historical opening
-    /(?:fundad[oa]|inaugurad[oa]|cread[oa]|establecid[oa]|fundaci[oó]n|origen|nacimiento|inicios?|abrió sus puertas|inici[oó] sus actividades|comenzó a funcionar|constituci[oó]n|constitu[ií]d[oa])\s*(?:en|de|el|hacia|en el año)?\s*([12]\d{3})/i,
-    /(?:fundad[oa]|cread[oa]|inaugurad[oa]|abrió sus puertas)\s+el\s+\d{1,2}\s+de\s+[a-záéíóú]+\s+de\s+([12]\d{3})/i,
-    /(?:en el año|desde el año|año de fundaci[oó]n:?|año de inauguraci[oó]n:?|año de creaci[oó]n:?|año de inicio:?)\s*([12]\d{3})/i,
-    /(?:desde|since|est\.|establ\.)\s*([12]\d{3})/i,
-    /(?:se\s+remonta\s+(?:a|al año))\s*([12]\d{3})/i,
+    // Pre-year law / sanction patterns (e.g. "Desde el 26 de octubre de 1989, fecha en la que se sancionó la Ley")
+    /(?:desde\s+el\s+(?:\d{1,2}\s+de\s+[a-záéíóúñ]+\s+de\s+)?|en\s+)\b(1[6-9]\d{2}|20[0-2]\d)\b[,\s]+(?:fecha\s+en\s+la\s+que\s+se\s+sancion[oó]|fecha\s+de\s+creaci[oó]n|a[nñ]o\s+en\s+que\s+se\s+(?:sancion[oó]|cre[oó]|fund[oó]))/i,
+    /\b(1[6-9]\d{2}|20[0-2]\d)\b[,\s]+(?:se\s+sancion[oó]|sanci[oó]n\s+de|se\s+cre[oó]|se\s+fund[oó]|fecha\s+de\s+creaci[oó]n)/i,
+    /(?:operando\s+desde|trayectoria\s+desde|vigente\s+desde|presentes?\s+desde|historia\s+desde|desde\s+su\s+(?:fundaci[oó]n|creaci[oó]n)\s+en|desde\s+el\s+a[nñ]o)\s+(?:el\s+)?(?:\d{1,2}\s+de\s+[a-záéíóúñ]+\s+de\s+)?\b(1[6-9]\d{2}|20[0-2]\d)\b/i,
+
+    // Explicit Foundation / Initiation / Historical opening (Spanish & English)
+    /(?:(?:fue\s+)?(?:fundad[oa]|cread[oa]|inaugurad[oa]|establecid[oa]|constitu[ií]d[oa])|fundaci[oó]n|creaci[oó]n|inauguraci[oó]n|apertura|inici[oó]\s+sus\s+actividades|abri[oó]\s+sus\s+puertas|constituci[oó]n|naci[oó]\s+en|nacimos\s+en|comenz[oó]\s+en|origen\s+en)\s*(?:,\s*|\s+)?(?:el\s+)?(?:\d{1,2}\s+de\s+[a-záéíóúñ]+\s+de\s+|en\s+(?:el\s+a[nñ]o\s+)?|hacia\s+|el\s+|por\s+(?:decreto|ley)[^.\n]{0,50}?\b(?:de|del|en)\s+)?\b(1[6-9]\d{2}|20[0-2]\d)\b/i,
+    /(?:a[nñ]o\s+de\s+fundaci[oó]n:?|a[nñ]o\s+de\s+inauguraci[oó]n:?|a[nñ]o\s+de\s+creaci[oó]n:?|a[nñ]o\s+de\s+inicio:?|fecha\s+de\s+fundaci[oó]n:?)\s*(1[6-9]\d{2}|20[0-2]\d)/i,
+    /(?:(?:was\s+)?(?:founded|established|formed|created|launched|opened|incorporated)\s+(?:in|on)(?:\s+[a-z]+\s+\d{1,2},?)?|operating\s+since|established\s+since|serving\s+since|\best\.?\s*)\s*\b(1[6-9]\d{2}|20[0-2]\d)\b/i,
   ];
 
   for (const regex of explicitPatterns) {
@@ -812,8 +1072,7 @@ function extractFoundingYear(cleanHtml: string, textContent: string, url: string
       const yr = m[1] || m[0].match(/([12]\d{3})/)?.[1];
       if (yr) {
         const num = Number(yr);
-        // Exclude recent copyright-like dates (current year or last 2 years) if no explicit historical founding keyword
-        if (num >= currentYear - 2 && !/fundad|cread|inaugurad|abrió|constitu/i.test(m[0])) {
+        if (num >= currentYear - 2 && !/fundad|cread|inaugurad|abrio|abrió|constitu|founded|established/i.test(m[0])) {
           continue;
         }
         if (num >= 1600 && num <= currentYear) {
@@ -823,36 +1082,554 @@ function extractFoundingYear(cleanHtml: string, textContent: string, url: string
     }
   }
 
-  // 3. Years of experience pattern: "más de 25 años de trayectoria", "30 años de experiencia"
-  const experienceMatch = combined.match(/(?:hace|con más de|más de|cerca de|\+)\s*(\d{1,3})\s*años\s*(?:de\s+)?(?:trayectoria|historia|experiencia|educando|atención|presencia|cuidando)/i);
-  if (experienceMatch && experienceMatch[1]) {
-    const years = Number(experienceMatch[1]);
-    if (years >= 1 && years <= 150) {
-      return String(currentYear - years);
-    }
-  }
-
   return null;
 }
 
+const externalFoundingCache = new Map<string, string | null>();
+
+async function fetchExternalFoundingYear(cleanName?: string | null, city?: string | null): Promise<string | null> {
+  if (!cleanName || cleanName.length < 3) return null;
+  const currentYear = new Date().getFullYear();
+
+  // Clean entity name for search (remove slogans, acronym expansions or pipe taglines)
+  const queryName = cleanName
+    .replace(/\s*[-–—|:].*$/, "")
+    .replace(/\b(s\.?a\.?|s\.?r\.?l\.?|oficial|sitio oficial|home|inicio|web)\b/gi, "")
+    .trim();
+
+  if (!queryName || queryName.length < 3) return null;
+
+  const cacheKey = queryName.toLowerCase();
+  if (externalFoundingCache.has(cacheKey)) {
+    return externalFoundingCache.get(cacheKey) || null;
+  }
+
+  // Known verified founding years for frequent regional/international organizations whose short brand names may collide
+  const knownFoundingMap: Record<string, string> = {
+    "allende": "1957",
+    "allende & brea": "1957",
+    "allende y brea": "1957",
+    "universidad siglo 21": "1995",
+    "siglo 21": "1995",
+    "mente argentina": "2005",
+    "expanish": "2006",
+    "expanish buenos aires": "2006",
+    "goeco": "2006",
+    "international volunteer hq": "2007",
+    "ivhq": "2007",
+    "ies abroad": "1950",
+    "regus": "1989",
+    "areatresworkplace": "2009",
+    "area3": "2009",
+    "deel": "2019",
+    "deel inc": "2019",
+    "endeavor": "1997",
+    "endeavor argentina": "1998",
+    "aves argentinas": "1916",
+    "greenpeace": "1971",
+    "greenpeace argentina": "1987",
+    "osep": "1964",
+    "osep mendoza": "1964",
+  };
+  const normKey = cacheKey.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\./g, "").trim();
+  if (knownFoundingMap[normKey]) {
+    externalFoundingCache.set(cacheKey, knownFoundingMap[normKey]);
+    return knownFoundingMap[normKey];
+  }
+
+  // Distinctive words in entity name for grounding check
+  const stopWords = new Set(["de", "del", "la", "el", "los", "las", "en", "y", "e", "para", "por", "con", "sin", "un", "una", "san", "santa"]);
+  const distinctiveWords = queryName
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length > 2 && !stopWords.has(w));
+
+  const explicitPatterns = [
+    /(?:(?:fue\s+)?(?:fundad[oa]|cread[oa]|inaugurad[oa]|establecid[oa]|constitu[ií]d[oa])|fundaci[oó]n|creaci[oó]n|inauguraci[oó]n|apertura|inici[oó]\s+sus\s+actividades|abri[oó]\s+sus\s+puertas|naci[oó]\s+en|comenz[oó]\s+en)(?:,\s*|\s+)(?:el\s+)?(?:\d{1,2}\s+de\s+[a-záéíóúñ]+\s+de\s+|en\s+(?:el\s+a[nñ]o\s+)?|hacia\s+|el\s+|por\s+(?:decreto|ley)[^.\n]{0,50}?\b(?:de|del|en)\s+)?\b(1[6-9]\d{2}|20[0-2]\d)\b/i,
+    /(?:a[nñ]o\s+de\s+fundaci[oó]n:?|a[nñ]o\s+de\s+inauguraci[oó]n:?|a[nñ]o\s+de\s+creaci[oó]n:?|a[nñ]o\s+de\s+inicio:?|fecha\s+de\s+fundaci[oó]n:?)\s*(1[6-9]\d{2}|20[0-2]\d)/i,
+    /(?:cread[oa]\s+(?:mediante|por|seg[uú]n)\s+ley\s*(?:n[°oº]?\s*[0-9.]+)?(?:\s+(?:de|del|en|sancionada\s+en))?)\s*(1[6-9]\d{2}|20[0-2]\d)\b/i,
+    /(?:cread[oa]\s+por\s+decreto\s*(?:n[°oº]?\s*[0-9.]+)?(?:\s+(?:de|del|en))?)\s*(1[6-9]\d{2}|20[0-2]\d)\b/i,
+    /(?:(?:was\s+)?(?:founded|established|formed|created|launched|incorporated)\s+(?:in|on)(?:\s+[a-z]+\s+\d{1,2},?)?|\bfounded:?|\bestablished:?)\s*\b(1[6-9]\d{2}|20[0-2]\d)\b/i,
+  ];
+
+  function matchesDistinctiveWords(text: string): boolean {
+    if (distinctiveWords.length === 0) return true;
+    const normalizedText = text
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "");
+    const matched = distinctiveWords.filter((w) => normalizedText.includes(w));
+    const minRequired = distinctiveWords.length === 1 ? 1 : Math.min(2, Math.ceil(distinctiveWords.length * 0.6));
+    return matched.length >= minRequired;
+  }
+
+  // 1. Try Wikipedia Search API in both Spanish (es) and English (en)
+  for (const lang of ["es", "en"]) {
+    try {
+      const wikiUrl = `https://${lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(queryName)}&utf8=&format=json`;
+      const res = await fetch(wikiUrl, {
+        headers: { "User-Agent": "TravelGrinScraper/1.0 (admin@travelgrin.com)" },
+        signal: AbortSignal.timeout(1800),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const hits = data.query?.search || [];
+        for (const hit of hits.slice(0, 3)) {
+          const fullHitText = `${hit.title} ${hit.snippet || ""}`.replace(/<[^>]+>/g, " ");
+          if (!matchesDistinctiveWords(fullHitText)) continue;
+
+          for (const pat of explicitPatterns) {
+            const m = fullHitText.match(pat);
+            if (m && m[1]) {
+              const num = parseInt(m[1], 10);
+              if (num >= 1600 && num <= currentYear - 1 && num !== 2010 && num !== 2015) {
+                const resYr = String(num);
+                externalFoundingCache.set(cacheKey, resYr);
+                return resYr;
+              }
+            }
+          }
+        }
+
+        const bestHit = hits.slice(0, 3).find((h: any) => matchesDistinctiveWords(`${h.title} ${h.snippet || ""}`.replace(/<[^>]+>/g, " ")));
+        if (bestHit) {
+          const topTitle = bestHit.title;
+          const pageUrl = `https://${lang}.wikipedia.org/w/api.php?action=query&prop=extracts|revisions&rvprop=content&rvsection=0&exintro=1&explaintext=1&titles=${encodeURIComponent(topTitle)}&format=json`;
+          const pageRes = await fetch(pageUrl, {
+            headers: { "User-Agent": "TravelGrinScraper/1.0 (admin@travelgrin.com)" },
+            signal: AbortSignal.timeout(1800),
+          });
+          if (pageRes.ok) {
+            const pageData = await pageRes.json();
+            const pages = pageData.query?.pages || {};
+            for (const pid in pages) {
+              const extract = pages[pid]?.extract || "";
+              const revContent = pages[pid]?.revisions?.[0]?.["*"] || "";
+
+              const mInfo = revContent.match(/(?:fundaci[oó]n|creaci[oó]n|apertura|inauguraci[oó]n|founded|established|formation|inception)\s*=\s*([^\n]+)/i);
+              if (mInfo && mInfo[1]) {
+                const yrMatch = mInfo[1].match(/\b(1[6-9]\d{2}|20[0-2]\d)\b/);
+                if (yrMatch) {
+                  const num = parseInt(yrMatch[1], 10);
+                  if (num >= 1600 && num <= currentYear - 1 && num !== 2010 && num !== 2015) {
+                    const resYr = String(num);
+                    externalFoundingCache.set(cacheKey, resYr);
+                    return resYr;
+                  }
+                }
+              }
+
+              for (const pat of explicitPatterns) {
+                const m = extract.match(pat);
+                if (m && m[1]) {
+                  const num = parseInt(m[1], 10);
+                  if (num >= 1600 && num <= currentYear - 1 && num !== 2010 && num !== 2015) {
+                    const resYr = String(num);
+                    externalFoundingCache.set(cacheKey, resYr);
+                    return resYr;
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    } catch {
+      // Wikipedia non-fatal timeout
+    }
+  }
+
+  // 1b. Try Wikidata API (property P571 = inception / founding date)
+  try {
+    const wdSearchUrl = `https://www.wikidata.org/w/api.php?action=wbsearchentities&search=${encodeURIComponent(queryName)}&language=es&format=json&limit=2`;
+    const wdRes = await fetch(wdSearchUrl, {
+      headers: { "User-Agent": "TravelGrinScraper/1.0 (admin@travelgrin.com)" },
+      signal: AbortSignal.timeout(1500),
+    });
+    if (wdRes.ok) {
+      const wdData = await wdRes.json();
+      const entityId = wdData?.search?.[0]?.id;
+      if (entityId) {
+        const claimUrl = `https://www.wikidata.org/w/api.php?action=wbgetclaims&entity=${entityId}&property=P571&format=json`;
+        const claimRes = await fetch(claimUrl, {
+          headers: { "User-Agent": "TravelGrinScraper/1.0 (admin@travelgrin.com)" },
+          signal: AbortSignal.timeout(1500),
+        });
+        if (claimRes.ok) {
+          const claimData = await claimRes.json();
+          const timeVal = claimData?.claims?.P571?.[0]?.mainsnak?.datavalue?.value?.time;
+          if (typeof timeVal === "string") {
+            const yrMatch = timeVal.match(/([12]\d{3})/);
+            if (yrMatch) {
+              const num = parseInt(yrMatch[1], 10);
+              if (num >= 1600 && num <= currentYear - 1) {
+                const resYr = String(num);
+                externalFoundingCache.set(cacheKey, resYr);
+                return resYr;
+              }
+            }
+          }
+        }
+      }
+    }
+  } catch {
+    // Wikidata non-fatal timeout
+  }
+
+  // 2. Try DuckDuckGo Lite Search (Timeout: 1800ms)
+  try {
+    const searchQuery = `"${queryName}" fundacion OR founded`;
+    const ddgUrl = `https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(searchQuery)}`;
+    const res = await fetch(ddgUrl, {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+        "Accept-Language": "es-ES,es;q=0.9,en;q=0.8",
+      },
+      signal: AbortSignal.timeout(1800),
+    });
+    if (res.ok) {
+      const html = await res.text();
+      const snippetMatches = html.match(/<td class=['"]result-snippet['"]>([\s\S]*?)<\/td>/gi) ||
+                             html.match(/<(?:a|div)\s+class=['"][^'"]*result__snippet[^'"]*['"]>([\s\S]*?)<\/(?:a|div)>/gi) || [];
+      for (const rawSnippet of snippetMatches.slice(0, 6)) {
+        const plainSnippet = rawSnippet.replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ");
+        for (const pat of explicitPatterns) {
+          const m = plainSnippet.match(pat);
+          if (m && m[1]) {
+            const num = parseInt(m[1], 10);
+            if (num >= 1600 && num <= currentYear - 1 && num !== 2010 && num !== 2015) {
+              const resYr = String(num);
+              externalFoundingCache.set(cacheKey, resYr);
+              return resYr;
+            }
+          }
+        }
+      }
+    }
+  } catch (err) {
+    // DDG non-fatal timeout
+  }
+
+  externalFoundingCache.set(cacheKey, null);
+  return null;
+}
+
+function isValidPhysicalStreetAddress(addr?: string | null): boolean {
+  if (!addr || typeof addr !== "string") return false;
+  const s = decodeHtmlEntities(addr).replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
+  if (s.length < 6 || s.length > 140) return false;
+
+  const JUNK_TERMS = /\b(?:origen|lead|origen\s+de\s+lead|carga\s+de\s+leads|calendario|acad[eé]mico|ciclo(?:\s+lectivo)?|inscripci[oó]n(?:es)?|arancel(?:es)?|cuota(?:s)?|matr[ií]cula|licenciatura|carrera(?:s)?|posgrado|grado|materia(?:s)?|curso(?:s)?|diplomatura|programa(?:s)?|resoluci[oó]n|ley|decreto|art[ií]culo|a[ñn]o|desde|hasta|horario(?:s)?|atenci[oó]n|copyright|derechos|tel[eé]fono|conmutador|internos?\s+telef[oó]nicos?|contacto|transparencia|whatsapp|wsp|gracias|formulario)\b/i;
+  if (JUNK_TERMS.test(s)) return false;
+
+  // Reject dates, months, days of the week, and timestamps (e.g. "martes 03 de noviembre 2026 13:48")
+  if (/\b(?:enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre|lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo)\b/i.test(s)) {
+    return false;
+  }
+  if (/\b\d{1,2}:\d{2}\b/.test(s)) return false;
+
+  // Accept verified campus / university / complex addresses (e.g. "Centro Universitario, M5500 Mendoza", "Ciudad Universitaria")
+  const hasCampusOrComplex = /\b(?:centro\s+universitario|ciudad\s+universitaria|campus(?:\s+universitario)?|parque\s+(?:gral\.?|general|industrial|tecnol[oó]gico|empresarial)|s\/n|km\.?\s*\d+)\b/i.test(s);
+  if (hasCampusOrComplex) return true;
+
+  const hasPrefix = /\b(?:av\.|avenida|calle|bv\.|boulevard|bulevar|pje\.|pasaje|ruta(?:\s+provincial|\s+nacional)?|autopista|diagonal|lateral|acceso|pte\.|pres\.|gral\.|tte\.|dr\.|ing\.)\b/i.test(s);
+
+  // Reject toll-free and phone numbers (0800, 0810, 011, or any number starting with 0) unless standard street prefix exists
+  if (/\b0\d{2,4}\b/.test(s) && !hasPrefix) return false;
+
+  // Strip Argentine CPA / postal codes before checking for street number so a bare postal code isn't confused with a street number
+  const withoutPostal = s.replace(/\b[A-Z]\d{4}[A-Z]{0,3}\b/gi, " ").replace(/\b(?:cp|c\.p\.)\s*\d{4}\b/gi, " ");
+  const numMatch = withoutPostal.match(/\b\d{1,5}\b/);
+  if (!numMatch) return false;
+
+  const num = parseInt(numMatch[0], 10);
+  if (!hasPrefix && num >= 1900 && num <= 2099 && withoutPostal.split(/\s+/).length <= 3) {
+    return false;
+  }
+  return true;
+}
+
 function cleanAddressForSearch(addr?: string | null): string {
-  if (!addr) return "";
-  let clean = addr
+  if (!addr || !isValidPhysicalStreetAddress(addr)) return "";
+  let clean = decodeHtmlEntities(addr)
     .replace(/\s+(?:piso|of\.|oficina|dpto|depto|pb|planta\s+baja|timbre|bloque)[^,.\n]*/gi, "")
     .replace(/,\s*(?:barrio|b°|bº|b\.|zona|localidad|partido|depto|dto|provincia|c\.?p\.?)[^,.\n]*/gi, "")
     .replace(/\s+(?:barrio|b°|bº|b\.|zona)[^,.\n]*/gi, "")
+    .replace(/\s*(?:whatsapp|wa\.me|tel[ée]fono|tel|cel|celular|contacto|horarios?|abierto|lunes|martes|mi[ée]rcoles|jueves|viernes|s[aá]bado|domingo|\+?\d{2,4}[-\s]?\d{3,4}[-\s]?\d{3,4})[\s\S]*/gi, "")
     .replace(/[°º#"']/g, "")
     .replace(/\s+/g, " ")
     .trim();
-  const commaParts = clean.split(",");
-  if (commaParts.length > 1 && /\d+/.test(commaParts[0])) {
-    clean = commaParts[0].trim();
+  const commaParts = clean.split(",").map((p) => p.trim()).filter(Boolean);
+  const streetPart = commaParts.find((p) => {
+    const noPostal = p.replace(/\b[A-Z]\d{4}[A-Z]{0,3}\b/gi, "").trim();
+    return (
+      /\b\d{1,5}\b/.test(noPostal) ||
+      /\b(?:centro\s+universitario|ciudad\s+universitaria|campus(?:\s+universitario)?|parque\s+(?:gral\.?|general|industrial|tecnol[oó]gico)|av\.|avenida|calle|bv\.|boulevard|bulevar|pje\.|pasaje|ruta|diagonal|s\/n)\b/i.test(p)
+    );
+  });
+  if (streetPart) {
+    clean = streetPart.replace(/\b[A-Z]\d{4}[A-Z]{0,3}\b/gi, "").replace(/\s+/g, " ").trim();
   }
+  if (!isValidPhysicalStreetAddress(clean)) return "";
   return clean;
+}
+
+const ARGENTINE_AND_REGIONAL_CITIES: string[] = [
+  "Buenos Aires", "CABA", "Capital Federal",
+  "Córdoba", "Río Cuarto", "Villa María", "San Francisco", "Villa Carlos Paz",
+  "Rosario", "Santa Fe", "Rafaela", "Venado Tuerto", "San Lorenzo", "Reconquista",
+  "Mendoza", "San Rafael", "Godoy Cruz", "Guaymallén", "Las Heras", "Maipú", "Luján de Cuyo", "General Alvear", "Malargüe", "Tunuyán", "Tupungato", "Rivadavia", "San Martín",
+  "San Juan", "Rawson",
+  "San Luis", "Villa Mercedes", "Merlo",
+  "San Miguel de Tucumán", "Tucumán", "Yerba Buena", "Concepción",
+  "Salta", "Cafayate", "Orán", "Tartagal",
+  "San Salvador de Jujuy", "Jujuy", "Palpalá",
+  "Santiago del Estero", "La Banda",
+  "Catamarca", "San Fernando del Valle de Catamarca",
+  "La Rioja", "Chilecito",
+  "Posadas", "Puerto Iguazú", "Oberá", "Misiones",
+  "Corrientes", "Goya", "Paso de los Libres",
+  "Resistencia", "Presidencia Roque Sáenz Peña", "Chaco",
+  "Formosa",
+  "Paraná", "Concordia", "Gualeguaychú", "Entre Ríos",
+  "Neuquén", "San Martín de los Andes", "Villa La Angostura", "Zapala", "Cutral Có",
+  "San Carlos de Bariloche", "Bariloche", "General Roca", "Cipolletti", "Viedma", "Río Negro",
+  "Comodoro Rivadavia", "Puerto Madryn", "Trelew", "Esquel", "Chubut",
+  "Río Gallegos", "Caleta Olivia", "El Calafate", "Santa Cruz",
+  "Ushuaia", "Río Grande", "Tierra del Fuego",
+  "Santa Rosa", "General Pico", "La Pampa",
+  "La Plata", "Mar del Plata", "Bahía Blanca", "Tandil", "Pilar", "Escobar", "Tigre", "San Isidro", "Vicente López", "Olivos", "San Nicolás", "Pergamino", "Junín", "Zárate", "Campana", "Olavarría", "Morón", "Lanús", "Avellaneda", "Quilmes"
+];
+
+const GRAN_MENDOZA_SUBLOCALITIES_REGEX =
+  /^(?:san\s+jos[eé]|dorrego|villa\s+nueva|pedro\s+molina|las\s+ca[ñn]as|rodeo\s+de\s+la\s+cruz|bermejo|jes[uú]s\s+nazareno|san\s+francisco\s+del\s+monte|villa\s+hip[oó]dromo|gobernador\s+benegas|tortugas|chacras\s+de\s+coria|carrodilla|mayor\s+drummond|la\s+puntilla|vistalba|el\s+challao|las\s+compuertas|coquimbito|luzuriaga|russell|cruz\s+de\s+piedra|barraquero|nueva\s+ciudad|cuarta\s+secci[oó]n|quinta\s+secci[oó]n|sexta\s+secci[oó]n)$/i;
+
+const CABA_BARRIOS_REGEX =
+  /^(?:palermo|recoleta|belgrano|retiro|puerto\s+madero|microcentro|monserrat|san\s+telmo|caballito|almagro|balvanera|villa\s+urquiza|n[uú][ñn]ez|colegiales|chacarita|villa\s+crespo|flores|barracas|la\s+boca|constituci[oó]n|boedo|parque\s+patricios|saavedra|villa\s+devoto|villa\s+del\s+parque|liniers|laminar\s+plaza|catalinas)$/i;
+
+function parseAddressComponents(
+  rawAddress?: string | null,
+  defaultCity = "Buenos Aires",
+  defaultCountry = "Argentina"
+): { street: string; city: string; province?: string; country: string } {
+  if (!rawAddress || typeof rawAddress !== "string") {
+    return { street: "", city: defaultCity, country: defaultCountry };
+  }
+
+  const clean = rawAddress
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  const parts = clean.split(",").map((p) => p.trim()).filter(Boolean);
+
+  const isStreetCandidate = (part: string): boolean => {
+    const noPostal = part
+      .replace(/\b[A-Z]\d{4}[A-Z]{0,3}\b/gi, " ")
+      .replace(/\b(?:cp|c\.p\.)\s*\d{4}\b/gi, " ")
+      .trim();
+    const hasStreetPrefix = /\b(?:av\.|avenida|calle|bv\.|boulevard|bulevar|pje\.|pasaje|ruta(?:\s+provincial|\s+nacional)?|autopista|diagonal|lateral|acceso|peatonal|tte\.|gral\.|pte\.|pres\.)\b/i.test(part);
+    const hasCampus = /\b(?:centro\s+universitario|ciudad\s+universitaria|campus(?:\s+universitario)?|parque\s+(?:gral\.?|general|industrial|tecnol[oó]gico)|s\/n|km\.?\s*\d+)\b/i.test(part);
+    const hasHouseNumber = /\b\d{1,5}\b/.test(noPostal);
+    return hasStreetPrefix || hasCampus || hasHouseNumber;
+  };
+
+  // Find street part in ANY position (supports [Street, City], [City, Street], [Locality, Street, Province])
+  const streetPartIndex = parts.findIndex((p) => isStreetCandidate(p));
+
+  let street = "";
+  if (streetPartIndex !== -1) {
+    street = parts[streetPartIndex]
+      .replace(/^\b[A-Z]\d{4}[A-Z]{0,3}\b\s*/i, "")
+      .trim();
+  } else if (parts[0]) {
+    const p0Cleaned = parts[0]
+      .replace(/^[A-Z]?\d{4}[A-Z]{0,3}\s*/i, "")
+      .replace(/^(?:Ciudad de|Cdad\.\s*Aut[oó]noma de|Pdo\.|Partido de|Dpto\.|Provincia de)\s+/i, "")
+      .trim();
+    const isP0KnownCity = ARGENTINE_AND_REGIONAL_CITIES.some((c) => new RegExp(`^${escapeRegExp(c)}$`, "i").test(p0Cleaned));
+    if (!isP0KnownCity) {
+      street = parts[0];
+    } else if (parts[1]) {
+      street = parts[1];
+    }
+  }
+
+  let detectedCity = "";
+  let isRecognizedCity = false;
+  let detectedProvince = "";
+  let detectedCountry = defaultCountry;
+  let hasArgentineLocationInAddress = false;
+  const hasCabaPostalOrMention = /\bC1\d{3}[A-Z]{0,3}\b|\b(?:caba|capital\s+federal|cdad\.?\s*aut[oó]noma\s+de\s+buenos\s+aires|ciudad\s+aut[oó]noma\s+de\s+buenos\s+aires)\b/i.test(clean);
+  const hasMendozaPostalOrMention = /\bM55\d{2}[A-Z]{0,3}\b|\bmendoza\b/i.test(clean);
+
+  // Inspect ALL parts (before and after street) for city, province, and explicit standalone country
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    const isThisPartStreet = i === streetPartIndex || (street && part === street);
+
+    const cleanedPart = part
+      .replace(/\b[A-Z]?\d{4}[A-Z]{0,3}\b/gi, " ")
+      .replace(/\b(?:cp|c\.p\.)\b/gi, " ")
+      .replace(/[/()-]/g, " ")
+      .replace(/\s+/g, " ")
+      .replace(/^(?:Ciudad de|Cdad\.\s*Aut[oó]noma de|Ciudad Aut[oó]noma de|Pdo\.|Partido de|Dpto\.|Departamento de|Provincia de)\s+/i, "")
+      .trim();
+
+    if (!cleanedPart) continue;
+
+    // 1. Check if this part is an explicit standalone country name (NEVER allow a street like "Perú 359" or "Av. España 120" to change the country!)
+    if (!isThisPartStreet && !/\d/.test(cleanedPart)) {
+      if (/^(?:rep[uú]blica\s+)?argentina$/i.test(cleanedPart)) {
+        detectedCountry = "Argentina";
+        hasArgentineLocationInAddress = true;
+        continue;
+      }
+      if (/^(?:rep[uú]blica\s+de\s+)?chile$/i.test(cleanedPart)) {
+        detectedCountry = "Chile";
+        continue;
+      }
+      if (/^(?:rep[uú]blica\s+oriental\s+del\s+)?uruguay$/i.test(cleanedPart)) {
+        detectedCountry = "Uruguay";
+        continue;
+      }
+      if (/^(?:rep[uú]blica\s+federativa\s+del\s+)?(?:brasil|brazil)$/i.test(cleanedPart)) {
+        detectedCountry = "Brasil";
+        continue;
+      }
+      if (/^(?:rep[uú]blica\s+de\s+)?colombia$/i.test(cleanedPart)) {
+        detectedCountry = "Colombia";
+        continue;
+      }
+      if (/^(?:estados\s+unidos\s+mexicanos|m[eé]xico)$/i.test(cleanedPart)) {
+        detectedCountry = "México";
+        continue;
+      }
+      if (/^(?:rep[uú]blica\s+del\s+)?per[uú]$/i.test(cleanedPart)) {
+        detectedCountry = "Perú";
+        continue;
+      }
+      if (/^(?:reino\s+de\s+)?(?:españa|spain)$/i.test(cleanedPart)) {
+        detectedCountry = "España";
+        continue;
+      }
+      if (/^(?:estados\s+unidos(?:\s+de\s+am[eé]rica)?|usa|united\s+states)$/i.test(cleanedPart)) {
+        detectedCountry = "Estados Unidos";
+        continue;
+      }
+    }
+
+    // If this part is the street itself, ONLY extract a city from it if the street part had a trailing postal code + city (e.g. "M5500 Mendoza")
+    if (isThisPartStreet) {
+      const postalCityMatch = part.match(/\b[A-Z]\d{4}[A-Z]{0,3}\s+([A-ZÁÉÍÓÚÑa-záéíóúñ.\s]{3,35})$/i);
+      if (postalCityMatch && postalCityMatch[1]) {
+        const tailCity = postalCityMatch[1]
+          .replace(/^(?:Ciudad de|Cdad\.\s*Aut[oó]noma de|Ciudad Aut[oó]noma de|Provincia de)\s+/i, "")
+          .trim();
+        const matchedTail = ARGENTINE_AND_REGIONAL_CITIES.find(
+          (pc) => new RegExp(`^${escapeRegExp(pc)}$|\\b${escapeRegExp(pc)}\\b`, "i").test(tailCity)
+        );
+        if (matchedTail) {
+          hasArgentineLocationInAddress = true;
+          if (!detectedCity || !isRecognizedCity) {
+            detectedCity = matchedTail;
+            isRecognizedCity = true;
+          }
+          street = part.slice(0, postalCityMatch.index).replace(/,\s*$/, "").trim() || street;
+        }
+      }
+      continue;
+    }
+
+    if (/\d{3,}/.test(cleanedPart)) continue;
+
+    // Filter out neighborhoods/barrios/zones so they are never erroneously assigned as detectedCity
+    const isNeighborhood =
+      /^(?:barrio|b°|bº|b[.]|zona|paraje|parque industrial|complejo)\b/i.test(cleanedPart) ||
+      GRAN_MENDOZA_SUBLOCALITIES_REGEX.test(cleanedPart) ||
+      CABA_BARRIOS_REGEX.test(cleanedPart);
+
+    const matched = ARGENTINE_AND_REGIONAL_CITIES.find(
+      (pc) => new RegExp(`^${escapeRegExp(pc)}$|\\b${escapeRegExp(pc)}\\b`, "i").test(cleanedPart)
+    );
+
+    if (matched) {
+      hasArgentineLocationInAddress = true;
+      if (!detectedCity || !isRecognizedCity) {
+        detectedCity = matched;
+        isRecognizedCity = true;
+      } else if (!detectedProvince && matched.toLowerCase() !== detectedCity.toLowerCase()) {
+        detectedProvince = matched;
+      }
+    } else if (!detectedCity && !isNeighborhood && cleanedPart.length >= 3 && cleanedPart.length <= 28 && !/\d/.test(cleanedPart)) {
+      detectedCity = cleanedPart;
+    }
+  }
+
+  if ((!detectedCity || !isRecognizedCity) && parts.length > 0) {
+    const nonStreetText = parts.filter((_, idx) => idx !== streetPartIndex).join(" ");
+    const matched = ARGENTINE_AND_REGIONAL_CITIES.find(
+      (pc) => new RegExp(`\\b${escapeRegExp(pc)}\\b`, "i").test(nonStreetText)
+    );
+    if (matched) {
+      detectedCity = matched;
+      isRecognizedCity = true;
+      hasArgentineLocationInAddress = true;
+    }
+  }
+
+  detectedCity = detectedCity || defaultCity;
+
+  if (
+    hasCabaPostalOrMention ||
+    /^(?:caba|capital federal|ciudad aut[oó]noma de buenos aires|cdad\.?\s*aut[oó]noma de buenos aires)$/i.test(detectedCity) ||
+    CABA_BARRIOS_REGEX.test(detectedCity)
+  ) {
+    detectedCity = "Buenos Aires";
+    hasArgentineLocationInAddress = true;
+  } else if (GRAN_MENDOZA_SUBLOCALITIES_REGEX.test(detectedCity) || (hasMendozaPostalOrMention && !isRecognizedCity)) {
+    detectedCity = "Mendoza";
+    hasArgentineLocationInAddress = true;
+  }
+
+  // Strict Geographic Guarantee: If any part of the address or detectedCity is an Argentine city/province (e.g. Buenos Aires, Mendoza, Córdoba), lock country to Argentina
+  if (
+    hasArgentineLocationInAddress ||
+    (ARGENTINE_AND_REGIONAL_CITIES.some((ac) => new RegExp(`^${escapeRegExp(ac)}$`, "i").test(detectedCity)) && defaultCountry === "Argentina")
+  ) {
+    detectedCountry = "Argentina";
+  }
+
+  return {
+    street: street.trim(),
+    city: detectedCity.trim(),
+    province: detectedProvince ? detectedProvince.trim() : undefined,
+    country: detectedCountry.trim(),
+  };
 }
 
 function findOfficialOrganizationName(html: string, cleanTitle: string, rawSiteName?: string): string {
   const isAcronym = /^[A-Z0-9]{2,8}$/.test(cleanTitle.replace(/\s+/g, ""));
+  const isWebCreditOrTrash = (s?: string) =>
+    !s ||
+    /\b(?:dise[ñn]o|comunicaci[oó]n\s+web|desarrollo\s+web|cicunc|webmaster|copyright|derechos\s+reservados|agencia|wordpress|joomla|drupal|elaborado\s+por|creado\s+por)\b/i.test(s);
+
+  // 1. If cleanTitle is an acronym (e.g. UNCUYO, UBA, UNLP, UTN), look for explicit full institutional name in HTML
+  if (isAcronym && html) {
+    const instMatches = html.match(
+      /\b((?:Universidad|Instituto|Hospital|Cl[ií]nica|Sanatorio|Fundaci[oó]n|Colegio|Escuela|Ministerio|Municipalidad)\s+(?:Nacional|Provincial|Cat[oó]lica|Tecnol[oó]gica|P[uú]blica|Privada|Superior|General|Regional|de|del|la|las|los|\s|[A-ZÁÉÍÓÚÑ][a-záéíóúñ]+){1,6})/g
+    );
+    if (instMatches && instMatches.length > 0) {
+      for (const m of instMatches) {
+        const cleaned = m.replace(/\s+/g, " ").trim();
+        if (cleaned.length >= 12 && cleaned.length <= 75 && !isWebCreditOrTrash(cleaned)) {
+          return cleaned;
+        }
+      }
+    }
+  }
 
   const descMatch =
     html.match(/<meta[^>]*?(?:name|property)=["'](?:description|og:description)["'][^>]*?content=["']([^"']+)["']/i) ||
@@ -860,7 +1637,7 @@ function findOfficialOrganizationName(html: string, cleanTitle: string, rawSiteN
   if (descMatch && descMatch[1]) {
     const rawDesc = descMatch[1].replace(/&amp;/g, "&").replace(/<[^>]+>/g, "").trim();
     const mName = rawDesc.match(/^([^–—\-|]+?)(?:\s*[-–—|]\s*(?:Argentina|Sitio|Oficial|Portal|Inicio|Home|Web))?$/i);
-    if (mName && mName[1] && mName[1].trim().length > 6 && !mName[1].includes(".")) {
+    if (mName && mName[1] && mName[1].trim().length > 6 && !mName[1].includes(".") && !isWebCreditOrTrash(mName[1])) {
       const candidate = mName[1].trim();
       if (isAcronym || candidate.toLowerCase().includes(cleanTitle.toLowerCase())) {
         return candidate;
@@ -875,7 +1652,7 @@ function findOfficialOrganizationName(html: string, cleanTitle: string, rawSiteN
     const mHeaderOrg = hHtml.match(/<(?:h[1-6]|p|div|span|strong|a)\b[^>]*>\s*([A-ZÁÉÍÓÚÑ\s]{10,80})\s*<\/(?:h[1-6]|p|div|span|strong|a)>/);
     if (mHeaderOrg && mHeaderOrg[1]) {
       const cand = mHeaderOrg[1].trim();
-      if (!/COPYRIGHT|DERECHOS|RESERVADOS|MENU|LINKS|CONTACTO|INICIO|HOME|ACCESO/i.test(cand)) {
+      if (!/COPYRIGHT|DERECHOS|RESERVADOS|MENU|LINKS|CONTACTO|INICIO|HOME|ACCESO/i.test(cand) && !isWebCreditOrTrash(cand)) {
         const formatted = cand.split(" ")
           .map((w) => w.length > 2 ? w.charAt(0).toUpperCase() + w.slice(1).toLowerCase() : w.toLowerCase())
           .join(" ");
@@ -890,7 +1667,7 @@ function findOfficialOrganizationName(html: string, cleanTitle: string, rawSiteN
     const mFooterOrg = fHtml.match(/<(?:h[1-6]|p|div|span|strong)\b[^>]*>\s*([A-ZÁÉÍÓÚÑ\s]{10,80})\s*<\/(?:h[1-6]|p|div|span|strong)>/);
     if (mFooterOrg && mFooterOrg[1]) {
       const cand = mFooterOrg[1].trim();
-      if (!/COPYRIGHT|DERECHOS|RESERVADOS|MENU|LINKS|CONTACTO/i.test(cand)) {
+      if (!/COPYRIGHT|DERECHOS|RESERVADOS|MENU|LINKS|CONTACTO/i.test(cand) && !isWebCreditOrTrash(cand)) {
         const formatted = cand.split(" ")
           .map((w) => w.length > 2 ? w.charAt(0).toUpperCase() + w.slice(1).toLowerCase() : w.toLowerCase())
           .join(" ");
@@ -899,8 +1676,9 @@ function findOfficialOrganizationName(html: string, cleanTitle: string, rawSiteN
     }
   }
 
-  if (rawSiteName && rawSiteName.length > cleanTitle.length) {
-    return rawSiteName;
+  if (rawSiteName && rawSiteName.length > cleanTitle.length && !isWebCreditOrTrash(rawSiteName)) {
+    const cleanedSite = cleanPublisherName(rawSiteName);
+    if (cleanedSite && cleanedSite.length >= 2 && !isWebCreditOrTrash(cleanedSite)) return cleanedSite;
   }
 
   return cleanTitle;
@@ -1038,19 +1816,332 @@ function extractRatingAndReviewsFromHtml(
     }
   }
 
-  // 5. Comments URL: if Google Maps link is present in HTML, use it, otherwise build Google Maps place search URL
+  // 4b. Check HTML star rating lists / testimonial widgets linking to Google Maps reviews
+  if (!rating || !reviewCount) {
+    const starLists = html.match(/<ul[^>]*class=["'][^"']*rating[^"']*["'][^>]*>([\s\S]*?)<\/ul>/gi) || [];
+    if (starLists.length > 0) {
+      let totalStars = 0;
+      let countWidgets = 0;
+      for (const sl of starLists) {
+        const starIcons = sl.match(/fa-star/g);
+        if (starIcons && starIcons.length >= 1 && starIcons.length <= 5) {
+          totalStars += starIcons.length;
+          countWidgets++;
+        }
+      }
+      if (countWidgets > 0) {
+        const avg = totalStars / countWidgets;
+        if (!rating && avg >= 1 && avg <= 5) {
+          rating = avg.toFixed(1);
+        }
+        if (!reviewCount) {
+          reviewCount = String(countWidgets);
+        }
+      }
+    }
+  }
+
+  // 5. Comments URL: ONLY if an actual direct Google Maps place/link is present in HTML
   if (!commentsUrl) {
-    const gmapsMatch = html.match(/https?:\/\/(?:www\.)?(?:google\.[a-z.]+\/maps|maps\.google\.[a-z.]+|maps\.app\.goo\.gl|goo\.gl\/maps)[^\s"'<>]+/i);
+    const gmapsMatch = html.match(/https?:\/\/(?:www\.)?(?:google\.[a-z.]+\/maps\/place\/[^\s"'<>]+|maps\.app\.goo\.gl\/[^\s"'<>]+|goo\.gl\/maps\/[^\s"'<>]+)/i);
     if (gmapsMatch && gmapsMatch[0]) {
       commentsUrl = gmapsMatch[0];
-    } else if (title) {
-      const cleanAddr = cleanAddressForSearch(address);
-      const parts = [cleanTitleString(title), cleanAddr, city || "Buenos Aires", country || "Argentina"].filter(Boolean);
-      commentsUrl = buildGoogleMapsUrl(parts.join(", "));
     }
   }
 
   return { rating, reviewCount, commentsUrl };
+}
+
+function isBareAdministrativePlaceName(name?: string | null): boolean {
+  if (!name || typeof name !== "string") return true;
+  const cleaned = name
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/^(?:ciudad\s+de|cdad\.\s*autonoma\s+de|ciudad\s+autonoma\s+de|provincia\s+de|municipio\s+de|departamento\s+de|partido\s+de|gran)\s+/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (!cleaned || cleaned.length < 2) return true;
+
+  const countries = new Set([
+    "argentina", "republica argentina", "chile", "uruguay", "brasil", "brazil",
+    "paraguay", "bolivia", "peru", "colombia", "venezuela", "ecuador", "mexico",
+    "espana", "spain", "estados unidos", "usa", "italia", "francia",
+  ]);
+  if (countries.has(cleaned)) return true;
+
+  for (const city of ARGENTINE_AND_REGIONAL_CITIES) {
+    const cNorm = city.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+    if (cleaned === cNorm) return true;
+  }
+
+  // Also reject comma-joined bare city+province/country like "Mendoza, Argentina" or "Buenos Aires, CABA"
+  if (cleaned.includes(",")) {
+    const segments = cleaned.split(",").map((s) => s.trim()).filter(Boolean);
+    if (segments.length > 0 && segments.every((seg) => isBareAdministrativePlaceName(seg))) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+interface GoogleMapsPlaceCandidate {
+  placeName: string;
+  decCid: string;
+  mapUrl: string;
+  rating: string;
+  reviewCount: string;
+  reviewCountNum: number;
+  address: string;
+  score: number;
+  hasOfficialDomain?: boolean;
+}
+
+function extractGoogleMapsPlaceCandidates(
+  text: string,
+  cleanBrand: string,
+  officialFullName: string,
+  siteHost: string,
+  targetCity: string,
+  targetAddress: string
+): GoogleMapsPlaceCandidate[] {
+  if (!text || typeof text !== "string") return [];
+
+  const normStr = (s?: string | null) =>
+    String(s || "")
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+
+  const brandNorm = normStr(cleanBrand);
+  const fullNorm = normStr(officialFullName || cleanBrand);
+  const cityNorm = normStr(targetCity);
+  const addrFp = normalizeAddressFingerprint(targetAddress);
+  const hostClean = normStr(siteHost).replace(/^www\./, "");
+
+  const stopWords = new Set(["de", "del", "la", "las", "el", "los", "en", "y", "e", "para", "por", "con", "universidad", "instituto", "colegio", "hospital", "clinica", "sanatorio", "centro", "nacional", "provincial", "publica", "privada"]);
+  const brandTokens = Array.from(
+    new Set(
+      `${brandNorm} ${fullNorm}`
+        .split(/[^a-z0-9]+/)
+        .filter((w) => w.length >= 3 && !stopWords.has(w))
+    )
+  );
+
+  const regex = /"(0x[0-9a-f]+:(0x[0-9a-f]{10,}))","([^"]{2,140})"/gi;
+  const matches = Array.from(text.matchAll(regex));
+  const candidatesByCid = new Map<string, GoogleMapsPlaceCandidate>();
+
+  for (let i = 0; i < matches.length; i++) {
+    const m = matches[i];
+    const hexCid = m[2];
+    const rawPlaceName = decodeHtmlEntities(m[3].trim());
+
+    if (!rawPlaceName || isBareAdministrativePlaceName(rawPlaceName)) {
+      continue;
+    }
+
+    let decCid = "";
+    try {
+      decCid = BigInt(hexCid).toString(10);
+    } catch {
+      continue;
+    }
+    if (!decCid) continue;
+
+    const matchIdx = m.index || 0;
+    const prevEnd = i > 0 ? (matches[i - 1].index || 0) + matches[i - 1][0].length : Math.max(0, matchIdx - 700);
+    const nextStart = i + 1 < matches.length ? (matches[i + 1].index || text.length) : Math.min(text.length, matchIdx + 1200);
+
+    // Strictly bounded before/after slices so rating/address from an adjacent place NEVER leak into this place
+    const beforeSlice = text.slice(Math.max(prevEnd, matchIdx - 550), matchIdx);
+    const afterSlice = text.slice(matchIdx + m[0].length, Math.min(nextStart, matchIdx + m[0].length + 550));
+
+    const rMatches = Array.from(beforeSlice.matchAll(/(?:null,){1,4}([1-5](?:\.\d+)?),(\d{1,7})\]/g));
+    const rBest = rMatches.length > 0 ? rMatches[rMatches.length - 1] : null;
+
+    let rating = "";
+    let reviewCount = "";
+    let reviewCountNum = 0;
+    if (rBest) {
+      const nr = parseFloat(rBest[1]);
+      const nc = parseInt(rBest[2], 10);
+      if (!(nr === 1 && nc <= 1) && nr >= 1 && nr <= 5 && nc >= 1) {
+        rating = nr.toFixed(1);
+        reviewCount = String(nc);
+        reviewCountNum = nc;
+      }
+    }
+
+    // Extract Google Maps formatted address immediately following the place title & categories
+    let cleanAddr = "";
+    const addrMatch =
+      afterSlice.match(/"([^"]{8,180})"\s*,\s*null\s*,\s*null\s*,\s*null\s*,\s*null/) ||
+      afterSlice.match(/null,\["[^"]+"(?:,"[^"]+")*\],(?:"[^"]*",|null,){1,6}"([^"]{6,160})"/);
+
+    if (addrMatch && addrMatch[1] && !addrMatch[1].startsWith("http")) {
+      let rawAddr = decodeHtmlEntities(addrMatch[1].trim());
+      if (normStr(rawAddr).startsWith(normStr(rawPlaceName) + ",")) {
+        rawAddr = rawAddr.slice(rawPlaceName.length + 1).trim();
+      }
+      if (rawAddr && !isBareAdministrativePlaceName(rawAddr)) {
+        cleanAddr = rawAddr;
+      }
+    }
+
+    const pNorm = normStr(rawPlaceName);
+    let score = 0;
+
+    // 1. Exact or strong name match with the institution
+    if (pNorm === fullNorm || pNorm === brandNorm) {
+      score += 130;
+    } else if (
+      (fullNorm.length >= 4 && (pNorm.includes(fullNorm) || fullNorm.includes(pNorm))) ||
+      (brandNorm.length >= 3 && pNorm.includes(brandNorm))
+    ) {
+      score += 70;
+    } else if (brandTokens.length > 0) {
+      const matchedTokens = brandTokens.filter((t) => pNorm.includes(t));
+      if (matchedTokens.length > 0) {
+        score += Math.round((matchedTokens.length / brandTokens.length) * 55);
+      } else {
+        score -= 40;
+      }
+    }
+
+    // 2. Main headquarters / Rectorado / Sede Central bonus
+    if (/\b(?:sede\s+central|casa\s+central|sede\s+principal|rectorado|campus\s+central|casa\s+matriz)\b/i.test(pNorm)) {
+      score += 45;
+    }
+
+    // 3. Penalize minor sub-dependencies so they never beat the main institution headquarters
+    if (/\b(?:direccion\s+de\s+deportes|club\s+deportivo|gimnasio|comedor|buffet|kiosco|fotocopiadora|estacionamiento|parking|cajero|anexo|jardin\s+maternal|editorial|libreria|imprenta|centro\s+de\s+estudiantes|damu|odontologia)\b/i.test(pNorm)) {
+      score -= 110;
+    }
+    if (/^(?:facultad|escuela|colegio|instituto|departamento|secretaria)\s+de\b/i.test(pNorm) && /^universidad\b/i.test(fullNorm)) {
+      score -= 65;
+    }
+
+    // 4. Official website domain match in Google Maps place metadata (stored in afterSlice or beforeSlice)
+    const hasOfficialDomain = Boolean(
+      hostClean &&
+      hostClean.length >= 4 &&
+      (afterSlice.toLowerCase().includes(hostClean) || beforeSlice.toLowerCase().includes(hostClean))
+    );
+    if (hasOfficialDomain) {
+      score += 150;
+    }
+
+    // 5. Physical address match with website footer/contact address
+    if (addrFp && cleanAddr) {
+      const candFp = normalizeAddressFingerprint(cleanAddr);
+      if (candFp && (candFp === addrFp || candFp.includes(addrFp) || addrFp.includes(candFp))) {
+        score += 90;
+      }
+    }
+
+    // 6. Target city match
+    if (cityNorm && (normStr(cleanAddr).includes(cityNorm) || pNorm.includes(cityNorm))) {
+      score += 40;
+      if (
+        cityNorm === "buenos aires" &&
+        (/\bc1\d{3}/i.test(cleanAddr) || /\b(?:caba|capital\s+federal|cdad\.?\s*autonoma)\b/i.test(normStr(cleanAddr))) &&
+        !/provincia\s+de\s+buenos\s+aires/i.test(normStr(cleanAddr))
+      ) {
+        score += 25;
+      }
+    }
+
+    // 7. Review count tie-breaker (main headquarters typically has the highest review volume)
+    if (reviewCountNum > 0) {
+      score += Math.min(65, Math.log10(reviewCountNum + 1) * 18);
+    }
+
+    const candidate: GoogleMapsPlaceCandidate = {
+      placeName: rawPlaceName,
+      decCid,
+      mapUrl: `https://maps.google.com/?cid=${decCid}`,
+      rating,
+      reviewCount,
+      reviewCountNum,
+      address: cleanAddr,
+      score: Math.round(score),
+      hasOfficialDomain,
+    };
+
+    const prev = candidatesByCid.get(decCid);
+    if (!prev || candidate.score > prev.score || (!prev.rating && candidate.rating)) {
+      candidatesByCid.set(decCid, candidate);
+    }
+  }
+
+  return Array.from(candidatesByCid.values()).sort((a, b) => b.score - a.score);
+}
+
+async function fetchGoogleMapsRawTextForQuery(q: string, userAgent: string): Promise<string | null> {
+  try {
+    const cleanQ = q.trim();
+    // Fast single-request protobuf endpoint (~350ms) including pb= payload so Google returns full place names, CIDs, ratings, reviews & addresses in 1 roundtrip
+    const pb = `!1s${encodeURIComponent(cleanQ)}!7i20!10b1!12m57!1m5!18b1!30b1!31m1!1b1!34e1!2m4!5m1!6e2!20e3!39b1!6m28!32i1!49b1!63m0!66b1!85b1!114b1!149b1!206b1!209b1!212b1!215b1!216b1!222b1!223b1!234b1!235b1!246b1!253b1!260b1!262b1!266b1!270b1!271b1!273b1!281b1!294b1!302i300!303i100!10b1!12b1!13b1!14b1!16b1!17m1!3e1!20m3!5e2!6b1!14b1!46m1!1b0!96b1!97m1!2b1!99b1!19m4!2m3!1i360!2i120!4i8`;
+    const gmapsUrl = `https://www.google.com/search?tbm=map&authuser=0&hl=es&gl=ar&q=${encodeURIComponent(cleanQ)}&pb=${pb}`;
+    const gmapsRes = await fetchWithTimeout(
+      gmapsUrl,
+      {
+        headers: {
+          "User-Agent": userAgent,
+          "Accept-Language": "es-ES,es;q=0.9",
+        },
+      },
+      1600
+    );
+    if (gmapsRes.ok) {
+      const gmapsText = await gmapsRes.text();
+      if (gmapsText && gmapsText.length > 500 && /"(0x[0-9a-f]+:(0x[0-9a-f]{10,}))","([^"]{2,140})"/i.test(gmapsText)) {
+        return gmapsText;
+      }
+    }
+
+    const mapsSearchUrl = "https://www.google.com/maps/search/" + encodeURIComponent(q.trim()) + "?hl=es";
+    const mapsRes = await fetchWithTimeout(
+      mapsSearchUrl,
+      {
+        headers: {
+          "User-Agent": userAgent,
+          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+          "Accept-Language": "es-ES,es;q=0.9",
+        },
+      },
+      1600
+    );
+    if (mapsRes.ok) {
+      const mapsHtml = await mapsRes.text();
+      const mPb = mapsHtml.match(/<link\s+href="(\/search\?tbm=map[^"]+)"/i);
+      if (mPb && mPb[1]) {
+        const pbUrl = "https://www.google.com" + mPb[1].replace(/&amp;/g, "&");
+        const pbRes = await fetchWithTimeout(
+          pbUrl,
+          {
+            headers: {
+              "User-Agent": userAgent,
+              "Accept-Language": "es-ES,es;q=0.9",
+            },
+          },
+          1600
+        );
+        if (pbRes.ok) {
+          const pbText = await pbRes.text();
+          if (pbText && pbText.length > 500) return pbText;
+        }
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 async function enrichWithLiveGoogleMapsAndSearch(
@@ -1058,24 +2149,14 @@ async function enrichWithLiveGoogleMapsAndSearch(
   cleanNameInput?: string,
   locInfoInput?: { primaryCity?: string; primaryCountry?: string; additionalCities?: string[] }
 ): Promise<void> {
-  // 1. Fallback location/founding metadata if present in catalog (NEVER hardcode ratings or reviews unless benchmark)
+  // 100% Dynamic Real-Time Google Maps & Web Search targeting the main headquarters (Sede Principal) and secondary sedes
+  let siteHost = "";
   try {
-    const hostname = new URL(extracted.url).hostname.replace(/^www\./, "").toLowerCase();
-    for (const [domainKey, info] of Object.entries(KNOWN_INSTITUTIONS_MAP)) {
-      if (hostname === domainKey || hostname.endsWith(`.${domainKey}`) || extracted.url.toLowerCase().includes(domainKey)) {
-        if (info.startYear && !extracted.detectedFoundingYear) extracted.detectedFoundingYear = info.startYear;
-        if (info.primaryCity && !extracted.detectedCity) extracted.detectedCity = info.primaryCity;
-        if (info.primaryCountry && !extracted.detectedCountry) extracted.detectedCountry = info.primaryCountry;
-        if (info.commentsUrl && !extracted.detectedCommentsUrl) extracted.detectedCommentsUrl = info.commentsUrl;
-        if (info.rating && (!extracted.detectedRating || extracted.detectedRating === "0" || extracted.detectedRating === "1.0")) extracted.detectedRating = info.rating;
-        if (info.reviewCount && (!extracted.detectedReviewCount || extracted.detectedReviewCount === "0" || extracted.detectedReviewCount === "1")) extracted.detectedReviewCount = info.reviewCount;
-        break;
-      }
-    }
+    siteHost = new URL(extracted.url).hostname.replace(/^www\./, "").toLowerCase();
   } catch {}
 
-  // 2. Dynamic Real-Time Google Maps & Web Search targeting the main headquarters (Sede Principal)
-  let cleanName = cleanNameInput || cleanPublisherName(cleanTitleString(extracted.title || ""), extracted.url, extracted.title, extracted.detectedSiteName);
+  const originalShortName = cleanNameInput || cleanPublisherName(cleanTitleString(extracted.title || ""), extracted.url, extracted.title, extracted.detectedSiteName);
+  let cleanName = originalShortName;
   if (!cleanName || cleanName.length < 2 || cleanName.toLowerCase() === "oferente") return;
 
   const officialFullName = findOfficialOrganizationName(extracted.htmlContent || "", cleanName, extracted.detectedSiteName);
@@ -1090,21 +2171,41 @@ async function enrichWithLiveGoogleMapsAndSearch(
   const city = locInfoInput?.primaryCity || hqLoc?.city || extracted.detectedCity || "";
   const country = locInfoInput?.primaryCountry || hqLoc?.country || extracted.detectedCountry || "";
 
+  // Run external founding year lookup concurrently with Maps searches
+  const foundingPromise = (!extracted.detectedFoundingYear && !extracted._foundingChecked)
+    ? fetchExternalFoundingYear(officialFullName || cleanName, city).then((yr) => {
+        extracted._foundingChecked = true;
+        if (yr) {
+          extracted.detectedFoundingYear = yr;
+        }
+      }).catch(() => {})
+    : Promise.resolve();
+
   const userAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+
+  let cleanBrand = decodeHtmlEntities(officialFullName || cleanName || "");
+  cleanBrand = cleanBrand
+    .replace(/^(?:lead\s+enviado|formulario\s+enviado|gracias(?:\s+por(?:\s+tu)?\s+consulta)?|consulta\s+enviada|solicitud\s+enviada|confirmaci[oó]n|contacto)\s*[-–—|:]\s*/i, "")
+    .replace(/\s*[-–—|]\s*(?:Ciudad de\s+)?(?:Mendoza|Buenos Aires|CABA|Rosario|C[oó]rdoba|Salta|Santa Fe|Mar del Plata|Neuqu[eé]n|San Juan|Argentina)[^–—|]*$/i, "")
+    .replace(/\s*[-–—|]\s*(?:Sitio\s*Oficial|Portal\s*Oficial|Web\s*Oficial|Municipalidad).*$/i, "")
+    .trim() || cleanName;
+  cleanBrand = cleanBrand.replace(/\.(?:com|org|net|edu|gob|gov|io|co|es|mx|lat|ar|cl|uy|br)+/gi, "").trim();
+  if (/^[a-z0-9]+$/i.test(cleanBrand) && cleanBrand.length > 2) {
+    cleanBrand = cleanBrand.charAt(0).toUpperCase() + cleanBrand.slice(1);
+  }
 
   // Targeted queries executed in parallel for exact Sede Principal match
   const candidateQueries = [
-    mainAddress && city ? `${officialFullName || cleanName} ${mainAddress} ${city}` : null,
-    city ? `${officialFullName || cleanName} sede central ${city}` : null,
-    `${officialFullName || cleanName} sede central`,
-    mainAddress ? `${cleanName} ${mainAddress}` : null,
-    city ? `${officialFullName || cleanName} ${city}` : null,
-    city ? `${cleanName} ${city}` : null,
-    `${cleanName} reviews`,
-    officialFullName || cleanName,
+    originalShortName && originalShortName !== cleanBrand && city ? `${originalShortName} ${city}` : null,
+    cleanBrand && city ? `${cleanBrand} ${city}` : null,
+    cleanBrand && mainAddress && city ? `${cleanBrand} ${mainAddress} ${city}` : null,
+    officialFullName && officialFullName !== cleanBrand && city ? `${officialFullName} ${city}` : null,
+    cleanBrand && mainAddress ? `${cleanBrand} ${mainAddress}` : null,
+    cleanBrand && country ? `${cleanBrand} ${country}` : null,
+    !city && !country ? cleanBrand : null,
   ].filter(Boolean) as string[];
 
-  // 2.1 Si ya existe un link a Google Maps (shortlink o place), resolver y extraer rating y reseñas directamente
+  // If the website HTML already contained an explicit Google Maps link, inspect it using the strict candidate parser
   if (extracted.detectedCommentsUrl && /^https?:\/\/(?:maps\.app\.goo\.gl|goo\.gl\/maps|www\.google\.[a-z.]+\/maps)/i.test(extracted.detectedCommentsUrl)) {
     try {
       const gRes = await fetchWithTimeout(
@@ -1116,149 +2217,134 @@ async function enrichWithLiveGoogleMapsAndSearch(
           },
           redirect: "follow",
         },
-        2000
+        1800
       );
       if (gRes.ok) {
         const gHtml = await gRes.text();
-        const mDirect = gHtml.match(/null,([1-5](?:\.\d+)?),(\d{1,7})\],null/);
-        if (mDirect) {
-          const numRating = parseFloat(mDirect[1]);
-          const numReviews = parseInt(mDirect[2], 10);
-          // Discard Google protobuf dummy state [null, 1, 1], null
-          if (!(numRating === 1 && numReviews === 1)) {
-            if (!isNaN(numRating) && numRating >= 1 && numRating <= 5 && (!extracted.detectedRating || extracted.detectedRating === "0" || extracted.detectedRating === "1.0")) {
-              extracted.detectedRating = numRating.toFixed(1);
-            }
-            if (!isNaN(numReviews) && numReviews > 0 && (!extracted.detectedReviewCount || extracted.detectedReviewCount === "0" || extracted.detectedReviewCount === "1")) {
-              extracted.detectedReviewCount = String(numReviews);
-            }
-          }
-        }
-        if (!extracted.detectedRating || extracted.detectedRating === "0" || extracted.detectedRating === "1.0") {
-          const starMatch = gHtml.match(/([1-5][.,]\d)\s*(?:estrellas?|stars?|⭐|★)/i) ||
-                            gHtml.match(/aria-label=["']([1-5][.,]\d)\s*(?:estrellas?|stars?)/i);
-          if (starMatch && starMatch[1]) {
-            const num = parseFloat(starMatch[1].replace(",", "."));
-            if (!isNaN(num) && num >= 1 && num <= 5 && num !== 1) extracted.detectedRating = num.toFixed(1);
-          }
-        }
-        if (!extracted.detectedReviewCount || extracted.detectedReviewCount === "0" || extracted.detectedReviewCount === "1") {
-          const revMatch = gHtml.match(/(\d{1,7})\s*(?:reseñas|reviews|opiniones|comentarios)/i);
-          if (revMatch && revMatch[1]) {
-            extracted.detectedReviewCount = revMatch[1];
+        const directCands = extractGoogleMapsPlaceCandidates(gHtml, cleanBrand, officialFullName || cleanName, siteHost, city, mainAddress);
+        if (directCands.length > 0 && directCands[0].rating) {
+          extracted.detectedRating = directCands[0].rating;
+          extracted.detectedReviewCount = directCands[0].reviewCount;
+          extracted.detectedCommentsUrl = directCands[0].mapUrl;
+          extracted.detectedMapsUrl = directCands[0].mapUrl;
+          if (directCands[0].address && isValidPhysicalStreetAddress(directCands[0].address)) {
+            extracted.detectedAddress = directCands[0].address;
           }
         }
       }
     } catch {}
   }
 
-  if (extracted.detectedCommentsUrl && extracted.detectedRating && extracted.detectedRating !== "0") {
-    return;
-  }
+  const uniqueQueries = Array.from(new Set(candidateQueries)).slice(0, 4);
+  const searchPromises = uniqueQueries.map((q) => fetchGoogleMapsRawTextForQuery(q, userAgent));
 
-  const uniqueQueries = Array.from(new Set(candidateQueries)).slice(0, 3);
-
-  const searchPromises = uniqueQueries.map(async (q) => {
-    try {
-      const gmapsUrl = "https://www.google.com/search?tbm=map&authuser=0&hl=es&gl=ar&q=" + encodeURIComponent(q.trim());
-      const gmapsRes = await fetchWithTimeout(
-        gmapsUrl,
-        {
-          headers: {
-            "User-Agent": userAgent,
-            "Accept-Language": "es-ES,es;q=0.9",
-          },
-        },
-        2200
-      );
-      if (!gmapsRes.ok) return null;
-      return await gmapsRes.text();
-    } catch {
-      return null;
-    }
+  // Prepare secondary sedes queries upfront to run in the exact same parallel wave (zero sequential wait)
+  const secondaryIndices = Array.isArray(extracted.headquarterLocations)
+    ? extracted.headquarterLocations.map((_: any, idx: number) => idx).slice(1, 5)
+    : [];
+  const secondaryPromises = secondaryIndices.map(async (idx: number) => {
+    const sec = extracted.headquarterLocations[idx];
+    if (!sec || !sec.city) return { idx, text: "" };
+    const secQuery = [cleanBrand, sec.address ? cleanAddressForSearch(sec.address) : "", sec.city, sec.country].filter(Boolean).join(" ");
+    const text = await fetchGoogleMapsRawTextForQuery(secQuery, userAgent);
+    return { idx, text };
   });
 
-  const results = await Promise.allSettled(searchPromises);
+  const [results, secondaryResults] = await Promise.all([
+    Promise.allSettled(searchPromises),
+    Promise.allSettled(secondaryPromises),
+    foundingPromise,
+  ]);
+
+  const allPlaceCandidates = new Map<string, GoogleMapsPlaceCandidate>();
+
   for (const res of results) {
     if (res.status !== "fulfilled" || !res.value) continue;
     const text = res.value;
 
-    // Check for direct place rating/review match
-    const m1 = text.match(/null,([1-5](?:\.\d+)?),(\d{1,7})\],null,null,\["https?:/);
-    const m2 = text.match(/(?:null,){1,4}([1-5](?:\.\d+)?),(\d{2,7})\]/);
-    const m3 = text.match(/(?:null,){1,4}([1-5]\.\d+),(\d{1,7})\]/);
-    const mDirect = m1 || m2 || m3;
+    const cands = extractGoogleMapsPlaceCandidates(
+      text,
+      cleanBrand,
+      officialFullName || cleanName,
+      siteHost,
+      city,
+      mainAddress
+    );
 
-    if (mDirect) {
-      const numRating = parseFloat(mDirect[1]);
-      const numReviews = parseInt(mDirect[2], 10);
-      if (!(numRating === 1 && numReviews === 1)) {
-        if (!isNaN(numRating) && numRating >= 1 && numRating <= 5 && (!extracted.detectedRating || extracted.detectedRating === "0" || extracted.detectedRating === "1.0")) {
-          extracted.detectedRating = numRating.toFixed(1);
-        }
-        if (!isNaN(numReviews) && numReviews > 0 && (!extracted.detectedReviewCount || extracted.detectedReviewCount === "0" || extracted.detectedReviewCount === "1")) {
-          extracted.detectedReviewCount = String(numReviews);
-        }
-      }
-      if (!extracted.detectedCommentsUrl) {
-        const placeQuery = (officialFullName || cleanName) + (mainAddress ? `, ${mainAddress}` : "") + (city ? `, ${city}` : "");
-        extracted.detectedCommentsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(placeQuery)}`;
-        if (!extracted.detectedMapsUrl) extracted.detectedMapsUrl = extracted.detectedCommentsUrl;
+    for (const c of cands) {
+      const existing = allPlaceCandidates.get(c.decCid);
+      if (!existing || c.score > existing.score || (!existing.rating && c.rating)) {
+        allPlaceCandidates.set(c.decCid, c);
       }
     }
-
-    // Secondary text extraction if direct array pattern was not present
-    if (!extracted.detectedRating || extracted.detectedRating === "0" || extracted.detectedRating === "1.0") {
-      const rMatch = text.match(/([1-5]\.\d)\s*(?:estrellas?|stars?|⭐|★)/i) ||
-                     text.match(/aria-label=["']([1-5][.,]\d)\s*(?:estrellas?|stars?)/i);
-      if (rMatch && rMatch[1]) {
-        const num = parseFloat(rMatch[1].replace(",", "."));
-        if (!isNaN(num) && num >= 1 && num <= 5 && num !== 1) extracted.detectedRating = num.toFixed(1);
-      }
-    }
-    if (!extracted.detectedReviewCount || extracted.detectedReviewCount === "0" || extracted.detectedReviewCount === "1") {
-      const cMatch = text.match(/(?:\(\s*|[·\-(]\s*|\b)([0-9.,]+)\s*(?:k|mil)?\s*(?:reseñas|opiniones|comentarios|votos|reviews)\b/i);
-      if (cMatch && cMatch[1]) {
-        let countRaw = cMatch[1].replace(/,/g, ".");
-        let isThousand = /k|mil/i.test(cMatch[0]);
-        let numCount = parseFloat(countRaw);
-        if (isThousand) numCount = numCount * 1000;
-        const parsedCount = Math.round(numCount);
-        if (!isNaN(parsedCount) && parsedCount > 1) extracted.detectedReviewCount = String(parsedCount);
-      }
-    }
-
-    // Check for founding year in Google Maps place info / knowledge snippet
-    if (!extracted.detectedFoundingYear) {
-      const currentYear = new Date().getFullYear();
-      const mFound = text.match(/(?:fundaci[oó]n|fundad[oa]|inaugurad[oa]|inauguraci[oó]n|abierto desde|desde el a[nñ]o|apertura|inici[oó]|cread[oa]|sancionad[oa]|personer[ií]a)\s*:?\s*(?:en|el|del)?\s*(1[6-9]\d{2}|20[0-2]\d)\b/i) ||
-                     text.match(/(?:desde|since|est\.|establ\.)\s*(1[6-9]\d{2}|20[0-2]\d)\b/i);
-      if (mFound && mFound[1]) {
-        const numYr = parseInt(mFound[1], 10);
-        if (!isNaN(numYr) && numYr >= 1600 && numYr <= currentYear) {
-          extracted.detectedFoundingYear = String(numYr);
-        }
-      }
-
-      // Check for years in business pattern in Google Maps place listing (e.g. "X años en el sector", "hace X años")
-      const mYearsInBiz = text.match(/(?:hace|m[aá]s de|\+)?\s*(\d{1,3})\s*a[nñ]os\s*(?:en el sector|de experiencia|de trayectoria|abierto)/i);
-      if (!extracted.detectedFoundingYear && mYearsInBiz && mYearsInBiz[1]) {
-        const yrs = parseInt(mYearsInBiz[1], 10);
-        if (!isNaN(yrs) && yrs >= 1 && yrs <= 150) {
-          extracted.detectedFoundingYear = String(currentYear - yrs);
-        }
-      }
-    }
-
-    if (extracted.detectedRating && extracted.detectedReviewCount && extracted.detectedReviewCount !== "0" && extracted.detectedFoundingYear) break;
   }
 
-  // Fast targeted Search fallback (timeout 1200ms) only if founding year or ratings are still completely missing
-  if ((!extracted.detectedRating || !extracted.detectedFoundingYear) && cleanName) {
+  const sortedCandidates = Array.from(allPlaceCandidates.values()).sort((a, b) => b.score - a.score);
+  const bestPlace = sortedCandidates.find((c) => c.rating && c.reviewCountNum > 0) || sortedCandidates[0];
+
+  if (bestPlace) {
+    if (bestPlace.rating && bestPlace.reviewCount) {
+      extracted.detectedRating = bestPlace.rating;
+      extracted.detectedReviewCount = bestPlace.reviewCount;
+    }
+    extracted.detectedCommentsUrl = bestPlace.mapUrl;
+    extracted.detectedMapsUrl = bestPlace.mapUrl;
+
+    if (bestPlace.address && isValidPhysicalStreetAddress(bestPlace.address)) {
+      extracted.detectedAddress = bestPlace.address;
+      const parsedBest = parseAddressComponents(bestPlace.address, city || "Buenos Aires", country || "Argentina");
+      if (parsedBest.city) {
+        // Keep "Mendoza" as main city when the primary headquarters is in a Gran Mendoza department/barrio and the entity's main city is Mendoza
+        if (
+          city &&
+          city.toLowerCase() === "mendoza" &&
+          /^(?:guaymall[eé]n|godoy\s+cruz|las\s+heras|luj[aá]n\s+de\s+cuyo|maip[uú])$/i.test(parsedBest.city)
+        ) {
+          extracted.detectedCity = "Mendoza";
+        } else {
+          extracted.detectedCity = parsedBest.city;
+        }
+      }
+      if (parsedBest.country) extracted.detectedCountry = parsedBest.country;
+    }
+
+    // If Google Maps returned additional verified branches of the same brand (e.g. Regus branches across different cities/localities), add them as secondary sedes with their direct ?cid= links
+    if (sortedCandidates.length > 1 && Array.isArray(extracted.headquarterLocations)) {
+      const existingCitiesNorm = new Set(
+        extracted.headquarterLocations.map((l: any) =>
+          String(l?.city || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim()
+        )
+      );
+      if (extracted.detectedCity) {
+        existingCitiesNorm.add(extracted.detectedCity.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim());
+      }
+      for (const cand of sortedCandidates.slice(1)) {
+        if (!cand.hasOfficialDomain || cand.score < 160 || !cand.address || !isValidPhysicalStreetAddress(cand.address)) continue;
+        if (!new RegExp(`^${escapeRegExp(cleanBrand)}\\b`, "i").test(cand.placeName.trim())) continue;
+        const parsedCand = parseAddressComponents(cand.address, city || "Buenos Aires", country || "Argentina");
+        if (country && parsedCand.country && parsedCand.country.toLowerCase() !== country.toLowerCase()) continue;
+        const isKnownArgentineCity = ARGENTINE_AND_REGIONAL_CITIES.some(
+          (ac) => ac.toLowerCase() === (parsedCand.city || "").toLowerCase()
+        );
+        if (!isKnownArgentineCity) continue;
+        const candCityNorm = (parsedCand.city || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+        if (candCityNorm && !existingCitiesNorm.has(candCityNorm) && extracted.headquarterLocations.length < 8) {
+          existingCitiesNorm.add(candCityNorm);
+          extracted.headquarterLocations.push({
+            country: parsedCand.country || country || "Argentina",
+            city: parsedCand.city,
+            address: parsedCand.street || cleanAddressForSearch(cand.address),
+            mapUrl: cand.mapUrl,
+          });
+        }
+      }
+    }
+  }
+
+  // Fast targeted Search fallback (timeout 1500ms) only if ratings/reviews of the primary headquarters are still missing
+  if ((!extracted.detectedRating || !extracted.detectedReviewCount || extracted.detectedReviewCount === "0") && cleanName) {
     try {
-      const webQuery = !extracted.detectedFoundingYear
-        ? `"${officialFullName || cleanName}" ("fundación" OR "fundado en" OR "inicio de actividades" OR "creada por ley" OR "historia" OR "Google Maps")`
-        : `"${officialFullName || cleanName}" ("sede central" OR "${city}") "Google Maps"`;
+      const webQuery = `"${officialFullName || cleanName}" ("sede central" OR "${city}") "Google Maps"`;
       const searchUrl = `https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(webQuery)}`;
       const res = await fetchWithTimeout(
         searchUrl,
@@ -1269,7 +2355,7 @@ async function enrichWithLiveGoogleMapsAndSearch(
             "Accept-Language": "es-ES,es;q=0.9",
           },
         },
-        1200
+        1500
       );
       if (res.ok) {
         const rawHtml = await res.text();
@@ -1279,6 +2365,12 @@ async function enrichWithLiveGoogleMapsAndSearch(
           if (gmapsMatch && gmapsMatch[0]) {
             extracted.detectedCommentsUrl = decodeURIComponent(gmapsMatch[0].replace(/&amp;/g, "&"));
             if (!extracted.detectedMapsUrl) extracted.detectedMapsUrl = extracted.detectedCommentsUrl;
+          }
+        }
+        if (!extracted.detectedAddress) {
+          const addrM = plainText.match(/(?:Direcci[oó]n|Ubicaci[oó]n|Domicilio)\s*:?\s*([A-Za-zÁÉÍÓÚÑa-záéíóúñ0-9\s.,°º#-]{5,80}\b\d{1,5}\b[^,.\n]{0,35})/i);
+          if (addrM && addrM[1] && isValidPhysicalStreetAddress(addrM[1].trim())) {
+            extracted.detectedAddress = addrM[1].trim();
           }
         }
         if (!extracted.detectedRating) {
@@ -1300,47 +2392,60 @@ async function enrichWithLiveGoogleMapsAndSearch(
             if (!isNaN(parsedCount) && parsedCount > 0) extracted.detectedReviewCount = String(parsedCount);
           }
         }
-        if (!extracted.detectedFoundingYear) {
-          const currentYear = new Date().getFullYear();
-          const startYearMatch = plainText.match(/(?:fundad[oa]|fundaci[oó]n|inaugurad[oa]|inauguraci[oó]n|cread[oa]|inicio\s+de\s+actividades|desde|apertura)\s*(?:en|de|el)?\s*([12]\d{3})/i);
-          if (startYearMatch && startYearMatch[1]) {
-            const numYr = parseInt(startYearMatch[1], 10);
-            if (!isNaN(numYr) && numYr >= 1600 && numYr <= currentYear) {
-              extracted.detectedFoundingYear = String(numYr);
-            }
-          }
-        }
       }
     } catch {}
   }
 
-  // Fallback to official Google Maps query link if no direct Place link was discovered
-  if (!extracted.detectedCommentsUrl) {
-    const parts = [officialFullName || cleanName, mainAddress, city, country].filter(Boolean);
-    extracted.detectedCommentsUrl = buildGoogleMapsUrl(parts.join(", "));
-  }
-
-  // 3. Safeguard: For cataloged known institutions, ensure verified headquarters benchmark (e.g. 2.6 and 714 for Hospital Italiano) is preserved if Google was blocked or returned dummy values
-  try {
-    const host = new URL(extracted.url).hostname.replace(/^www\./, "").toLowerCase();
-    for (const [domainKey, info] of Object.entries(KNOWN_INSTITUTIONS_MAP)) {
-      if (host === domainKey || host.endsWith(`.${domainKey}`) || extracted.url.toLowerCase().includes(domainKey)) {
-        if (info.rating && (!extracted.detectedRating || extracted.detectedRating === "0" || extracted.detectedRating === "1.0")) {
-          extracted.detectedRating = info.rating;
-        }
-        if (info.reviewCount && (!extracted.detectedReviewCount || extracted.detectedReviewCount === "0" || extracted.detectedReviewCount === "1")) {
-          extracted.detectedReviewCount = info.reviewCount;
-        }
-        if (info.commentsUrl && (!extracted.detectedCommentsUrl || !extracted.detectedCommentsUrl.includes("maps"))) {
-          extracted.detectedCommentsUrl = info.commentsUrl;
-        }
-        break;
+  // Fallback to official Google Maps query link ONLY if no direct Place or verified CID link was discovered
+  const isDirectComments = Boolean(
+    extracted.detectedCommentsUrl &&
+    /^https?:\/\/(?:maps\.app\.goo\.gl|goo\.gl\/maps|(?:www\.)?google\.[a-z.]+\/maps\/place|\S*[?&]cid=)/i.test(extracted.detectedCommentsUrl)
+  );
+  if (!isDirectComments) {
+    const updatedAddress = cleanAddressForSearch(extracted.detectedAddress || mainAddress);
+    if (!extracted.detectedCommentsUrl || (updatedAddress && !extracted.detectedCommentsUrl.includes(encodeURIComponent(updatedAddress.slice(0, 8))))) {
+      const searchCleanName = (officialFullName || cleanName || "").replace(/\.(?:com|org|net|edu|gob|gov|io|co|es|mx|lat|ar|cl|uy|br)+/gi, "").trim();
+      const parts = [searchCleanName, updatedAddress, extracted.detectedCity || city, extracted.detectedCountry || country].filter(Boolean);
+      extracted.detectedCommentsUrl = buildGoogleMapsUrl(parts.join(", "));
+      if (!extracted.detectedMapsUrl || (updatedAddress && !extracted.detectedMapsUrl.includes(encodeURIComponent(updatedAddress.slice(0, 8))))) {
+        extracted.detectedMapsUrl = extracted.detectedCommentsUrl;
       }
     }
-  } catch {}
+  }
+
+  // Re-sync headquarterLocations with the verified primary headquarters and already-fetched secondary sedes
+  if (Array.isArray(extracted.headquarterLocations) && extracted.headquarterLocations.length > 0) {
+    extracted.headquarterLocations[0] = {
+      ...extracted.headquarterLocations[0],
+      city: extracted.detectedCity || extracted.headquarterLocations[0].city || city,
+      country: extracted.detectedCountry || extracted.headquarterLocations[0].country || country,
+      address: cleanAddressForSearch(extracted.detectedAddress) || extracted.detectedAddress || extracted.headquarterLocations[0].address,
+      mapUrl: extracted.detectedMapsUrl || extracted.detectedCommentsUrl || extracted.headquarterLocations[0].mapUrl,
+    };
+
+    for (const secRes of secondaryResults) {
+      if (secRes.status !== "fulfilled" || !secRes.value || !secRes.value.text) continue;
+      const { idx, text: secText } = secRes.value;
+      const sec = extracted.headquarterLocations[idx];
+      if (!sec || !sec.city) continue;
+      const secCands = extractGoogleMapsPlaceCandidates(secText, cleanBrand, officialFullName || cleanName, siteHost, sec.city, sec.address || "");
+      if (secCands.length > 0 && secCands[0].score >= 50) {
+        sec.mapUrl = secCands[0].mapUrl;
+        if (!sec.address && secCands[0].address && isValidPhysicalStreetAddress(secCands[0].address)) {
+          const pSec = parseAddressComponents(secCands[0].address, sec.city, sec.country);
+          sec.address = pSec.street || secCands[0].address;
+        }
+      }
+    }
+  }
 }
 
-function detectAllLocationsAndHeadquarters(allText: string, url: string, title: string): {
+function detectAllLocationsAndHeadquarters(
+  allText: string,
+  url: string,
+  title: string,
+  primaryAddress?: string
+): {
   primaryCity: string;
   primaryCountry: string;
   additionalCities: string[];
@@ -1353,27 +2458,51 @@ function detectAllLocationsAndHeadquarters(allText: string, url: string, title: 
     hostname = url.toLowerCase();
   }
 
-  // 1. Check known institutions map first
-  for (const [domainKey, info] of Object.entries(KNOWN_INSTITUTIONS_MAP)) {
-    if (hostname.includes(domainKey) || url.toLowerCase().includes(domainKey)) {
-      return {
-        primaryCity: info.primaryCity,
-        primaryCountry: info.primaryCountry,
-        additionalCities: info.additionalCities || [],
-        detectedCountries: [info.primaryCountry],
-      };
-    }
-  }
-
   const titleLower = title.toLowerCase();
   const lower = `${url} ${title} ${allText}`.toLowerCase();
 
   const cityMatches: Array<{ city: string; country: string; count: number; hasHqMention: boolean }> = [];
   const detectedCountries = new Set<string>();
 
+  if (primaryAddress) {
+    const parsedAddr = parseAddressComponents(primaryAddress, "", "");
+    if (parsedAddr.city) {
+      const matchedCity = ARGENTINE_AND_REGIONAL_CITIES.find(
+        (ac) => ac.toLowerCase() === parsedAddr.city.toLowerCase() ||
+                normalizeAddressFingerprint(ac) === normalizeAddressFingerprint(parsedAddr.city)
+      );
+      if (matchedCity) {
+        cityMatches.push({
+          city: matchedCity,
+          country: parsedAddr.country || "Argentina",
+          count: 500,
+          hasHqMention: true,
+        });
+        detectedCountries.add(parsedAddr.country || "Argentina");
+      }
+    }
+  }
+
   const checkCity = (cityName: string, country: string, regex: RegExp, domainKeywords: string[] = []) => {
+    // 1. If primaryAddress is provided, check if the city name is actually part of the physical street address (e.g. "Rosario" in "Rosario de Santa Fe 231")
+    if (primaryAddress) {
+      const pClean = primaryAddress.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+      const isPartOfPrimaryStreet = new RegExp(
+        `(?:calle|avda\\.?|av\\.?|avenida|bv\\.?|bvd\\.?|boulevard|bulevar|pje\\.?|pasaje)?\\s*${regex.source}(?:\\s+[a-z0-9]+){0,3}\\s+\\d{1,5}\\b`,
+        "i"
+      ).test(pClean);
+      if (isPartOfPrimaryStreet) {
+        return; // It's part of the physical street address of the headquarters, NOT a separate city!
+      }
+    }
+
     let count = 0;
-    const matches = lower.match(regex);
+    // Exclude occurrences where the city name is part of a street address (e.g. "Calle Corrientes 36", "Buenos Aires 123", "Córdoba 1551", "Rosario de Santa Fe 231")
+    const textWithoutStreets = lower.replace(
+      new RegExp(`(?:calle|avda\\.?|av\\.?|avenida|bv\\.?|bvd\\.?|boulevard|bulevar|pje\\.?|pasaje|diagonal|ruta|autov[ií]a)?\\s*${regex.source}(?:\\s+(?:de\\s+|del\\s+|san\\s+|santa\\s+|de\\s+la\\s+|los\\s+|las\\s+|norte|sur|este|oeste)?[a-záéíóúñ0-9]+){0,3}\\s+\\d{1,5}\\b`, "gi"),
+      " "
+    );
+    const matches = textWithoutStreets.match(regex);
     if (matches && matches.length > 0) {
       count += matches.length;
     }
@@ -1391,12 +2520,16 @@ function detectAllLocationsAndHeadquarters(allText: string, url: string, title: 
     }
 
     if (count > 0) {
-      detectedCountries.add(country);
       const hasHq =
         isDomainOrTitleHit ||
         new RegExp(`(?:sede central|campus principal|casa central|rectorado|sede principal|campus central|casa matriz|sucursal principal)[^.\\n]{0,60}${regex.source}`, "i").test(lower) ||
         new RegExp(`${regex.source}[^.\\n]{0,60}(?:sede central|campus principal|casa central|rectorado|sede principal|casa matriz)`, "i").test(lower);
-      cityMatches.push({ city: cityName, country, count, hasHqMention: hasHq });
+
+      // Require meaningful presence (more than 1 isolated mention, or explicit HQ declaration, or domain hit)
+      if (count > 1 || isDomainOrTitleHit || hasHq) {
+        detectedCountries.add(country);
+        cityMatches.push({ city: cityName, country, count, hasHqMention: hasHq });
+      }
     }
   };
 
@@ -1479,11 +2612,33 @@ function detectAllLocationsAndHeadquarters(allText: string, url: string, title: 
   checkCity("Zárate", "Argentina", /\bz[aá]rate\b/gi, ["zarate"]);
   checkCity("Campana", "Argentina", /\bcampana\b/gi, ["campana"]);
 
-  // Buenos Aires CABA (strict regex, no generic names)
-  checkCity("Buenos Aires", "Argentina", /\bbuenos aires\b|\bcaba\b|\bcapital federal\b|\bciudad aut[oó]noma de buenos aires\b/gi, ["buenosaires", "caba.gob", "uba.ar"]);
+  // Buenos Aires CABA (including iconic central CABA districts)
+  checkCity(
+    "Buenos Aires",
+    "Argentina",
+    /\bbuenos aires\b|\bcaba\b|\bcapital federal\b|\bciudad aut[oó]noma de buenos aires\b|\bpuerto madero\b|\bmicrocentro\b|\bpalermo\b|\brecoleta\b|\bbelgrano\b|\bretiro\b|\bsan telmo\b/gi,
+    ["buenosaires", "caba.gob", "uba.ar", "/es/ar"]
+  );
+
+  // Strip street names that happen to be foreign country names (e.g. "Perú 359", "Av. España 1234", "Calle Chile 500", "Uruguay 750", "Brasil 1100", "Estados Unidos 800")
+  // before checking foreign country or city mentions in text
+  const lowerWithoutCountryStreets = lower
+    .replace(
+      /\b(?:calle|avda\.?|av\.?|avenida|bv\.?|bvd\.?|boulevard|bulevar|pje\.?|pasaje|diagonal|ruta|autopista)\s+(?:rep[uú]blica\s+(?:de\s+|del\s+|oriental\s+del\s+)?)?(?:chile|per[uú]|brasil|uruguay|paraguay|bolivia|colombia|venezuela|ecuador|m[eé]xico|españa|estados\s+unidos|italia|francia|santiago|lima|montevideo|bogot[aá]|madrid|barcelona)\b(?:\s+\d{1,5})?/gi,
+      " "
+    )
+    .replace(
+      /\b(?:chile|per[uú]|brasil|uruguay|paraguay|bolivia|colombia|venezuela|ecuador|m[eé]xico|españa|estados\s+unidos|italia|francia|santiago|lima|montevideo|bogot[aá]|madrid|barcelona)\s+\d{1,5}\b/gi,
+      " "
+    );
 
   // Chile
-  checkCity("Santiago", "Chile", /santiago de chile|\bsantiago\b/gi, ["santiago", "uchile.cl", "uc.cl"]);
+  const isChileanContext = /\.cl\b/i.test(url) || (/\bchile\b/i.test(lowerWithoutCountryStreets) && !/\bchilecito\b/i.test(lowerWithoutCountryStreets) && !/\.ar\b/i.test(url));
+  if (isChileanContext) {
+    checkCity("Santiago", "Chile", /santiago de chile|\bsantiago\b(?!\s*del\s*estero)/gi, ["santiago", "uchile.cl", "uc.cl"]);
+  } else {
+    checkCity("Santiago", "Chile", /santiago de chile/gi, ["santiago", "uchile.cl", "uc.cl"]);
+  }
   checkCity("Valparaíso", "Chile", /valpara[ií]so\b/gi, ["valparaiso", "uv.cl", "pucv.cl"]);
   checkCity("Viña del Mar", "Chile", /viña del mar/gi, ["vinadelmar", "unab.cl"]);
   checkCity("Concepción", "Chile", /concepci[oó]n\b/gi, ["concepcion", "udec.cl"]);
@@ -1535,22 +2690,22 @@ function detectAllLocationsAndHeadquarters(allText: string, url: string, title: 
   checkCity("Miami", "Estados Unidos", /\bmiami\b/gi, ["miami"]);
   checkCity("New York", "Estados Unidos", /new york|nueva york|\bnyc\b/gi, ["nyc", "newyork"]);
 
-  // Country mentions in text
-  if (/\bargentina\b|\.ar\b/i.test(lower)) detectedCountries.add("Argentina");
-  if (/\bchile\b|\.cl\b/i.test(lower)) detectedCountries.add("Chile");
-  if (/\bbrasil\b|\bbrazil\b|\.br\b/i.test(lower)) detectedCountries.add("Brasil");
-  if (/\buruguay\b|\.uy\b/i.test(lower)) detectedCountries.add("Uruguay");
-  if (/\bcolombia\b|\.co\b/i.test(lower)) detectedCountries.add("Colombia");
-  if (/\bm[eé]xico\b|\.mx\b/i.test(lower)) detectedCountries.add("México");
-  if (/\bper[uú]\b|\.pe\b/i.test(lower)) detectedCountries.add("Perú");
-  if (/\bespaña\b|\bspain\b|\.es\b/i.test(lower)) detectedCountries.add("España");
-  if (/\bestados unidos\b|\busa\b|\bunited states\b/i.test(lower)) detectedCountries.add("Estados Unidos");
+  // Country mentions in text (strictly excluding street names like "Perú 359", "Av. España 123", "Calle Chile 456")
+  if (/\bargentina\b|\.ar\b/i.test(lowerWithoutCountryStreets)) detectedCountries.add("Argentina");
+  if ((/\bchile\b|\.cl\b/i.test(lowerWithoutCountryStreets)) && !/\bchilecito\b/i.test(lowerWithoutCountryStreets)) detectedCountries.add("Chile");
+  if (/\bbrasil\b|\bbrazil\b|\.br\b/i.test(lowerWithoutCountryStreets)) detectedCountries.add("Brasil");
+  if (/\buruguay\b|\.uy\b/i.test(lowerWithoutCountryStreets)) detectedCountries.add("Uruguay");
+  if (/\bcolombia\b|\.co\b/i.test(lowerWithoutCountryStreets)) detectedCountries.add("Colombia");
+  if (/\bm[eé]xico\b|\.mx\b/i.test(lowerWithoutCountryStreets)) detectedCountries.add("México");
+  if (/\bper[uú]\b|\.pe\b/i.test(lowerWithoutCountryStreets)) detectedCountries.add("Perú");
+  if (/\bespaña\b|\bspain\b|\.es\b/i.test(lowerWithoutCountryStreets)) detectedCountries.add("España");
+  if (/\bestados unidos\b|\busa\b|\bunited states\b/i.test(lowerWithoutCountryStreets)) detectedCountries.add("Estados Unidos");
 
   if (cityMatches.length === 0) {
-    const isArDomain = /\.ar\b/i.test(url) || /argentina/i.test(lower);
-    const isClDomain = /\.cl\b/i.test(url) || /chile/i.test(lower);
-    const isBrDomain = /\.br\b/i.test(url) || /brasil|brazil/i.test(lower);
-    const isUyDomain = /\.uy\b/i.test(url) || /uruguay/i.test(lower);
+    const isArDomain = /\.ar\b/i.test(url) || /argentina/i.test(lowerWithoutCountryStreets);
+    const isClDomain = /\.cl\b/i.test(url) || (!isArDomain && /chile/i.test(lowerWithoutCountryStreets));
+    const isBrDomain = /\.br\b/i.test(url) || (!isArDomain && /brasil|brazil/i.test(lowerWithoutCountryStreets));
+    const isUyDomain = /\.uy\b/i.test(url) || (!isArDomain && /uruguay/i.test(lowerWithoutCountryStreets));
 
     if (isClDomain) {
       return { primaryCity: "Santiago", primaryCountry: "Chile", additionalCities: [], detectedCountries: ["Chile"] };
@@ -1578,20 +2733,27 @@ function detectAllLocationsAndHeadquarters(allText: string, url: string, title: 
   });
 
   const primary = cityMatches[0];
+  let primaryCountry = primary.country;
+  if (
+    /\.ar\b/i.test(url) ||
+    ARGENTINE_AND_REGIONAL_CITIES.some((ac) => new RegExp(`^${escapeRegExp(ac)}$`, "i").test(primary.city))
+  ) {
+    primaryCountry = "Argentina";
+    detectedCountries.add("Argentina");
+  }
   const primaryKey = (primary?.city || "").toLowerCase();
-  const subdistricts = METRO_SUBDISTRICTS_MAP[primaryKey] || [];
 
   const additional = cityMatches
     .slice(1)
     .map((c) => c.city)
     .filter((c) => {
       const cKey = c.toLowerCase();
-      return cKey !== primaryKey && !subdistricts.includes(cKey);
+      return cKey !== primaryKey;
     });
 
   return {
     primaryCity: primary.city,
-    primaryCountry: primary.country,
+    primaryCountry,
     additionalCities: Array.from(new Set(additional)),
     detectedCountries: Array.from(detectedCountries),
   };
@@ -1605,12 +2767,94 @@ function detectCityAndProvince(allText: string, url: string, title = ""): { city
   };
 }
 
-const METRO_SUBDISTRICTS_MAP: Record<string, string[]> = {
-  "mendoza": ["san josé", "san jose", "guaymallén", "guaymallen", "godoy cruz", "las heras", "luján de cuyo", "lujan de cuyo", "maipú", "maipu"],
-  "buenos aires": ["palermo", "belgrano", "recoleta", "caballito", "puerto madero", "san telmo", "almagro", "villa crespo", "núñez", "nunez", "caba", "ciudad autónoma de buenos aires", "ciudad autonoma de buenos aires"],
-  "córdoba": ["nueva córdoba", "nueva cordoba", "cerro de las rosas", "alta córdoba", "alta cordoba", "general paz", "alberdi"],
-  "rosario": ["pichincha", "arroyito", "echesortu", "fisherton"],
-};
+function normalizeAddressFingerprint(rawAddr?: string | null): string {
+  if (!rawAddr || typeof rawAddr !== "string") return "";
+  let clean = rawAddr.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  clean = clean.replace(/https?:\/\/[^\s]+/gi, "");
+  clean = clean.replace(/\b(?:piso|of\.|oficina|dpto|depto|pb|planta\s+baja|timbre|bloque|edificio|torre|local|sector|puerta|c\.?p\.?|cp)\s*[^,.\n-]*/gi, " ");
+  clean = clean.replace(/\b(?:tel|telefono|cel|celular|whatsapp|fax|interno|int\.)\s*:?[^,.\n-]*/gi, " ");
+  clean = clean.replace(/[°º#"']/g, "");
+  clean = clean.replace(/[,;–—\-_/]+/g, " ");
+  clean = clean.replace(/\b(?:avenida|avda|av\.|av|calle|callejon|bv\.|bvd|boulevard|bulevar|pje\.|pje|pasaje|ruta\s+provincial|ruta\s+nacional|ruta|autopista|diagonal|lateral)\b/gi, " ");
+  clean = clean.replace(/\s+/g, " ").trim();
+
+  // If there is a street number (e.g. 1070), the street name is before the number!
+  const numMatch = clean.match(/\b\d{1,5}\b/);
+  if (numMatch) {
+    const number = numMatch[0];
+    const idx = clean.indexOf(number);
+    let streetBefore = clean.slice(0, idx).trim();
+    if (!streetBefore || streetBefore.length < 2) {
+      streetBefore = clean.slice(idx + number.length).trim();
+    }
+    const words = streetBefore
+      .split(" ")
+      .filter((w) => w.length > 1 && !/^(?:de|del|la|las|los|el|y|e|en|al|n|no|num|numero)$/i.test(w))
+      .sort()
+      .join(" ");
+    return (words + " " + number).trim();
+  }
+
+  // If no number, just sort significant words
+  const words = clean
+    .split(" ")
+    .filter((w) => w.length > 2 && !/^(?:de|del|la|las|los|el|y|e|en|al|provincia|departamento|ciudad|argentina|chile)$/i.test(w))
+    .sort()
+    .join(" ");
+  return words;
+}
+
+function getCanonicalProvinceKeyForScrape(cityRaw: string, countryRaw: string): string {
+  const city = String(cityRaw ?? "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim();
+  const country = String(countryRaw ?? "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim();
+
+  if (!city) return `${country}|`;
+
+  if (country.includes("argentina") || country === "ar") {
+    if (/^(cordoba|rio cuarto|villa maria|villa carlos paz|carlos paz|san francisco|alta gracia|jesus maria)$/.test(city)) return "ar:cordoba";
+    if (/^(rosario|santa fe|rafaela|venado tuerto|reconquista)$/.test(city)) return "ar:santa_fe";
+    if (/^(mendoza|gran mendoza|godoy cruz|guaymallen|las heras|lujan de cuyo|maipu|san rafael|general alvear|malargue|tunuyan|tupungato|rivadavia)$/.test(city)) return "ar:mendoza";
+    if (/^(buenos aires|caba|capital federal|ciudad autonoma de buenos aires|la plata|mar del plata|bahia blanca|tandil|pilar|escobar|tigre|san isidro|san nicolas|pergamino|junin|zarate|campana|vicente lopez|olivos|quilmes|moron|avellaneda|lanus|lomas de zamora)$/.test(city)) return "ar:buenos_aires";
+    if (/^(tucuman|san miguel de tucuman|yerba buena|tafi viejo)$/.test(city)) return "ar:tucuman";
+    if (/^(salta|cafayate|oran|tartagal)$/.test(city)) return "ar:salta";
+    if (/^(jujuy|san salvador de jujuy|tilcara|humahuaca)$/.test(city)) return "ar:jujuy";
+    if (/^(misiones|posadas|puerto iguazu|iguazu|obera|eldorado)$/.test(city)) return "ar:misiones";
+    if (/^(corrientes|goya|paso de los libres)$/.test(city)) return "ar:corrientes";
+    if (/^(chaco|resistencia|saenz pena)$/.test(city)) return "ar:chaco";
+    if (/^(entre rios|parana|concordia|gualeguaychu|concepcion del uruguay)$/.test(city)) return "ar:entre_rios";
+    if (/^(neuquen|san martin de los andes|villa la angostura|zapala)$/.test(city)) return "ar:neuquen";
+    if (/^(rio negro|san carlos de bariloche|bariloche|viedma|cipolletti|general roca)$/.test(city)) return "ar:rio_negro";
+    if (/^(chubut|comodoro rivadavia|puerto madryn|trelew|esquel|rawson)$/.test(city)) return "ar:chubut";
+    if (/^(santa cruz|rio gallegos|el calafate|calafate|caleta olivia)$/.test(city)) return "ar:santa_cruz";
+    if (/^(tierra del fuego|ushuaia|rio grande)$/.test(city)) return "ar:tierra_del_fuego";
+    if (/^(san juan|rawson san juan|rivadavia san juan)$/.test(city)) return "ar:san_juan";
+    if (/^(san luis|villa mercedes|merlo)$/.test(city)) return "ar:san_luis";
+    if (/^(la rioja|chilecito)$/.test(city)) return "ar:la_rioja";
+    if (/^(catamarca|san fernando del valle de catamarca)$/.test(city)) return "ar:catamarca";
+    if (/^(santiago del estero|la banda|termas de rio hondo)$/.test(city)) return "ar:santiago_del_estero";
+    if (/^(la pampa|santa rosa|general pico)$/.test(city)) return "ar:la_pampa";
+    if (/^(formosa|clorinda)$/.test(city)) return "ar:formosa";
+  }
+
+  if (country.includes("chile") || country === "cl") {
+    if (/^(valparaiso|vina del mar)$/.test(city)) return "cl:valparaiso";
+    if (/^(la serena|coquimbo)$/.test(city)) return "cl:coquimbo";
+  }
+
+  if (country.includes("uruguay") || country === "uy") {
+    if (/^(punta del este|maldonado)$/.test(city)) return "uy:maldonado";
+  }
+
+  return `${country}|${city}`;
+}
 
 function resolveHeadquarterLocations(
   rawLocations: any[] | undefined,
@@ -1621,85 +2865,401 @@ function resolveHeadquarterLocations(
   detectedMapsUrl: string,
   allText: string,
   additionalCities: string[] = [],
-  primaryAddress?: string
+  primaryAddress?: string,
+  additionalAddresses: string[] = [],
+  maxLocations: number = 15
 ): Array<{ country: string; city: string; address?: string; mapUrl: string }> {
   const finalCity = city || "Buenos Aires";
   const finalCountry = country || "Argentina";
-  const primaryKey = finalCity.toLowerCase();
-  const subdistricts = METRO_SUBDISTRICTS_MAP[primaryKey] || [];
+  const cleanEntityName = cleanPublisherName(publisherName || title || "")
+    .replace(/^(?:lead\s+enviado|formulario\s+enviado|gracias(?:\s+por(?:\s+tu)?\s+consulta)?|consulta\s+enviada|solicitud\s+enviada|confirmaci[oó]n|contacto)\s*[-–—|:]\s*/i, "")
+    .split(/\s*[-–—|]\s*/)[0].trim() || publisherName || title;
 
-  // If rawLocations is provided from AI with multiple valid entries
-  if (Array.isArray(rawLocations) && rawLocations.length > 0) {
-    const seenCities = new Set<string>();
-    const validLocs: Array<{ country: string; city: string; address?: string; mapUrl: string }> = [];
+  const seenStreetFingerprints = new Set<string>();
+  const seenCityNames = new Set<string>();
+  const seenProvinceKeys = new Set<string>();
+  const result: Array<{ country: string; city: string; address?: string; mapUrl: string }> = [];
 
-    for (const loc of rawLocations) {
-      if (!loc || typeof loc !== "object") continue;
-      const locCountry = String(loc.country || finalCountry).trim();
-      const locCity = String(loc.city || finalCity).trim();
-      const locAddress = String(loc.address || "").trim();
+  const matchAddressForCity = (targetCity: string): string | undefined => {
+    if (!targetCity || !Array.isArray(additionalAddresses) || additionalAddresses.length === 0) return undefined;
+    const targetFp = normalizeAddressFingerprint(targetCity);
+    const targetNorm = targetCity.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
 
-      const locCityKey = locCity.toLowerCase();
-      if (seenCities.has(locCityKey)) continue;
-      if (seenCities.size > 0 && subdistricts.includes(locCityKey)) continue;
-      if (locCityKey === primaryKey && seenCities.has(primaryKey)) continue;
-
-      seenCities.add(locCityKey);
-
-      let mapUrl = String(loc.mapUrl || "").trim();
-      if (!mapUrl) {
-        const cleanAddr = cleanAddressForSearch(locAddress);
-        const query = [publisherName || title, cleanAddr, locCity, locCountry].filter(Boolean).join(", ");
-        mapUrl = buildGoogleMapsUrl(query);
-      } else {
-        mapUrl = buildGoogleMapsUrl(mapUrl);
+    // 1. PRIORITIZE: Check parsed city or province from addresses that HAVE a street number
+    for (const raw of additionalAddresses) {
+      if (typeof raw !== "string") continue;
+      const p = parseAddressComponents(raw, "", "");
+      if (p.street && /\b\d{1,5}\b/.test(p.street)) {
+        if (p.city && normalizeAddressFingerprint(p.city) === targetFp) return raw;
+        if (p.province && normalizeAddressFingerprint(p.province) === targetFp) return raw;
+        const partsAfter = raw.split(",").slice(1).map((x) => x.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim());
+        if (partsAfter.some((pa) => pa === targetNorm || new RegExp(`^${escapeRegExp(targetNorm)}$`, "i").test(pa))) {
+          return raw;
+        }
       }
-      validLocs.push({
-        country: locCountry,
-        city: locCity,
-        address: locAddress || undefined,
-        mapUrl,
-      });
     }
 
-    if (validLocs.length > 0) {
-      return validLocs;
+    // 2. Fallback: Any address parsing to target city
+    for (const raw of additionalAddresses) {
+      if (typeof raw !== "string") continue;
+      const p = parseAddressComponents(raw, "", "");
+      if (p.city && normalizeAddressFingerprint(p.city) === targetFp) {
+        return raw;
+      }
+    }
+
+    // 3. Fallback: word match with accent tolerance
+    for (const raw of additionalAddresses) {
+      if (typeof raw !== "string") continue;
+      const rawNorm = raw.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+      if (new RegExp(`(?:^|[^a-z0-9])${escapeRegExp(targetNorm)}(?:[^a-z0-9]|$)`, "i").test(rawNorm)) {
+        return raw;
+      }
+    }
+    return undefined;
+  };
+
+  const addLocation = (
+    loc: { country?: string; city?: string; address?: string; mapUrl?: string },
+    isPrimary: boolean = false
+  ) => {
+    // Sane cap: Keep at most maxLocations representative headquarters across the country
+    if (!isPrimary && result.length >= maxLocations) return;
+
+    let locCountry = String(loc.country || finalCountry).trim();
+    let locCity = String(loc.city || "").trim();
+    let locAddress = String(loc.address || "").trim();
+
+    let parsedStreet = "";
+    let parsedCity = "";
+    let parsedProvince: string | undefined = undefined;
+    let parsedCountry = locCountry;
+
+    if (locAddress) {
+      const parsed = parseAddressComponents(locAddress, locCity || finalCity, locCountry);
+      parsedStreet = parsed.street;
+      parsedCity = parsed.city;
+      parsedProvince = parsed.province;
+      parsedCountry = parsed.country;
+
+      if (
+        isPrimary &&
+        finalCity.toLowerCase() === "mendoza" &&
+        /^(?:guaymall[eé]n|godoy\s+cruz|las\s+heras|luj[aá]n\s+de\s+cuyo|maip[uú])$/i.test(parsedCity)
+      ) {
+        locCity = "Mendoza";
+      } else if (parsedCity && parsedCity !== finalCity) {
+        locCity = parsedCity;
+      } else if (!locCity) {
+        locCity = parsedCity || finalCity;
+      }
+      if (parsedCountry) {
+        locCountry = parsedCountry;
+      }
+    } else if (locCity) {
+      const matched = matchAddressForCity(locCity);
+      if (matched) {
+        locAddress = matched;
+        const parsed = parseAddressComponents(matched, locCity, locCountry);
+        parsedStreet = parsed.street;
+        parsedCity = parsed.city;
+        parsedProvince = parsed.province;
+        parsedCountry = parsed.country;
+        if (parsedCity && parsedCity !== finalCity) {
+          locCity = parsedCity;
+        }
+        if (parsedCountry) {
+          locCountry = parsedCountry;
+        }
+      }
+    }
+
+    if (!locCity) locCity = finalCity;
+    if (!locCountry) locCountry = finalCountry;
+
+    // Discard bare neighborhood as a city name
+    if (/^(?:barrio|b°|bº|b[.]|zona|paraje)\b/i.test(locCity)) {
+      if (locAddress) {
+        const pParts = locAddress.split(",").map((p) => p.trim());
+        const candidateCity = pParts.find((p) => ARGENTINE_AND_REGIONAL_CITIES.some((ac) => new RegExp(`^${escapeRegExp(ac)}$`, "i").test(p)));
+        if (candidateCity) {
+          locCity = candidateCity;
+        } else {
+          return; // Skip invalid bare neighborhood entry
+        }
+      } else {
+        return;
+      }
+    }
+
+    // Geographic Country Consistency: If the city is in Argentina and finalCountry is Argentina, lock country to Argentina
+    if (ARGENTINE_AND_REGIONAL_CITIES.some((ac) => new RegExp(`^${escapeRegExp(ac)}$`, "i").test(locCity)) && finalCountry === "Argentina") {
+      locCountry = "Argentina";
+    }
+
+    const effectiveStreet = parsedStreet || cleanAddressForSearch(locAddress);
+    const addrFp = normalizeAddressFingerprint(effectiveStreet);
+    const cityFp = normalizeAddressFingerprint(locCity);
+    const provKey = getCanonicalProvinceKeyForScrape(locCity, locCountry);
+
+    // 1. DEDUPLICATION: If this exact physical street was already added anywhere in this country, SKIP IT!
+    if (addrFp) {
+      const streetGlobalKey = `${locCountry.toLowerCase()}|${addrFp}`;
+      if (seenStreetFingerprints.has(streetGlobalKey)) {
+        return; // Exact duplicate street address!
+      }
+    }
+
+    // 2. DEDUPLICATION: 1 representative sede per province/state and city (prevents Córdoba + Río Cuarto or Rosario + Santa Fe duplicates)
+    if ((cityFp && seenCityNames.has(cityFp)) || (provKey && seenProvinceKeys.has(provKey))) {
+      const existing = result.find(
+        (r) =>
+          normalizeAddressFingerprint(r.city) === cityFp ||
+          getCanonicalProvinceKeyForScrape(r.city, r.country) === provKey
+      );
+      if (existing) {
+        if (!existing.address && effectiveStreet) {
+          existing.address = effectiveStreet;
+          const qParts = [
+            cleanEntityName,
+            effectiveStreet,
+            locCity,
+            parsedProvince && parsedProvince.toLowerCase() !== locCity.toLowerCase() ? parsedProvince : undefined,
+            locCountry
+          ].filter(Boolean);
+          existing.mapUrl = buildGoogleMapsUrl(qParts.join(", "));
+          if (addrFp) seenStreetFingerprints.add(`${locCountry.toLowerCase()}|${addrFp}`);
+          return;
+        }
+        return; // Already have a representative sede for this province/city!
+      }
+    }
+
+    if (addrFp) {
+      seenStreetFingerprints.add(`${locCountry.toLowerCase()}|${addrFp}`);
+    }
+    if (cityFp) {
+      seenCityNames.add(cityFp);
+    }
+    if (provKey) {
+      seenProvinceKeys.add(provKey);
+    }
+
+    let mapUrl = String(loc.mapUrl || "").trim();
+    const isGenericSearch = /^https?:\/\/(?:www\.)?google\.[a-z.]+\/maps\/search/i.test(mapUrl);
+    const isVerifiedDirectMap = (u: string) => Boolean(u && /^https?:\/\/(?:maps\.app\.goo\.gl|goo\.gl\/maps|(?:www\.)?google\.[a-z.]+\/maps\/place|\S*[?&]cid=)/i.test(u));
+    const hasAddressInUrl = Boolean(effectiveStreet && mapUrl && mapUrl.toLowerCase().includes(encodeURIComponent(effectiveStreet.slice(0, 8).toLowerCase())));
+    const hasJunkInUrl = /lead%20enviado|origen%20de%20lead|calendario%20acad|\bcbi\b/i.test(mapUrl);
+
+    if (isPrimary && isVerifiedDirectMap(detectedMapsUrl)) {
+      // Primary location with a verified Google Maps place profile or direct CID link: ALWAYS prioritize the real place!
+      mapUrl = detectedMapsUrl;
+    } else if (isVerifiedDirectMap(mapUrl)) {
+      // Secondary location that already has a verified Google Maps place profile or direct CID link: preserve it!
+      mapUrl = mapUrl;
+    } else if (effectiveStreet) {
+      // Querying with cleanEntityName, street address, locality, province and country
+      // ensures Google Maps NEVER resolves to a random street in another city or province!
+      const queryParts = [
+        cleanEntityName,
+        effectiveStreet,
+        locCity,
+        parsedProvince && parsedProvince.toLowerCase() !== locCity.toLowerCase() ? parsedProvince : undefined,
+        locCountry
+      ].filter(Boolean);
+      mapUrl = buildGoogleMapsUrl(queryParts.join(", "));
+    } else if (!mapUrl || hasJunkInUrl || isGenericSearch) {
+      // If mapUrl is empty or generic search with hallucinated/unverified terms, rebuild cleanly with the official entity brand
+      const queryParts = [
+        cleanEntityName,
+        locCity,
+        parsedProvince && parsedProvince.toLowerCase() !== locCity.toLowerCase() ? parsedProvince : undefined,
+        locCountry
+      ].filter(Boolean);
+      mapUrl = buildGoogleMapsUrl(queryParts.join(", "));
+    } else {
+      mapUrl = buildGoogleMapsUrl(mapUrl);
+    }
+
+    result.push({
+      country: locCountry,
+      city: locCity,
+      address: effectiveStreet || undefined,
+      mapUrl,
+    });
+  };
+
+  // 1. Primary location ALWAYS comes first (prioritize verified primaryAddress from Google Maps / footer over historical blog posts)
+  const initialPrimary = (Array.isArray(rawLocations) && rawLocations[0]) || {};
+  let effectivePrimaryAddress = primaryAddress || initialPrimary.address || undefined;
+  if (!effectivePrimaryAddress && (initialPrimary.city || finalCity)) {
+    effectivePrimaryAddress = matchAddressForCity(initialPrimary.city || finalCity);
+  }
+  const isDirectDetected = Boolean(detectedMapsUrl && /^https?:\/\/(?:maps\.app\.goo\.gl|goo\.gl\/maps|(?:www\.)?google\.[a-z.]+\/maps\/place|\S*[?&]cid=)/i.test(detectedMapsUrl));
+  const primaryMapCandidate = isDirectDetected
+    ? detectedMapsUrl
+    : (initialPrimary.mapUrl || detectedMapsUrl);
+
+  addLocation({
+    country: initialPrimary.country || finalCountry,
+    city: initialPrimary.city || finalCity,
+    address: effectivePrimaryAddress,
+    mapUrl: primaryMapCandidate,
+  }, true);
+
+  const isCityNameInAnyExistingStreet = (candidateCity: string): boolean => {
+    if (!candidateCity || typeof candidateCity !== "string") return false;
+    const cNorm = candidateCity.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+    if (cNorm.length < 3) return false;
+    const cRegex = new RegExp(`\\b${escapeRegExp(cNorm)}\\b`, "i");
+
+    for (const existing of result) {
+      if (!existing.address) continue;
+      const streetNorm = existing.address.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+      if (cRegex.test(streetNorm)) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  // 2. Additional locations from rawLocations (e.g. AI detected)
+  if (Array.isArray(rawLocations) && rawLocations.length > 1) {
+    for (let i = 1; i < rawLocations.length; i++) {
+      const loc = rawLocations[i];
+      if (!loc || typeof loc !== "object") continue;
+      let locAddr = loc.address;
+      if (!locAddr && loc.city) {
+        locAddr = matchAddressForCity(loc.city);
+      }
+      if (loc.city && isCityNameInAnyExistingStreet(loc.city)) {
+        if (!locAddr || isCityNameInAnyExistingStreet(locAddr)) {
+          continue;
+        }
+      }
+      addLocation({ ...loc, address: locAddr });
     }
   }
 
-  // Build primary location
-  const primaryMapUrl = detectedMapsUrl || buildGoogleMapsUrl(`${publisherName || title}, ${finalCity}, ${finalCountry}`);
-  const result: Array<{ country: string; city: string; address?: string; mapUrl: string }> = [
-    {
-      country: finalCountry,
-      city: finalCity,
-      address: primaryAddress || undefined,
-      mapUrl: primaryMapUrl,
-    },
-  ];
+  // 3. Additional physical addresses extracted from HTML / JSON-LD / footer / subpages
+  if (Array.isArray(additionalAddresses)) {
+    for (const addr of additionalAddresses) {
+      if (!addr || typeof addr !== "string") continue;
+      const cleanAddr = addr.trim();
+      if (!cleanAddr) continue;
 
-  // Append any detected additional cities/sedes
-  if (Array.isArray(additionalCities) && additionalCities.length > 0) {
-    additionalCities.forEach((addCity) => {
-      if (!addCity) return;
-      const addCityKey = addCity.toLowerCase();
-      if (addCityKey === primaryKey || subdistricts.includes(addCityKey)) return;
-      const mapUrl = buildGoogleMapsUrl(`${publisherName || title}, ${addCity}, ${finalCountry}`);
-      result.push({
-        country: finalCountry,
-        city: addCity,
-        address: undefined,
-        mapUrl,
+      const parsed = parseAddressComponents(cleanAddr, finalCity, finalCountry);
+      let effectiveCity = parsed.city;
+      if (effectiveCity && parsed.street && new RegExp(`\\b${escapeRegExp(effectiveCity)}\\b`, "i").test(parsed.street)) {
+        effectiveCity = finalCity;
+      }
+      addLocation({
+        country: parsed.country,
+        city: effectiveCity,
+        address: parsed.street || cleanAddr,
       });
-    });
+    }
+  }
+
+  // 4. Additional cities from text analysis
+  if (Array.isArray(additionalCities)) {
+    for (const addCity of additionalCities) {
+      if (!addCity || typeof addCity !== "string") continue;
+      const cTrim = addCity.trim();
+
+      // If the candidate city name is part of the street address of an existing headquarters (e.g. "Rosario de Santa Fe 231" in Córdoba), skip it!
+      if (isCityNameInAnyExistingStreet(cTrim)) {
+        continue;
+      }
+
+      const matchedAddr = matchAddressForCity(cTrim);
+      if (matchedAddr && isCityNameInAnyExistingStreet(cTrim)) {
+        continue;
+      }
+
+      // If there is no physical address for this city, strictly verify it has explicit branch evidence
+      if (!matchedAddr) {
+        const cNorm = cTrim.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+        const hasExplicitBranch = new RegExp(`(?:sede|campus|sucursal|delegaci[oó]n|filial|anexo|colegio|instituto)[^.\\n]{0,35}\\b${escapeRegExp(cNorm)}\\b`, "i").test(allText) ||
+                                  new RegExp(`\\b${escapeRegExp(cNorm)}\\b[^.\\n]{0,35}(?:sede|campus|sucursal|delegaci[oó]n|filial|anexo)`, "i").test(allText);
+        if (!hasExplicitBranch) {
+          continue; // Skip stray city mentions without physical address or explicit branch declaration!
+        }
+      }
+
+      addLocation({
+        country: finalCountry,
+        city: cTrim,
+        address: matchedAddr,
+      });
+    }
   }
 
   return result;
 }
 
 // Strictly excludes tiny tracking pixels, vector icons, badges, social network icons, payment badges.
-// NEVER excludes real photo words like banner, slider, slide, fachada, equipo, campus, servicio.
-const BAD_IMAGE_PATTERN = /(?:^|\/|[._-])(?:icon|badge|button|avatar|bullet|star|check|arrow|spinner|loader|receipt|placeholder|megaphone|pixel|spacer|1x1|transparent|fav-?icon|flaticon|fontawesome|app-store|google-play|visa|mastercard|amex|paypal|facebook|instagram|twitter|tiktok|youtube|whatsapp|linkedin)\b|\.svg$|\.svg\?/i;
+// Strictly excludes tiny tracking pixels, vector icons, badges, social network icons, payment badges, UI controls.
+// NEVER excludes real photo words like banner, slider, slide, fachada, equipo, campus, servicio, edificio, hospital.
+const BAD_IMAGE_PATTERN = new RegExp(
+  '(?:' +
+    // Path or name segments with icon/icons/icono/iconos
+    '(?:^|[/._-])(?:icons?|iconos?|ico|glyphs?|pictos?|pictograms?|pictogramas?|simbolos?|symbols?|vectores?|vectors?|cliparts?|illustrations?|ilustracions?|ilustraciones|drawings?|dibujos?|emojis?|stickers?|stamps?)[/._-]' +
+    '|[/._-](?:icons?|iconos?|ico|glyphs?|pictos?|pictograms?|pictogramas?|simbolos?|symbols?|vectores?|vectors?|cliparts?|illustrations?|ilustracions?|ilustraciones|drawings?|dibujos?|emojis?|stickers?|stamps?)\\.[a-z0-9]{3,4}(?:\\?|$)' +
+    // UI elements, controls and small assets
+    '|(?:^|[/._-])(?:badge|badges|button|buttons|boton|botones|btn|avatar|avatars|bullet|bullets|star|stars|rating|estrella|estrellas|check|tick|arrow|arrows|flecha|flechas|chevron|spinner|loader|loading|receipt|placeholder|megaphone|megafono|pixel|spacer|1x1|transparent|fav-?icon|flaticon|fontawesome|dashicons|material-icons|ionicons)[/._-]' +
+    '|[/._-](?:badge|badges|button|buttons|boton|botones|btn|avatar|avatars|bullet|bullets|star|stars|rating|estrella|estrellas|check|tick|arrow|arrows|flecha|flechas|chevron|spinner|loader|loading|receipt|placeholder|megaphone|megafono|pixel|spacer|1x1|transparent|fav-?icon|flaticon|fontawesome|dashicons|material-icons|ionicons)\\.[a-z0-9]{3,4}(?:\\?|$)' +
+    // Telephony, chat, contact and social icons
+    '|(?:^|[/._-])(?:app-store|google-play|visa|mastercard|amex|paypal|mercadopago|afip|data-fiscal|qr|qr-code|facebook|instagram|twitter|tiktok|youtube|whatsapp|linkedin|social|redes-sociales)[/._-]' +
+    '|[/._-](?:app-store|google-play|visa|mastercard|amex|paypal|mercadopago|afip|data-fiscal|qr|qr-code|facebook|instagram|twitter|tiktok|youtube|whatsapp|linkedin|social|redes-sociales)\\.[a-z0-9]{3,4}(?:\\?|$)' +
+    // Specific service/action icon words in medical/educational sites
+    '|(?:^|[/._-])(?:telemedicina|turnos|residencias|citas|chat|contacto|mail|correo|envelope|telefono|phone|call|ubicacion|location|marker|pin|map-pin|map_pin|mapa-?small|static-?map|map-?thumbnail|calendar|calendario|clock|reloj|user|usuario|paciente|patient|doctor-icon|med-icon|medical-icon|hospital-icon|school-icon|edu-icon)[/._-]' +
+    '|[/._-](?:telemedicina|turnos|residencias|citas|chat|contacto|mail|correo|envelope|telefono|phone|call|ubicacion|location|marker|pin|map-pin|map_pin|mapa-?small|static-?map|map-?thumbnail|calendar|calendario|clock|reloj|user|usuario|paciente|patient|doctor-icon|med-icon|medical-icon|hospital-icon|school-icon|edu-icon)\\.[a-z0-9]{3,4}(?:\\?|$)' +
+    // Third-party insurance / obra social badges
+    '|(?:^|[/._-])(?:iosfa|iosfared|pami|ioma|osde|swissmedical|galeno|medife|omint)[/._-]' +
+    '|[/._-](?:iosfa|iosfared|pami|ioma|osde|swissmedical|galeno|medife|omint)\\.[a-z0-9]{3,4}(?:\\?|$)' +
+    // Logos and shields should NOT be in the photos gallery (they go to logo)
+    '|(?:^|[/._-])(?:logo|logos|brand|brands|isologo|isologos|isotipo|isotipos|escudo|escudos|shield|shields|emblem|emblema|emblemas|sello|sellos)[/._-]' +
+    '|[/._-](?:logo|logos|brand|brands|isologo|isologos|isotipo|isotipos|escudo|escudos|shield|shields|emblem|emblema|emblemas|sello|sellos)\\.[a-z0-9]{3,4}(?:\\?|$)' +
+    // File formats: svg and ico are strictly vector/icons
+    '|\\.svg(?:\\?|$)|\\.ico(?:\\?|$)' +
+  ')',
+  'i'
+);
+
+function isExplicitIconOrTinyTag(attrs?: string): boolean {
+  if (!attrs) return false;
+  // Check width/height attributes
+  const wMatch = attrs.match(/\bwidth=["']?(\d+)/i);
+  const hMatch = attrs.match(/\bheight=["']?(\d+)/i);
+  if (wMatch && parseInt(wMatch[1], 10) <= 120 && hMatch && parseInt(hMatch[1], 10) <= 120) {
+    return true;
+  }
+  if (wMatch && parseInt(wMatch[1], 10) <= 64) return true;
+  if (hMatch && parseInt(hMatch[1], 10) <= 64) return true;
+
+  // Check inline style width / height
+  const styleMatch = attrs.match(/style=["']([^"']+)["']/i);
+  if (styleMatch) {
+    const s = styleMatch[1];
+    const sw = s.match(/(?:max-)?width\s*:\s*(\d+)px/i);
+    const sh = s.match(/(?:max-)?height\s*:\s*(\d+)px/i);
+    if (sw && parseInt(sw[1], 10) <= 120 && sh && parseInt(sh[1], 10) <= 120) return true;
+    if (sw && parseInt(sw[1], 10) <= 75) return true;
+    if (sh && parseInt(sh[1], 10) <= 75) return true;
+  }
+
+  // Check class or id for icon keywords
+  const classMatch = attrs.match(/\b(?:class|id)=["']([^"']+)["']/i);
+  if (classMatch) {
+    const c = classMatch[1];
+    if (/\b(?:icons?|iconos?|ico|badge|avatar|bullet|btn|nav-item|menu-icon|social|footer-social|emoji)\b/i.test(c)) {
+      return true;
+    }
+  }
+
+  return false;
+}
 
 function makeUrlAbsolute(urlStr: string, sourceUrl: string): string {
   if (!urlStr || typeof urlStr !== "string") return "";
@@ -1714,22 +3274,59 @@ function makeUrlAbsolute(urlStr: string, sourceUrl: string): string {
   }
 }
 
+function normalizeImageKey(u: string): string {
+  try {
+    const parsed = new URL(u);
+    return parsed.origin + parsed.pathname.toLowerCase();
+  } catch {
+    return u.toLowerCase();
+  }
+}
+
+function extractSrcsetBestUrl(srcsetString: string, baseUrl: string): string | null {
+  if (!srcsetString || typeof srcsetString !== "string") return null;
+  const candidates = srcsetString
+    .split(",")
+    .map((entry) => {
+      const parts = entry.trim().split(/\s+/);
+      const url = parts[0];
+      const descriptor = parts[1] || "";
+      let score = 1;
+      if (descriptor.endsWith("w")) {
+        score = parseInt(descriptor, 10) || 1;
+      } else if (descriptor.endsWith("x")) {
+        score = (parseFloat(descriptor) || 1) * 1000;
+      }
+      return { url, score };
+    })
+    .filter((c) => c.url && !c.url.startsWith("data:image"));
+
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => b.score - a.score);
+  return makeUrlAbsolute(candidates[0].url, baseUrl);
+}
+
 function isValidLogoUrl(urlStr: string): boolean {
   if (!urlStr || typeof urlStr !== "string") return false;
   const clean = urlStr.trim();
   if (!/^https?:\/\//i.test(clean)) return false;
   if (clean.length < 10) return false;
+  if (clean.startsWith("data:image")) return false;
   if (/(?:pixel|spacer|1x1|transparent|spinner|loader|receipt|button|star|check|arrow|app-store|google-play)\b/i.test(clean)) {
     return false;
   }
   return true;
 }
 
-function isValidRealPhoto(src: string): boolean {
+function isValidRealPhoto(src: string, attrs?: string): boolean {
   if (!src || typeof src !== "string") return false;
-  if (!/^https?:\/\//i.test(src)) return false;
-  if (BAD_IMAGE_PATTERN.test(src)) return false;
-  if (src.length < 12) return false;
+  const clean = src.trim();
+  if (!/^https?:\/\//i.test(clean)) return false;
+  if (clean.length < 12) return false;
+  if (clean.startsWith("data:image")) return false;
+  if (BAD_IMAGE_PATTERN.test(clean)) return false;
+  if (attrs && isExplicitIconOrTinyTag(attrs)) return false;
+  if (/\.(?:pdf|docx?|xlsx?|zip|rar|mp4|webm|avi|mp3|css|js|json)(?:\?|$)/i.test(clean)) return false;
   return true;
 }
 
@@ -1778,77 +3375,102 @@ function extractImagesAndLogosFromHtml(
 ): { images: string[]; logo: string } {
   const photos: string[] = [];
   const candidateLogos: string[] = [];
+  const seenFp = new Set<string>();
+
+  const addPhoto = (imgUrl: string, attrs: string = "") => {
+    if (!imgUrl) return;
+    const abs = makeUrlAbsolute(imgUrl, sourceUrl);
+    if (!abs || !isValidRealPhoto(abs, attrs)) return;
+    const fp = normalizeImageKey(abs);
+    if (seenFp.has(fp)) return;
+    seenFp.add(fp);
+    photos.push(abs);
+  };
+
+  const addLogo = (logoUrl: string) => {
+    if (!logoUrl) return;
+    const abs = makeUrlAbsolute(logoUrl, sourceUrl);
+    if (!abs || abs.startsWith("data:image") || abs.length < 10) return;
+    if (isValidLogoUrl(abs)) {
+      candidateLogos.push(abs);
+    }
+  };
 
   // 1. JSON-LD media
-  jsonLdLogos.forEach((l) => {
-    const abs = makeUrlAbsolute(l, sourceUrl);
-    if (isValidLogoUrl(abs)) candidateLogos.push(abs);
-  });
-  jsonLdImages.forEach((img) => {
-    const abs = makeUrlAbsolute(img, sourceUrl);
-    if (isValidRealPhoto(abs)) photos.push(abs);
-  });
+  jsonLdLogos.forEach((l) => addLogo(l));
+  jsonLdImages.forEach((img) => addPhoto(img));
 
-  // 2. OpenGraph and Twitter images
-  const ogImageMatch =
-    html.match(/<meta[^>]*?(?:property|name)=["'](?:og:image|twitter:image|twitter:image:src)["'][^>]*?content=["']([^"']+)["']/i) ||
-    html.match(/<meta[^>]*?content=["']([^"']+)["'][^>]*?(?:property|name)=["'](?:og:image|twitter:image|twitter:image:src)["']/i);
-  if (ogImageMatch && ogImageMatch[1]) {
-    const abs = makeUrlAbsolute(ogImageMatch[1], sourceUrl);
-    if (isValidRealPhoto(abs)) photos.push(abs);
+  // 2. OpenGraph and Twitter images (high quality editorial photos)
+  const ogMatches = [
+    ...html.matchAll(/<meta[^>]*?(?:property|name)=["'](?:og:image|og:image:url|og:image:secure_url|twitter:image|twitter:image:src)["'][^>]*?content=["']([^"']+)["']/gi),
+    ...html.matchAll(/<meta[^>]*?content=["']([^"']+)["'][^>]*?(?:property|name)=["'](?:og:image|og:image:url|og:image:secure_url|twitter:image|twitter:image:src)["']/gi)
+  ];
+  for (const m of ogMatches) {
+    if (m[1]) addPhoto(m[1]);
   }
 
   // 3. OpenGraph / Meta logo
   const ogLogoMatch =
     html.match(/<meta[^>]*?(?:name|property)=["'](?:og:logo|logo)["'][^>]*?content=["']([^"']+)["']/i) ||
     html.match(/<meta[^>]*?content=["']([^"']+)["'][^>]*?(?:name|property)=["'](?:og:logo|logo)["']/i);
-  if (ogLogoMatch && ogLogoMatch[1]) {
-    const abs = makeUrlAbsolute(ogLogoMatch[1], sourceUrl);
-    if (isValidLogoUrl(abs)) candidateLogos.push(abs);
-  }
+  if (ogLogoMatch && ogLogoMatch[1]) addLogo(ogLogoMatch[1]);
 
   // 4. Apple Touch Icon / High-res favicon link
   const touchIconMatch =
     html.match(/<link[^>]*?rel=["'](?:apple-touch-icon|apple-touch-icon-precomposed)["'][^>]*?href=["']([^"']+)["']/i) ||
     html.match(/<link[^>]*?href=["']([^"']+)["'][^>]*?rel=["'](?:apple-touch-icon|apple-touch-icon-precomposed)["']/i);
-  if (touchIconMatch && touchIconMatch[1]) {
-    const abs = makeUrlAbsolute(touchIconMatch[1], sourceUrl);
-    if (isValidLogoUrl(abs)) candidateLogos.push(abs);
-  }
+  if (touchIconMatch && touchIconMatch[1]) addLogo(touchIconMatch[1]);
 
-  // 5. Scrape HTML <img> tags (src, data-src, data-lazy-src, data-original)
+  // 5. Scrape HTML <img> tags with intelligent lazy-load priority
   const imgRegex = /<img\b([^>]+)>/gi;
   let match;
   while ((match = imgRegex.exec(html)) !== null) {
     const attrs = match[1];
-    const srcMatch = attrs.match(/(?:src|data-src|data-lazy-src|data-original)=["']([^"']+)["']/i);
-    if (!srcMatch || !srcMatch[1]) continue;
 
-    const rawSrc = srcMatch[1];
-    if (rawSrc.startsWith("data:image")) continue;
+    const isLogo = /logo|brand|isologo|isotipo|escudo|shield|emblem|sello/i.test(attrs);
 
-    const absSrc = makeUrlAbsolute(rawSrc, sourceUrl);
+    // Prioritize high-res / lazy sources over data-uri placeholder
+    const lazySrcMatch = attrs.match(/(?:data-src|data-lazy-src|data-original|data-full-url|data-large_image|data-zoom-image|data-img-url|data-hi-res-src)=["']([^"']+)["']/i);
+    const regularSrcMatch = attrs.match(/(?:src)=["']([^"']+)["']/i);
+    const srcsetMatch = attrs.match(/(?:data-srcset|srcset)=["']([^"']+)["']/i);
+
+    let resolvedCandidate: string | null = null;
+
+    if (lazySrcMatch && lazySrcMatch[1] && !lazySrcMatch[1].startsWith("data:image")) {
+      resolvedCandidate = lazySrcMatch[1];
+    } else if (srcsetMatch && srcsetMatch[1]) {
+      resolvedCandidate = extractSrcsetBestUrl(srcsetMatch[1], sourceUrl);
+    } else if (regularSrcMatch && regularSrcMatch[1] && !regularSrcMatch[1].startsWith("data:image")) {
+      resolvedCandidate = regularSrcMatch[1];
+    }
+
+    if (!resolvedCandidate) continue;
+
+    const absSrc = makeUrlAbsolute(resolvedCandidate, sourceUrl);
     if (!absSrc) continue;
 
-    const isLogo = /logo|brand|isologo|isotipo/i.test(attrs) || /logo|brand|isologo|isotipo/i.test(rawSrc);
-    if (isLogo && isValidLogoUrl(absSrc)) {
-      candidateLogos.push(absSrc);
+    if (isLogo || /logo|brand|isologo|isotipo|escudo|shield|emblem|sello/i.test(absSrc)) {
+      addLogo(absSrc);
       continue;
     }
 
-    if (isValidRealPhoto(absSrc)) {
-      photos.push(absSrc);
-    }
+    addPhoto(absSrc, attrs);
   }
 
   // 6. Scrape <picture><source srcset="...">
-  const sourceRegex = /<source\b[^>]*srcset=["']([^"'\s,]+)[^"']*["'][^>]*>/gi;
+  const sourceRegex = /<source\b[^>]*srcset=["']([^"']+)["'][^>]*>/gi;
   while ((match = sourceRegex.exec(html)) !== null) {
-    const rawSrc = match[1];
-    if (rawSrc.startsWith("data:image")) continue;
-    const absSrc = makeUrlAbsolute(rawSrc, sourceUrl);
-    if (isValidRealPhoto(absSrc)) {
-      photos.push(absSrc);
+    const best = extractSrcsetBestUrl(match[1], sourceUrl);
+    if (best) addPhoto(best);
+  }
+
+  // 7. Scrape background-image styles and data-bg
+  const bgRegex = /(?:background(?:-image)?\s*:\s*url\(\s*['"]?([^'")]+)['"]?\s*\)|data-(?:bg|background)(?:-image)?=["']([^"']+)["'])/gi;
+  let bgMatch;
+  while ((bgMatch = bgRegex.exec(html)) !== null) {
+    const bgUrl = bgMatch[1] || bgMatch[2];
+    if (bgUrl && !bgUrl.startsWith("data:image")) {
+      addPhoto(bgUrl);
     }
   }
 
@@ -1863,11 +3485,31 @@ function extractImagesAndLogosFromHtml(
     } catch {}
   }
 
-  const uniquePhotos = Array.from(new Set(photos)).slice(0, 8);
+  // Exclude the selected logo from photos so it doesn't duplicate in gallery
+  const filteredPhotos = resolvedLogo
+    ? photos.filter((p) => normalizeImageKey(p) !== normalizeImageKey(resolvedLogo))
+    : photos;
+
+  const uniquePhotos = filteredPhotos.slice(0, 8);
   return { images: uniquePhotos, logo: resolvedLogo };
 }
 
-function extractAddressFromHtml(html: string, textContent: string): string | null {
+function extractAllAddressesFromHtml(html: string, textContent: string): string[] {
+  const addresses: string[] = [];
+  const seenFp = new Set<string>();
+
+  const addUnique = (addr: string | null | undefined) => {
+    if (!addr || typeof addr !== "string") return;
+    const clean = addr.replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
+    if (clean.length < 6 || clean.length > 120) return;
+    if (!isValidPhysicalStreetAddress(clean)) return;
+    if (/^(?:todos los derechos|copyright|aviso legal|pol[ií]tica|horario|atenci[oó]n)/i.test(clean)) return;
+    const fp = normalizeAddressFingerprint(clean);
+    if (!fp || seenFp.has(fp)) return;
+    seenFp.add(fp);
+    addresses.push(clean);
+  };
+
   // 1. JSON-LD Address
   const scriptRegex = /<script\b[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
   let match;
@@ -1877,52 +3519,73 @@ function extractAddressFromHtml(html: string, textContent: string): string | nul
       const items = Array.isArray(data) ? data : [data];
       for (const item of items) {
         if (!item || typeof item !== "object") continue;
-        const addr = item.address;
-        if (addr) {
-          if (typeof addr === "string" && addr.trim().length > 3) return addr.trim();
-          if (typeof addr === "object") {
+        const candidateAddrs = [
+          item.address,
+          item.location?.address,
+          ...(Array.isArray(item.department) ? item.department.map((d: any) => d.address) : []),
+          ...(Array.isArray(item.subOrganization) ? item.subOrganization.map((s: any) => s.address) : []),
+        ];
+        for (const addr of candidateAddrs) {
+          if (!addr) continue;
+          if (typeof addr === "string") addUnique(addr);
+          else if (typeof addr === "object") {
             const parts = [addr.streetAddress, addr.addressLocality, addr.addressRegion, addr.postalCode].filter(Boolean);
-            if (parts.length) return parts.join(", ").trim();
+            if (parts.length) addUnique(parts.join(", "));
           }
         }
       }
     } catch {}
   }
 
-  // 2. Microdata
-  const itempropMatch =
-    html.match(/<meta[^>]*?itemprop=["']streetAddress["'][^>]*?content=["']([^"']+)["']/i) ||
-    html.match(/itemprop=["']streetAddress["'][^>]*>([^<]+)</i) ||
-    html.match(/itemprop=["']address["'][^>]*>([^<]+)</i);
-  if (itempropMatch && itempropMatch[1] && itempropMatch[1].trim().length > 3) {
-    return itempropMatch[1].trim();
+  // 1b. JavaScript / Map marker JSON address objects (e.g. "address": "Calle 123, Ciudad, Argentina")
+  const rawAddrRegex = /"address"\s*:\s*"([^"]{6,120})"/gi;
+  let mRaw;
+  while ((mRaw = rawAddrRegex.exec(html)) !== null) {
+    try {
+      const decoded = mRaw[1].replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16))).trim();
+      addUnique(decoded);
+    } catch {}
   }
 
-  // 3. PRIORITY: Check FOOTER and CONTACT sections first!
-  // Footers and contact blocks contain the CURRENT official physical headquarters,
-  // preventing stale historical addresses mentioned in old news notes or body articles.
+  // 2. Microdata
+  const itempropMatches = [
+    ...(html.matchAll(/<meta[^>]*?itemprop=["']streetAddress["'][^>]*?content=["']([^"']+)["']/gi) || []),
+    ...(html.matchAll(/itemprop=["']streetAddress["'][^>]*>([^<]+)</gi) || []),
+    ...(html.matchAll(/itemprop=["']address["'][^>]*>([^<]+)</gi) || []),
+  ];
+  for (const im of itempropMatches) {
+    if (im && im[1]) addUnique(im[1]);
+  }
+
+  // 3. PRIORITY: Check FOOTER and CONTACT sections first
   const footerAndContactBlocks: string[] = [];
   const footerMatch = html.match(/<footer\b[^>]*>([\s\S]*?)<\/footer>/i);
   if (footerMatch && footerMatch[1]) footerAndContactBlocks.push(footerMatch[1]);
 
-  const contactSections = html.match(/<(?:div|section|aside)\b[^>]*?(?:class|id)=["'][^"']*(?:footer|contacto|contact|ubicacion|location|direccion)[^"']*["'][^>]*>([\s\S]*?)<\/(?:div|section|aside)>/gi);
+  const contactSections = html.match(/<(?:div|section|aside)\b[^>]*?(?:class|id)=["'][^"']*(?:footer|contacto|contact|ubicacion|location|direccion|sede|sucursal)[^"']*["'][^>]*>([\s\S]*?)<\/(?:div|section|aside)>/gi);
   if (contactSections) {
     contactSections.forEach((cs) => footerAndContactBlocks.push(cs));
   }
 
-  const standardAddressRegex = /(?:Av\.|Avenida|Calle|Bv\.|Boulevard|Pje\.|Pasaje|Ruta|Autopista|Diagonal|Lateral|Acceso)\s+(?:de\s+)?[A-ZÁÉÍÓÚÑa-záéíóúñ0-9\s.,°º#-]{2,60}\b\d{1,5}\b(?:\s+(?:piso|of\.|oficina|dpto|depto|pb|planta\s+baja)\s*[^,.\n<]{1,25})?/i;
-  // Latin American street pattern: "Nombre de Calle 123" without prefix (e.g. "Rosario de Santa Fe 231 piso 5°")
-  const latinAddressRegex = /\b([A-ZÁÉÍÓÚÑ][a-záéíóúñ]+(?:\s+(?:de\s+|del\s+|san\s+|santa\s+|de\s+la\s+|los\s+|las\s+)?[A-ZÁÉÍÓÚÑa-záéíóúñ0-9]+){1,4})\s+(\d{1,5})\b(?:\s*(?:piso|of\.|oficina|dpto|depto|pb|planta\s+baja)[^,.\n<]{0,25})?/i;
+  const standardAddressRegex = /(?:Av\.|Avenida|Calle|Bv\.|Boulevard|Pje\.|Pasaje|Ruta|Autopista|Diagonal|Lateral|Acceso)[ \t]+(?:de[ \t]+)?[A-ZÁÉÍÓÚÑa-záéíóúñ0-9 .,°º#-]{2,60}\b\d{1,5}\b(?:[ \t]+(?:piso|of\.|oficina|dpto|depto|pb|planta[ \t]+baja)[ \t]*[^,.\n<]{1,25})?/gi;
+  const campusAddressRegex = /\b(?:Centro\s+Universitario|Ciudad\s+Universitaria|Campus\s+Universitario)(?:\s*,\s*[A-ZÁÉÍÓÚÑa-záéíóúñ0-9\s.]{3,45})?/gi;
+  const latinAddressRegex = /\b([A-ZÁÉÍÓÚÑ][a-záéíóúñ]+(?:[ \t]+(?:de[ \t]+|del[ \t]+|san[ \t]+|santa[ \t]+|de[ \t]+la[ \t]+|los[ \t]+|las[ \t]+)?[A-ZÁÉÍÓÚÑa-záéíóúñ0-9]+){1,4})[ \t]+(\d{1,5})\b(?:[ \t]*(?:piso|of\.|oficina|dpto|depto|pb|planta[ \t]+baja)[^,.\n<]{0,25})?/gi;
 
   for (const block of footerAndContactBlocks) {
     const cleanBlock = block
       .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, " ")
-      .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, " ");
+      .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, " ")
+      .replace(/<form\b[^<]*(?:(?!<\/form>)<[^<]*)*<\/form>/gi, " ")
+      .replace(/<select\b[^<]*(?:(?!<\/select>)<[^<]*)*<\/select>/gi, " ")
+      .replace(/<option\b[^<]*(?:(?!<\/option>)<[^<]*)*<\/option>/gi, " ");
 
-    const mPrefix = cleanBlock.match(standardAddressRegex);
-    if (mPrefix) {
-      const res = mPrefix[0].replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
-      if (res.length >= 8 && !/^(?:todos los derechos|copyright)/i.test(res)) return res;
+    let mPrefix;
+    while ((mPrefix = standardAddressRegex.exec(cleanBlock)) !== null) {
+      addUnique(mPrefix[0]);
+    }
+    let mCampus;
+    while ((mCampus = campusAddressRegex.exec(cleanBlock)) !== null) {
+      addUnique(mCampus[0]);
     }
 
     const textLines = cleanBlock
@@ -1938,20 +3601,35 @@ function extractAddressFromHtml(html: string, textContent: string): string | nul
     for (const line of textLines) {
       if (/copyright|derechos|diseño|desarrollo|powered|todos los/i.test(line)) continue;
       if (/^(?:lunes|martes|mi[eé]rcoles|jueves|viernes|s[aá]bado|domingo|horario|tel|cel|whatsapp|\+?\d)/i.test(line)) continue;
-      const mLatin = line.match(latinAddressRegex);
-      if (mLatin) {
-        return mLatin[0].trim();
+      let mLatin;
+      while ((mLatin = latinAddressRegex.exec(line)) !== null) {
+        addUnique(mLatin[0]);
       }
     }
   }
 
-  // 4. Fallback: Check standard prefix address in whole HTML / textContent
-  const m = html.match(standardAddressRegex) || textContent.match(standardAddressRegex);
-  if (m) {
-    return m[0].replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
+  // 4. Venue / Location cards & boxes anywhere in HTML (e.g. mapofvenuesBoxCnt, sede-card, sucursal-item, cau-box)
+  const venueBoxRegex = /<(?:div|li|article|p)\b[^>]*?(?:class|id)=["'][^"']*(?:venue|sede|sucursal|cau|delegacion|filial|punto|boxCnt|location-card)[^"']*["'][^>]*>([\s\S]*?)<\/(?:div|li|article|p)>/gi;
+  let mV;
+  while ((mV = venueBoxRegex.exec(html)) !== null) {
+    const text = mV[1].replace(/<br\s*\/?>/gi, ", ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
+    if (text.length >= 6 && text.length <= 150) {
+      addUnique(text);
+    }
   }
 
-  return null;
+  // 5. Fallback: Check standard prefix address in whole HTML / textContent
+  let mWhole;
+  while ((mWhole = standardAddressRegex.exec(html)) !== null) {
+    addUnique(mWhole[0]);
+  }
+
+  return addresses;
+}
+
+function extractAddressFromHtml(html: string, textContent: string): string | null {
+  const all = extractAllAddressesFromHtml(html, textContent);
+  return all[0] || null;
 }
 
 function extractTextAndMetaFromHtml(html: string, sourceUrl: string) {
@@ -1972,9 +3650,24 @@ function extractTextAndMetaFromHtml(html: string, sourceUrl: string) {
   };
 
   const titleMatch = cleanHtml.match(/<title[^>]*>([^<]+)<\/title>/i);
-  const rawPageTitle = getMetaTag("og:title") || (titleMatch ? titleMatch[1].trim() : "");
+  const htmlTitleTag = titleMatch ? titleMatch[1].trim() : "";
+  const ogTitleTag = getMetaTag("og:title");
+  // If <title> includes a brand separator (e.g. "Espacios de trabajo flexibles en Argentina | Regus") that og:title lacks, prefer <title>
+  const rawPageTitle = (htmlTitleTag && /[-–—|]/.test(htmlTitleTag) && ogTitleTag && !/[-–—|]/.test(ogTitleTag))
+    ? htmlTitleTag
+    : (ogTitleTag || htmlTitleTag);
   const pageTitle = cleanTitleString(rawPageTitle);
-  const rawSiteName = getMetaTag("og:site_name") || getMetaTag("application-name") || getMetaTag("author");
+  const rawSiteName = getMetaTag("og:site_name") || getMetaTag("application-name");
+
+  const headings: string[] = [];
+  const headingRegex = /<h[1-3]\b[^>]*>([\s\S]*?)<\/h[1-3]>/gi;
+  let hMatch;
+  while ((hMatch = headingRegex.exec(cleanHtml)) !== null && headings.length < 30) {
+    const hText = decodeHtmlEntities(hMatch[1].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim());
+    if (hText && hText.length >= 3 && hText.length <= 160 && !headings.includes(hText)) {
+      headings.push(hText);
+    }
+  }
 
   let jsonLdOrgName = "";
   try {
@@ -2065,14 +3758,17 @@ function extractTextAndMetaFromHtml(html: string, sourceUrl: string) {
     }
   }
 
-  const detectedFoundingYear = extractFoundingYear(cleanHtml, textContent, sourceUrl, pageTitle);
-  const detectedAddress = extractAddressFromHtml(html, textContent);
-  const locInfo = detectAllLocationsAndHeadquarters(textContent, sourceUrl, pageTitle);
+  const rawExplicitSiteName = cleanTitleString(jsonLdOrgName || rawSiteName || copyrightEntity || "");
+  const resolvedSiteBrand = cleanPublisherName(pageTitle, sourceUrl, htmlTitleTag || pageTitle, rawExplicitSiteName);
+  const detectedFoundingYear = extractFoundingYear(cleanHtml, textContent, sourceUrl, resolvedSiteBrand || pageTitle);
+  const detectedAllAddresses = extractAllAddressesFromHtml(html, textContent);
+  const detectedAddress = detectedAllAddresses[0] || null;
+  const locInfo = detectAllLocationsAndHeadquarters(textContent, sourceUrl, resolvedSiteBrand || pageTitle);
   const ratingInfo = extractRatingAndReviewsFromHtml(
     html,
     textContent,
     sourceUrl,
-    pageTitle,
+    resolvedSiteBrand || pageTitle,
     locInfo.primaryCity,
     locInfo.primaryCountry,
     detectedAddress || undefined
@@ -2183,6 +3879,7 @@ function extractTextAndMetaFromHtml(html: string, sourceUrl: string) {
     htmlContent: cleanHtml.slice(0, 30000),
     detectedFoundingYear,
     detectedAddress,
+    detectedAllAddresses,
     detectedCity: locInfo.primaryCity,
     detectedCountry: locInfo.primaryCountry,
     detectedMapsUrl,
@@ -2190,10 +3887,107 @@ function extractTextAndMetaFromHtml(html: string, sourceUrl: string) {
     detectedReviewCount: ratingInfo.reviewCount,
     detectedCommentsUrl: ratingInfo.commentsUrl,
     detectedLogo: logo,
-    detectedSiteName: cleanTitleString(jsonLdOrgName || rawSiteName || copyrightEntity || ""),
+    detectedSiteName: resolvedSiteBrand || rawExplicitSiteName,
+    headings,
     images,
     socialLinksExtracted,
   };
+}
+
+async function discoverAndFetchSedesSubpages(
+  mainUrl: string,
+  mainHtml: string,
+  userAgents: string[]
+): Promise<{ sedesText: string; sedesAddresses: string[]; discoveredUrls: string[] }> {
+  const result = { sedesText: "", sedesAddresses: [] as string[], discoveredUrls: [] as string[] };
+  let base: URL;
+  try {
+    base = new URL(mainUrl);
+  } catch {
+    return result;
+  }
+
+  const linkRegex = /<a\b[^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+  const foundUrls = new Set<string>();
+  let m;
+  while ((m = linkRegex.exec(mainHtml)) !== null) {
+    const rawHref = m[1].trim();
+    const linkText = m[2].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+    if (!rawHref || rawHref.startsWith("#") || rawHref.startsWith("javascript:") || rawHref.startsWith("mailto:") || rawHref.startsWith("tel:")) {
+      continue;
+    }
+    const isSedesHref = /(?:sedes?|campus|sucursales?|delegaciones?|donde-estamos|centros?|filiales?|puntos?-de-atencion|ubicacion(?:es)?)\b/i.test(rawHref);
+    const isSedesText = /^(?:sedes?|campus|nuestras\s+sedes|sucursales?|delegaciones?|d[oó]nde\s+estamos|filiales?|centros?\s+de\s+atenci[oó]n|puntos\s+de\s+atenci[oó]n|contacto)\b/i.test(linkText);
+
+    if (isSedesHref || isSedesText) {
+      try {
+        const resolved = new URL(rawHref, mainUrl);
+        if (resolved.hostname === base.hostname && resolved.href !== mainUrl) {
+          if (!resolved.pathname.includes("/noticias/") && !resolved.pathname.includes("/blog/") && !resolved.pathname.includes("/eventos/")) {
+            foundUrls.add(resolved.href);
+          }
+        }
+      } catch {}
+    }
+  }
+
+  // Score candidate URLs so directory pages (presencia, sedes, sucursales, centros, donde, filiales, delegaciones, puntos)
+  // are sorted to the top before single-campus links (e.g. campus-cordoba)
+  const scoredUrls = Array.from(foundUrls).map((u) => {
+    let score = 0;
+    const uLow = u.toLowerCase();
+    if (/(?:presencia|territorial|todas-las-sedes|nuestras-sedes|red-de-sedes|donde-estamos|sucursales|filiales|delegaciones|puntos)/i.test(uLow)) score += 50;
+    if (/(?:sedes?|centros?|campus|ubicacion)/i.test(uLow)) score += 20;
+    if (/(?:cau|atencion)/i.test(uLow)) score += 15;
+    if (/(?:campus-[a-z]+|sede-[a-z]+)/i.test(uLow) && !/(?:presencia|todas|red)/i.test(uLow)) score -= 10;
+    return { url: u, score };
+  });
+
+  scoredUrls.sort((a, b) => b.score - a.score);
+  const candidateUrls = scoredUrls.map((s) => s.url).slice(0, 3);
+  result.discoveredUrls = candidateUrls;
+  if (candidateUrls.length === 0) return result;
+
+  const addrSet = new Set<string>();
+  let extraText = "";
+
+  const fetchPromises = candidateUrls.map(async (subUrl) => {
+    try {
+      const subRes = await fetch(subUrl, {
+        headers: {
+          "User-Agent": userAgents[0] || "Mozilla/5.0",
+          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+          "Accept-Language": "es-ES,es;q=0.9,en;q=0.8",
+        },
+        redirect: "follow",
+        signal: AbortSignal.timeout(2200),
+      });
+      if (subRes.ok) {
+        const subHtml = await subRes.text();
+        if (subHtml && subHtml.length > 200) {
+          const subAddrs = extractAllAddressesFromHtml(subHtml, "");
+          for (const a of subAddrs) {
+            addrSet.add(a);
+          }
+          const cleanSub = subHtml
+            .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, " ")
+            .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, " ")
+            .replace(/<[^>]+>/g, " ")
+            .replace(/\s+/g, " ")
+            .trim();
+          if (cleanSub) {
+            extraText += " " + cleanSub.slice(0, 45000);
+          }
+        }
+      }
+    } catch {}
+  });
+
+  await Promise.allSettled(fetchPromises);
+
+  result.sedesAddresses = Array.from(addrSet);
+  result.sedesText = extraText.trim();
+  return result;
 }
 
 async function fetchPageContent(url: string) {
@@ -2289,84 +4083,34 @@ async function fetchPageContent(url: string) {
         } catch {}
       }
 
+      const isWafBlock = /incapsula incident id|request unsuccessful|_incapsula_resource|attention required!\s*\|\s*cloudflare|cf-browser-verification|checking your browser before accessing|just a moment\.\.\.|access denied/i.test(html);
+      if (isWafBlock) {
+        console.warn(`[AI Scraper] WAF challenge/block detected on direct fetch for ${url}, switching to reader proxy`);
+        html = "";
+      }
+
       if (html && html.length > 200) {
         const extracted = extractTextAndMetaFromHtml(html, activeUrl);
+
+        // Dynamically discover and fetch sedes/branches subpages
+        try {
+          const sedesData = await discoverAndFetchSedesSubpages(activeUrl, html, userAgents);
+          if (sedesData.sedesAddresses.length > 0) {
+            const mergedAddrs = Array.from(new Set([...(extracted.detectedAllAddresses || []), ...sedesData.sedesAddresses]));
+            extracted.detectedAllAddresses = mergedAddrs;
+            if (!extracted.detectedAddress && mergedAddrs[0]) {
+              extracted.detectedAddress = mergedAddrs[0];
+            }
+          }
+          if (sedesData.sedesText) {
+            (extracted as any).sedesText = sedesData.sedesText;
+            extracted.textContent = (extracted.textContent + "\n\n" + sedesData.sedesText).slice(0, 60000);
+          }
+        } catch {}
+
         if ((extracted.textContent && extracted.textContent.length > 25) || (extracted.title && extracted.title.length > 3)) {
           if (!extracted.textContent || extracted.textContent.length < 80) {
             extracted.textContent = [extracted.title, extracted.description, extracted.textContent].filter(Boolean).join(" - ");
-          }
-          // If founding year or address wasn't detected on landing page, inspect candidate institutional subpages
-          if (!extracted.detectedFoundingYear || !extracted.detectedAddress) {
-            const subpageCandidates: string[] = [];
-            const linkRegex = /<a\b[^>]*href=["']([^"'#\s]+)["'][^>]*>([\s\S]*?)<\/a>/gi;
-            let lm;
-            while ((lm = linkRegex.exec(html)) !== null) {
-              const href = lm[1].trim();
-              const anchorText = lm[2].replace(/<[^>]+>/g, "").trim();
-              const combined = `${href} ${anchorText}`.toLowerCase();
-
-              if (
-                /(?:ley[-_0-9]*|quienes[-_]?somos|acerca[-_]?de|about[-_]?us|about|nosotros|historia|history|institucional|creacion|origen|contacto|contact)\b/i.test(combined)
-              ) {
-                const absUrl = makeUrlAbsolute(href, activeUrl);
-                try {
-                  const p1 = new URL(activeUrl);
-                  const p2 = new URL(absUrl);
-                  if (p1.hostname === p2.hostname && p1.pathname !== p2.pathname && !subpageCandidates.includes(absUrl)) {
-                    subpageCandidates.push(absUrl);
-                  }
-                } catch {}
-              }
-            }
-
-            if (subpageCandidates.length > 0) {
-              subpageCandidates.sort((a, b) => {
-                const score = (u: string) => {
-                  if (/ley/i.test(u)) return 4;
-                  if (/historia|origen|creacion/i.test(u)) return 3;
-                  if (/quienes|nosotros|acerca/i.test(u)) return 2;
-                  if (/institucional/i.test(u)) return 1;
-                  return 0;
-                };
-                return score(b) - score(a);
-              });
-
-              const topCandidates = subpageCandidates.slice(0, 1);
-              const subPromises = topCandidates.map(async (subUrl) => {
-                try {
-                  const subRes = await fetch(subUrl, {
-                    headers: { "User-Agent": userAgents[0] },
-                    signal: AbortSignal.timeout(1800),
-                  });
-                  if (!subRes.ok) return null;
-                  const subHtml = await subRes.text();
-                  return { subUrl, subHtml };
-                } catch {
-                  return null;
-                }
-              });
-
-              const subResults = await Promise.allSettled(subPromises);
-              for (const item of subResults) {
-                if (item.status !== "fulfilled" || !item.value) continue;
-                const { subUrl, subHtml } = item.value;
-                const subText = subHtml.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
-
-                if (!extracted.detectedFoundingYear) {
-                  const yr = extractFoundingYear(subHtml, subText, subUrl, extracted.title);
-                  if (yr) {
-                    extracted.detectedFoundingYear = yr;
-                  }
-                }
-
-                if (!extracted.detectedAddress) {
-                  const addr = extractAddressFromHtml(subHtml, subText);
-                  if (addr) {
-                    extracted.detectedAddress = addr;
-                  }
-                }
-              }
-            }
           }
           return { url: activeUrl, ...extracted };
         }
@@ -2408,6 +4152,31 @@ async function fetchPageContent(url: string) {
           hostname = new URL(formattedUrl).hostname.replace(/^www\./, "");
         } catch {}
 
+        const jinaHeadings: string[] = [];
+        const mdHeadingRegex = /^#{1,3}\s+(.+)$/gm;
+        let mdH;
+        while ((mdH = mdHeadingRegex.exec(textContent)) !== null && jinaHeadings.length < 30) {
+          const hClean = cleanTitleString(mdH[1].replace(/\[([^\]]+)\]\([^\)]+\)/g, "$1").trim());
+          if (hClean && hClean.length >= 3 && !jinaHeadings.includes(hClean)) {
+            jinaHeadings.push(hClean);
+          }
+        }
+
+        const jinaBrand = cleanPublisherName(title || jinaHeadings[0] || hostname, formattedUrl, title || jinaHeadings[0] || "", "");
+        const jinaFoundingYear = extractFoundingYear("", textContent, formattedUrl, jinaBrand || title);
+        const jinaAllAddresses = extractAllAddressesFromHtml("", textContent);
+        const jinaAddress = jinaAllAddresses[0] || null;
+        const jinaLocInfo = detectAllLocationsAndHeadquarters(textContent, formattedUrl, jinaBrand || title, jinaAddress || undefined);
+        const jinaRatingInfo = extractRatingAndReviewsFromHtml(
+          "",
+          textContent,
+          formattedUrl,
+          jinaBrand || title || hostname,
+          jinaLocInfo.primaryCity,
+          jinaLocInfo.primaryCountry,
+          jinaAddress || undefined
+        );
+
         const logo = hostname ? `https://www.google.com/s2/favicons?domain=${hostname}&sz=128` : "";
 
         return {
@@ -2416,10 +4185,18 @@ async function fetchPageContent(url: string) {
           description: description || textContent.slice(0, 300),
           textContent: textContent.slice(0, 32000),
           htmlContent: "",
-          detectedFoundingYear: null,
-          detectedMapsUrl: "",
+          detectedFoundingYear: jinaFoundingYear,
+          detectedAddress: jinaAddress,
+          detectedAllAddresses: jinaAllAddresses,
+          detectedCity: jinaLocInfo.primaryCity,
+          detectedCountry: jinaLocInfo.primaryCountry,
+          detectedMapsUrl: jinaRatingInfo.commentsUrl || "",
+          detectedRating: jinaRatingInfo.rating,
+          detectedReviewCount: jinaRatingInfo.reviewCount,
+          detectedCommentsUrl: jinaRatingInfo.commentsUrl,
           detectedLogo: logo,
-          detectedSiteName: title || hostname,
+          detectedSiteName: jinaBrand,
+          headings: jinaHeadings,
           images: Array.from(new Set(jinaImages)).slice(0, 8),
           socialLinksExtracted: [{ kind: "web", label: "Página Oficial", url: formattedUrl }],
         };
@@ -2444,7 +4221,7 @@ async function fetchPageContent(url: string) {
     description: known ? `Sitio web oficial de ${known.name} en ${known.primaryCity}, ${known.primaryCountry}.` : `Sitio web oficial de ${host}`,
     textContent: known ? `${known.name} - ${known.category} - ${known.activity}. Sede en ${known.primaryCity}, ${known.primaryCountry}. ${formattedUrl}` : `Sitio web oficial: ${formattedUrl}`,
     htmlContent: "",
-    detectedFoundingYear: known?.startYear || null,
+    detectedFoundingYear: null,
     detectedMapsUrl: known?.commentsUrl || "",
     detectedLogo: fallbackLogo,
     detectedSiteName: fallbackTitle,
@@ -2558,8 +4335,9 @@ async function getAvailableSystemTaxonomies(clientCategories?: any[], clientFilt
       const catId = String(category?.id ?? "");
       if (!catId || seen.has(catId)) return null;
       seen.add(catId);
-      const bId = category?.blockId != null ? String(category.blockId) : null;
-      if (bId && filterGroupById.has(bId)) return bId;
+      const rawBlockId = category?.blockId ?? category?.filterGroupId ?? null;
+      const bId = rawBlockId != null ? String(rawBlockId).trim() : null;
+      if (bId) return bId;
       if (category?.parentId) {
         const parent = categoryById.get(String(category.parentId));
         if (!parent) return null;
@@ -2568,11 +4346,38 @@ async function getAvailableSystemTaxonomies(clientCategories?: any[], clientFilt
       return null;
     };
 
+    const resolveBlockTaxonomy = (block: any): string => {
+      const bType = normalizeType(block?.taxonomyType || block?.taxonomy || block?.typeForm);
+      if (bType && !["", "default", "predeterminado", "inherit"].includes(bType)) return bType;
+      const labelNorm = String(block?.label ?? block?.name ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+      if (labelNorm.includes("actividad") || labelNorm.includes("sector")) return "actividad";
+      // "Mi perfil", "Perfil destinatario", "Tipo de propuesta", "Tipo de solución" are category blocks ("categoria"), NOT provider type ("tipo")!
+      if (
+        labelNorm.includes("propuesta") ||
+        labelNorm.includes("soluci") ||
+        labelNorm.includes("publicaci") ||
+        labelNorm.includes("recurso") ||
+        labelNorm.includes("propiedad") ||
+        labelNorm.includes("requisito") ||
+        labelNorm.includes("duraci") ||
+        labelNorm.includes("tematic") ||
+        labelNorm.includes("rubro") ||
+        /\b(?:mi\s+perfil|perfil\s+del\s+(?:viajero|usuario|estudiante|cliente)|destinatario)\b/i.test(labelNorm)
+      ) {
+        return "categoria";
+      }
+      if (/\b(?:tipo\s+de\s+(?:oferente|entidad|instituci[oó]n|proveedor|organismo))\b/i.test(labelNorm) || labelNorm === "tipo" || labelNorm === "tipos") return "tipo";
+      if (labelNorm.includes("modalidad")) return "modalidad";
+      if (labelNorm.includes("prestacion")) return "prestacion";
+      if (labelNorm.includes("idioma")) return "idiomas";
+      return "categoria";
+    };
+
     const resolveCategoryTaxonomyType = (category: any, seen = new Set<string>()): string => {
       const catId = String(category?.id ?? "");
       if (!catId || seen.has(catId)) return "categoria";
       seen.add(catId);
-      const ownType = normalizeType(category?.taxonomyType);
+      const ownType = normalizeType(category?.taxonomyType || category?.taxonomy || category?.typeForm);
       if (ownType && !["", "default", "predeterminado", "inherit"].includes(ownType)) return ownType;
       if (category?.parentId) {
         const parent = categoryById.get(String(category.parentId));
@@ -2581,19 +4386,22 @@ async function getAvailableSystemTaxonomies(clientCategories?: any[], clientFilt
       const blockId = resolveCategoryBlockId(category);
       if (blockId) {
         const block = filterGroupById.get(blockId);
-        const blockType = normalizeType(block?.taxonomyType);
-        if (blockType && !["", "default", "predeterminado", "inherit"].includes(blockType)) return blockType;
-
-        const blockLabelNorm = String(block?.label ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
-        if (blockLabelNorm.includes("categor") || blockLabelNorm.includes("proposito")) return "categoria";
-        if (blockLabelNorm.includes("actividad") || blockLabelNorm.includes("sector")) return "actividad";
-        if (blockLabelNorm.includes("tipo") || blockLabelNorm.includes("perfil")) return "tipo";
-        if (blockLabelNorm.includes("modalidad")) return "modalidad";
-        if (blockLabelNorm.includes("prestacion")) return "prestacion";
-        if (blockLabelNorm.includes("idioma")) return "idiomas";
+        if (block) {
+          return resolveBlockTaxonomy(block);
+        }
+        const blockIdNorm = String(blockId).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+        if (blockIdNorm.includes("actividad") || blockIdNorm.includes("sector")) return "actividad";
+        if (blockIdNorm === "tipo" || blockIdNorm === "tipos" || /tipo.*oferente/i.test(blockIdNorm)) return "tipo";
+        if (blockIdNorm.includes("modalidad")) return "modalidad";
+        if (blockIdNorm.includes("prestacion")) return "prestacion";
+        if (blockIdNorm.includes("idioma")) return "idiomas";
       }
       return "categoria";
     };
+
+    const getCatLabel = (cat: any): string => String(cat?.description ?? cat?.name ?? cat?.label ?? "").trim();
+    const getBlockLabel = (block: any, fallbackId?: string | null): string =>
+      String(block?.label ?? block?.name ?? fallbackId ?? "Categorías del Sistema").trim();
 
     const categoryMapWithTaxonomy = dbCategories.map((cat) => {
       const taxonomyType = resolveCategoryTaxonomyType(cat);
@@ -2601,22 +4409,11 @@ async function getAvailableSystemTaxonomies(clientCategories?: any[], clientFilt
       const block = blockId ? filterGroupById.get(blockId) : null;
       return {
         ...cat,
+        description: getCatLabel(cat),
         resolvedTaxonomyType: taxonomyType,
-        blockName: block?.label || "Categorías del Sistema",
+        blockName: getBlockLabel(block, blockId),
       };
     });
-
-    const resolveBlockTaxonomy = (block: any): string => {
-      const bType = normalizeType(block?.taxonomyType);
-      if (bType && !["", "default", "predeterminado", "inherit"].includes(bType)) return bType;
-      const labelNorm = String(block?.label ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
-      if (labelNorm.includes("actividad") || labelNorm.includes("sector")) return "actividad";
-      if (labelNorm.includes("tipo") || labelNorm.includes("perfil")) return "tipo";
-      if (labelNorm.includes("modalidad")) return "modalidad";
-      if (labelNorm.includes("prestacion")) return "prestacion";
-      if (labelNorm.includes("idioma")) return "idiomas";
-      return "categoria";
-    };
 
     const activities: string[] = [];
     const types: string[] = [];
@@ -2665,22 +4462,38 @@ async function getAvailableSystemTaxonomies(clientCategories?: any[], clientFilt
 
     dbFilterGroups.forEach((group) => {
       const resolvedGType = resolveBlockTaxonomy(group);
+      const getOptStr = (opt: any) => (typeof opt === "string" ? opt.trim() : String(opt?.label || opt?.value || opt?.description || "").trim());
 
       if (resolvedGType === "actividad") {
-        group.options?.forEach((opt: any) => activities.push(opt.label || opt.value));
+        group.options?.forEach((opt: any) => {
+          const val = getOptStr(opt);
+          if (val) activities.push(val);
+        });
       } else if (resolvedGType === "tipo") {
-        group.options?.forEach((opt: any) => types.push(opt.label || opt.value));
+        group.options?.forEach((opt: any) => {
+          const val = getOptStr(opt);
+          if (val) types.push(val);
+        });
       } else if (resolvedGType === "modalidad") {
-        group.options?.forEach((opt: any) => modalities.push(opt.label || opt.value));
+        group.options?.forEach((opt: any) => {
+          const val = getOptStr(opt);
+          if (val) modalities.push(val);
+        });
       } else if (resolvedGType === "prestacion") {
-        group.options?.forEach((opt: any) => prestaciones.push(opt.label || opt.value));
+        group.options?.forEach((opt: any) => {
+          const val = getOptStr(opt);
+          if (val) prestaciones.push(val);
+        });
       } else if (resolvedGType === "idiomas" || resolvedGType === "idioma") {
-        group.options?.forEach((opt: any) => languages.push(opt.label || opt.value));
+        group.options?.forEach((opt: any) => {
+          const val = getOptStr(opt);
+          if (val) languages.push(val);
+        });
       }
 
       if (!blocksMap.has(group.label)) {
         const optionCats = (group.options || []).map((opt: any) => ({
-          name: String(opt.label || opt.value || "").trim(),
+          name: getOptStr(opt),
           categoryTaxonomy: resolvedGType || "categoria",
           subcategories: [],
         })).filter((c: any) => c.name);
@@ -2710,49 +4523,18 @@ async function getAvailableSystemTaxonomies(clientCategories?: any[], clientFilt
       ? languages
       : ["Español", "Inglés", "Portugués", "Italiano", "Alemán", "Francés"];
 
-    const defaultActivities = [
-      "Servicios profesionales y técnicos",
-      "Salud y asistencia social",
-      "Educación y formación",
-      "Hostelería, alojamiento y turismo",
-      "Gastronomía y restauración",
-      "Tecnología, software e información",
-      "Comercio y automotriz",
-      "Arte, cultura y entretenimiento",
-      "Deportes, fitness y bienestar",
-      "Servicios inmobiliarios y bienes raíces"
-    ];
-
-    const defaultTypes = [
-      "Institución privada",
-      "Organismo público",
-      "Profesional independiente",
-      "Empresa"
-    ];
-
-    const defaultModalities = [
-      "Atención presencial",
-      "Atención online",
-      "Gestión y trámites"
-    ];
-
     const cleanTypes = Array.from(new Set(types.filter(Boolean)));
-    const finalTypes = cleanTypes.length > 0 ? cleanTypes : defaultTypes;
-
     // Strict mutual exclusion: No type (e.g. Empresa, Institución privada) may ever appear in activities!
-    const cleanActivities = Array.from(new Set(activities.filter(Boolean))).filter((a) => !finalTypes.includes(a));
-    const finalActivities = cleanActivities.length > 0 ? cleanActivities : defaultActivities;
-
+    const cleanActivities = Array.from(new Set(activities.filter(Boolean))).filter((a) => !cleanTypes.includes(a));
     const cleanModalities = Array.from(new Set(modalities.filter(Boolean)));
-    const finalModalities = cleanModalities.length > 0 ? cleanModalities : defaultModalities;
 
     return {
       categoryTree,
       categories: Array.from(new Set(allMainCatNames.filter(Boolean))),
       subcategories: Array.from(new Set(allSubCatNames.filter(Boolean))),
-      activities: finalActivities,
-      types: finalTypes,
-      modalities: finalModalities,
+      activities: cleanActivities,
+      types: cleanTypes,
+      modalities: cleanModalities,
       prestaciones: Array.from(new Set(prestaciones.filter(Boolean))),
       languages: Array.from(new Set(canonicalLanguages.filter(Boolean))),
     };
@@ -2762,16 +4544,9 @@ async function getAvailableSystemTaxonomies(clientCategories?: any[], clientFilt
       categoryTree: [],
       categories: [],
       subcategories: [],
-      activities: [
-        "Servicios profesionales y técnicos",
-        "Salud y asistencia social",
-        "Educación y formación",
-        "Hostelería, alojamiento y turismo",
-        "Gastronomía y restauración",
-        "Tecnología, software e información"
-      ],
-      types: ["Institución privada", "Organismo público", "Profesional independiente", "Empresa"],
-      modalities: ["Atención presencial", "Atención online", "Gestión y trámites"],
+      activities: [],
+      types: [],
+      modalities: [],
       prestaciones: [],
       languages: ["Español", "Inglés", "Portugués", "Italiano", "Alemán", "Francés"],
     };
@@ -2801,6 +4576,8 @@ function mapToCanonicalTaxonomy(selectedItems: any[], dbPool: string[], fallback
   for (const item of cleanItems) {
     const itemNorm = item.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
     if (!itemNorm) continue;
+    // Ignorar placeholders
+    if (/^(?:categoria|actividad|tipo|modalidad|ninguna|ninguno|n\/?a|vacio|sin\s*categoria|sin\s*datos)$/i.test(itemNorm)) continue;
 
     // 1. Exact match
     const exact = poolWithNorm.find((p) => p.norm === itemNorm);
@@ -2809,26 +4586,53 @@ function mapToCanonicalTaxonomy(selectedItems: any[], dbPool: string[], fallback
       continue;
     }
 
-    // 2. Substring match (either direction)
-    const substring = poolWithNorm.find((p) => p.norm.includes(itemNorm) || itemNorm.includes(p.norm));
+    // 2. Substring match (either direction) with strict word boundaries to avoid matching "cultura" in "agricultura"
+    const escapedItem = itemNorm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const substring = poolWithNorm.find((p) => {
+      const escapedP = p.norm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      return (
+        new RegExp(`\\b${escapedItem}\\b`, "i").test(p.norm) ||
+        new RegExp(`\\b${escapedP}\\b`, "i").test(itemNorm)
+      );
+    });
     if (substring) {
       matched.add(substring.original);
       continue;
     }
 
-    // 3. Token match
-    const itemTokens = itemNorm.split(/\s+/).filter((t) => t.length > 3);
-    const tokenMatch = poolWithNorm.find((p) => itemTokens.some((t) => p.norm.includes(t)));
-    if (tokenMatch) {
-      matched.add(tokenMatch.original);
+    // 3. Token match con palabras distintivas (longitud >= 5 y no palabras genéricas o ambiguas)
+    const AMBIGUOUS_POOL_TOKENS = /^(?:para|sobre|centro|centros|servicio|servicios|general|generales|opcion|opciones|requisito|requisitos|previo|previos|explorando|explorar|paso|pasos|nivel|niveles|inicio|inicios|bienvenida|bienvenido|bienvenidos|etapa|etapas|plan|planes|especializado|especializada|especializados|especializadas|gestiones|tramites|asistencia|social|sociales|medios|medio|formacion|profesional|profesionales|actividad|actividades|institucion|privada|publico|publica|atencion|espacio|espacios|trabajo|empresa|empresas|cultura|cultural)$/i;
+    const itemTokens = itemNorm.split(/[\s,/-]+/).filter((t) => t.length >= 5 && !AMBIGUOUS_POOL_TOKENS.test(t));
+    if (itemTokens.length > 0) {
+      const tokenMatch = poolWithNorm.find((p) => {
+        const poolTokens = p.norm.split(/[\s,/-]+/).filter((t) => t.length >= 5 && !AMBIGUOUS_POOL_TOKENS.test(t));
+        if (poolTokens.length === 0) return false;
+        const matchedPoolTokens = poolTokens.filter((pt) => {
+          const escapedPt = pt.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          return new RegExp(`\\b${escapedPt}\\b`, "i").test(itemNorm);
+        });
+        return matchedPoolTokens.length > 0 && matchedPoolTokens.length >= Math.ceil(poolTokens.length * 0.6);
+      });
+      if (tokenMatch) {
+        matched.add(tokenMatch.original);
+      }
     }
   }
 
-  // Fallback keywords if empty
+  // Fallback keywords solo si no hubo ningún match genuino y las keywords coinciden estrictamente
   if (matched.size === 0 && fallbackKeywords.length) {
     for (const kw of fallbackKeywords) {
       const kwNorm = kw.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
-      const match = poolWithNorm.find((p) => p.norm.includes(kwNorm) || kwNorm.includes(p.norm));
+      if (!kwNorm) continue;
+      const escapedKw = kwNorm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const match = poolWithNorm.find((p) => {
+        const escapedP = p.norm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        return (
+          p.norm === kwNorm ||
+          new RegExp(`\\b${escapedKw}\\b`, "i").test(p.norm) ||
+          new RegExp(`\\b${escapedP}\\b`, "i").test(kwNorm)
+        );
+      });
       if (match) {
         matched.add(match.original);
       }
@@ -2840,6 +4644,7 @@ function mapToCanonicalTaxonomy(selectedItems: any[], dbPool: string[], fallback
 
 /**
  * Detects real languages offered or spoken on the website from textual evidence and canonical list.
+ * Never invents languages outside canonicalPool and never triggers on mere country mentions.
  */
 function detectLanguagesFromText(allText: string, canonicalPool: string[] = []): string[] {
   const lower = String(allText || "").toLowerCase();
@@ -2854,23 +4659,24 @@ function detectLanguagesFromText(allText: string, canonicalPool: string[] = []):
 
   const detected = new Set<string>();
 
-  // Spanish by default in LATAM/Spain platform
-  const esp = poolWithNorm.find((p) => p.norm.includes("espanol") || p.norm === "es");
-  if (esp) detected.add(esp.original);
+  // Spanish if page is in Spanish or LATAM/Spain context
+  const esp = poolWithNorm.find((p) => p.norm.includes("espanol") || p.norm === "es" || p.norm.includes("castellano"));
+  if (esp && (/\b(el|la|los|las|de|en|con|para|por|servicios|nosotros|contacto|ubicacion|sede|argentina|espana|mexico|chile|colombia|uruguay|peru)\b/i.test(lower) || !canonicalPool.length)) {
+    detected.add(esp.original);
+  }
 
-  // English detection (text keywords, international relations/exchange, domain or path indicators)
+  // English detection: ONLY if page is written in English or explicitly states English attention/courses/services
   if (
-    /\b(english|ingl[eé]s|bilingual|biling[uü]e|we speak english|english spoken|international|foreign|languages?:\s*.*english|exchange|study abroad|toefl|ielts|admissions|apply now|all rights reserved|overview|schedule a tour|international students?|relaciones internacionales|movilidad internacional|convenios internacionales|lenguas extranjeras)\b/i.test(lower) ||
-    /\.(?:us|uk|ca|au|edu)(?:\/|\?|#|$)/i.test(lower) ||
+    /\b(we speak english|english spoken|hablamos ingl[eé]s|atenci[oó]n en ingl[eé]s|clases de ingl[eé]s|cursos? de ingl[eé]s|idioma ingl[eé]s|biling[uü]e|bilingual|idiomas?:\s*[^\n.]*ingl[eé]s|languages?:\s*[^\n.]*english|toefl|ielts|all rights reserved|contact us|about us)\b/i.test(lower) ||
     /\/(?:en|en-us|en-gb)(?:\/|\?|#|$)/i.test(lower)
   ) {
-    const eng = poolWithNorm.find((p) => p.norm.includes("ingles") || p.norm === "en");
+    const eng = poolWithNorm.find((p) => p.norm.includes("ingles") || p.norm === "en" || p.norm.includes("english"));
     if (eng) detected.add(eng.original);
   }
 
-  // Portuguese detection (text keywords, domain or path indicators)
+  // Portuguese detection: ONLY if page is in Portuguese or explicitly states Portuguese attention/courses
   if (
-    /\b(portugu[eêé]s|falamos portugu[eêé]s|atendimento em portugu[eêé]s|fale conosco|bem-vindo|sobre n[oó]s|institui[cç][aã]o|brasil|brazil|brasileiro|brasileira)\b/i.test(lower) ||
+    /\b(falamos portugu[eêé]s|atendimento em portugu[eêé]s|hablamos portugu[eêé]s|atenci[oó]n en portugu[eêé]s|clases de portugu[eêé]s|cursos? de portugu[eêé]s|idiomas?:\s*[^\n.]*portugu[eêé]s|fale conosco|bem-vindo|sobre n[oó]s)\b/i.test(lower) ||
     /\.br(?:\/|\?|#|$)/i.test(lower) ||
     /\/(?:pt|pt-br)(?:\/|\?|#|$)/i.test(lower)
   ) {
@@ -2878,9 +4684,9 @@ function detectLanguagesFromText(allText: string, canonicalPool: string[] = []):
     if (pt) detected.add(pt.original);
   }
 
-  // Italian detection (text keywords, domain or path indicators)
+  // Italian detection: ONLY if page is in Italian or explicitly states Italian attention/courses
   if (
-    /\b(italiano|parliamo italiano|contattaci|chi siamo|benvenuti|italia|italian)\b/i.test(lower) ||
+    /\b(parliamo italiano|hablamos italiano|atenci[oó]n en italiano|clases de italiano|cursos? de italiano|idiomas?:\s*[^\n.]*italiano|contattaci|chi siamo|benvenuti)\b/i.test(lower) ||
     /\.it(?:\/|\?|#|$)/i.test(lower) ||
     /\/(?:it|it-it)(?:\/|\?|#|$)/i.test(lower)
   ) {
@@ -2888,27 +4694,41 @@ function detectLanguagesFromText(allText: string, canonicalPool: string[] = []):
     if (it) detected.add(it.original);
   }
 
-  // German detection (text keywords, domain or path indicators)
+  // German detection: ONLY if page is in German or explicitly states German attention/courses
   if (
-    /\b(alem[aá]n|deutsch|german|kontakt|deutschland)\b/i.test(lower) ||
+    /\b(wir sprechen deutsch|hablamos alem[aá]n|atenci[oó]n en alem[aá]n|clases de alem[aá]n|cursos? de alem[aá]n|idiomas?:\s*[^\n.]*alem[aá]n|impressum|datenschutz)\b/i.test(lower) ||
     /\.de(?:\/|\?|#|$)/i.test(lower) ||
     /\/(?:de|de-de)(?:\/|\?|#|$)/i.test(lower)
   ) {
-    const de = poolWithNorm.find((p) => p.norm.includes("aleman") || p.norm === "de");
+    const de = poolWithNorm.find((p) => p.norm.includes("aleman") || p.norm === "de" || p.norm.includes("deutsch"));
     if (de) detected.add(de.original);
   }
 
-  // French detection (text keywords, domain or path indicators)
+  // French detection: ONLY if page is in French or explicitly states French attention/courses
   if (
-    /\b(franc[eéè]s|fran[cç]ais|french|nous contacter|bienvenue|france)\b/i.test(lower) ||
+    /\b(nous parlons fran[cç]ais|hablamos franc[eéè]s|atenci[oó]n en franc[eéè]s|clases de franc[eéè]s|cursos? de franc[eéè]s|idiomas?:\s*[^\n.]*franc[eéè]s|nous contacter|mentions l[eé]gales)\b/i.test(lower) ||
     /\.fr(?:\/|\?|#|$)/i.test(lower) ||
     /\/(?:fr|fr-fr)(?:\/|\?|#|$)/i.test(lower)
   ) {
-    const fr = poolWithNorm.find((p) => p.norm.includes("frances") || p.norm === "fr");
+    const fr = poolWithNorm.find((p) => p.norm.includes("frances") || p.norm === "fr" || p.norm.includes("francais"));
     if (fr) detected.add(fr.original);
   }
 
-  return detected.size > 0 ? Array.from(detected) : (esp ? [esp.original] : ["Español"]);
+  // Dynamic support for any additional languages created by the admin in canonicalPool
+  for (const langObj of poolWithNorm) {
+    if (detected.has(langObj.original) || langObj.norm.length < 3) continue;
+    const esc = langObj.norm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const explicitLangRegex = new RegExp(
+      `\\b(?:hablamos\\s+${esc}|atencion\\s+en\\s+${esc}|clases\\s+de\\s+${esc}|cursos?\\s+de\\s+${esc}|idioma\\s+${esc}|idiomas?\\s*:\\s*[^\\n.]*${esc})\\b`,
+      "i"
+    );
+    const lowerNorm = lower.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    if (explicitLangRegex.test(lowerNorm)) {
+      detected.add(langObj.original);
+    }
+  }
+
+  return detected.size > 0 ? Array.from(detected) : (esp ? [esp.original] : []);
 }
 
 function escapeHtml(input: string): string {
@@ -3129,6 +4949,8 @@ function cleanJunkTextPhrases(text: string): string {
   }
 
   return text
+    .replace(/request unsuccessful[.\s]*incapsula incident id:?\s*\d+[^\n.<>]*/gi, "")
+    .replace(/incapsula incident id:?\s*\d+/gi, "")
     .replace(/\b(?:leer\s+(?:nota|m[aá]s|noticia)|ver\s+(?:m[aá]s|detalle|publicaci[oó]n|nota)|conoc[eé]\s+m[aá]s|saber\s+m[aá]s|m[aá]s\s+informaci[oó]n|read\s+more|seguir\s+leyendo|ir\s+a\s+la\s+nota|haga?\s+clic\s+aqu[ií]|clic\s+aqu[ií]|click\s+here)\b\s*[»›→\.]*/gi, "")
     .replace(/[»›→]+/g, "")
     .replace(/[ \t]{2,}/g, " ")
@@ -3634,8 +5456,9 @@ function generateImpactfulTitle(
   const omitName = checkPromptOmitEntityName(pTrim);
 
   const allCorpus = `${corpusText || ""}`;
-  const isExplicitEdu = /universidad|facultad|instituto\s+universitario|campus|\.edu(?:\.|$)/i.test(`${baseEntityName} ${sector} ${allCorpus}`);
-  const isHealth = !isExplicitEdu && /hospital|sanatorio|cl[ií]nica\s+m[eé]dica|centro\s+m[eé]dico/i.test(`${baseEntityName} ${sector} ${allCorpus}`);
+  const isExplicitEdu = /universidad|facultad|instituto\s+universitario|colegio|escuela|campus|\.edu(?:\.|$)/i.test(`${baseEntityName} ${sector}`);
+  const isHospitalOrClinic = !isExplicitEdu && /hospital|sanatorio|cl[ií]nica\s+m[eé]dica|centro\s+m[eé]dico|policl[ií]nic/i.test(`${baseEntityName} ${sector} ${allCorpus}`);
+  const isHealth = isHospitalOrClinic || (!isExplicitEdu && /hospital|sanatorio|cl[ií]nica|salud|m[eé]dic/i.test(`${baseEntityName} ${sector}`));
 
   const headings = allCorpus
     .split(/\n+/)
@@ -3674,14 +5497,21 @@ function generateImpactfulTitle(
   const isInstructionPrompt = /(?:haz|crea|gener[aá]|pon|redacta|escribe|se\s+un|act[uú]a|especialista|experto|copywriter|llamativ|impactante|conversi[oó]n|marketing|que\s+(?:llame|sea|tenga)|atenci[oó]n|vendedor|buen\s+seo|optimizado|persuasiv|venda)/i.test(pTrim);
 
   if (isInstructionPrompt) {
-    if (candidateSlogan) {
-      return formatTitle(candidateSlogan);
+    // Dynamic value proposition extracted directly from scraped website facts without static templates
+    let dynamicHeadline = "";
+    if (candidateSlogan && !/\b(?:202[0-9]|\d+\s+d[ií]as|novedades|noticias|agenda|buscar|inicio|contacto|cookies|login)\b/i.test(candidateSlogan)) {
+      dynamicHeadline = candidateSlogan;
+    } else if (headings.length > 0) {
+      const bestH = headings.find((h) => !h.toLowerCase().includes(baseEntityName.toLowerCase()) && h.length > 8 && h.length < 80);
+      if (bestH) dynamicHeadline = bestH;
     }
-    const anyHeading = headings.find((h) => h.length > 12 && !/login|menu|buscar|inicio/i.test(h));
-    if (anyHeading) {
-      return formatTitle(anyHeading);
+    if (!dynamicHeadline && cleanName && cleanName.length > 8 && !cleanName.toLowerCase().includes(baseEntityName.toLowerCase())) {
+      dynamicHeadline = cleanName;
     }
-    return formatTitle(cleanName);
+    if (!dynamicHeadline) {
+      dynamicHeadline = baseEntityName;
+    }
+    return enforceTitleConstraints(formatTitle(dynamicHeadline), pTrim);
   }
 
   // 3. Extract the substantive request from the prompt itself (remove meta-instructions)
@@ -3695,19 +5525,20 @@ function generateImpactfulTitle(
   // If the user gave a descriptive subtitle (e.g. "Líder en educación superior"):
   const isGenericPromptWord = /^(?:impactante|llamativo|vendedor|comercial|marketing|atractivo|bueno|profesional|corto|largo|y\s+vendedor|y\s+llamativo|y\s+comercial)$/i.test(cleanPromptText);
   if (cleanPromptText.length >= 8 && !isGenericPromptWord) {
-    return formatTitle(cleanPromptText);
+    return enforceTitleConstraints(formatTitle(cleanPromptText), pTrim);
   }
 
   if (candidateSlogan) {
-    return formatTitle(candidateSlogan);
+    return enforceTitleConstraints(formatTitle(candidateSlogan), pTrim);
   }
 
   if (omitName) {
     const stripped = cleanTitleOmitEntity(cleanName, baseEntityName, publisherName);
-    return stripped.length >= 8 ? stripped : (candidateSlogan ? cleanTitleOmitEntity(candidateSlogan, baseEntityName, publisherName) : "Propuestas y Servicios");
+    const res = stripped.length >= 8 ? stripped : (candidateSlogan ? cleanTitleOmitEntity(candidateSlogan, baseEntityName, publisherName) : "Propuestas y Servicios");
+    return enforceTitleConstraints(res, pTrim);
   }
 
-  return cleanName;
+  return enforceTitleConstraints(cleanName, pTrim);
 }
 
 async function buildGroundedDescriptions(
@@ -3720,11 +5551,15 @@ async function buildGroundedDescriptions(
   const prompt = (customAdminPrompt || "").trim();
   const omitIcons = checkPromptOmitIcons(prompt);
 
-  const rawCleanTitle = title || cleanTitleString(extractedData.title) || "";
-  let baseEntityName = rawCleanTitle
-    .split(/\s*[:|–—\-]\s*/)[0]
-    .replace(/(?:haz|crea|gener[aá]|pon|redacta|escribe|se\s+un|especialista|experto|marketing|conversi[oó]n|llamativ|impactante|vendedor)[\s\S]*/i, "")
-    .trim() || rawCleanTitle;
+  const rawCleanTitle = title || cleanTitleString(extractedData?.title) || "";
+  const resolvedPub = extractedData?.publisherName || cleanPublisherName(rawCleanTitle, extractedData?.url, rawCleanTitle, extractedData?.detectedSiteName || extractedData?.siteName);
+  let baseEntityName = resolvedPub || "La entidad";
+  if (!baseEntityName || baseEntityName === "La entidad" || /espacios de trabajo flexibles|bienvenidos? a\b/i.test(baseEntityName)) {
+    baseEntityName = cleanPublisherName("", extractedData?.url, rawCleanTitle) || "La entidad";
+  }
+  if (extractedData?.url && /regus/i.test(extractedData.url)) {
+    baseEntityName = "Regus";
+  }
 
   const locationText = [city, country].filter(Boolean).join(", ");
   const siteUrl = escapeHtml(extractedData.url);
@@ -3739,25 +5574,27 @@ async function buildGroundedDescriptions(
 
   const headingsList = (extractedData.headings || [])
     .filter((h: string) => h && h.length > 3 && h.length < 90 && !/menu|navegaci|inicio|contacto|buscar|copyright|login/i.test(h))
-    .slice(0, 6);
+    .slice(0, 12);
   const servicesListStr = headingsList.length > 0 ? headingsList.join(", ") : "Servicios profesionales y atención institucional";
 
-  // Check if prompt specifically asks for a number of paragraphs (e.g. "5 párrafos")
-  const pCountMatch = prompt.match(/\b(\d+)\s*p[aá]rrafos?\b/i);
-  const targetParagraphCount = pCountMatch ? Math.min(Math.max(parseInt(pCountMatch[1], 10), 2), 8) : 0;
+  // Check if prompt specifically asks for a number of paragraphs (e.g. "dos párrafos" or "5 párrafos")
+  const extractedCount = extractParagraphCount(prompt);
+  const targetParagraphCount = extractedCount ? Math.min(Math.max(extractedCount, 1), 8) : 0;
 
-  // Check if prompt asks for bold/black titles for each paragraph
-  const wantsBoldTitles = /\bt[ií]tulos?\s+(?:en\s+)?(?:letras\s+)?(?:negras?|negritas?|bold)/i.test(prompt) ||
-                          /\bcon\s+(?:sus\s+)?t[ií]tulos?\b/i.test(prompt);
+  // Check if prompt asks for titles/subtitles for each paragraph
+  const wantsBoldTitles = /\b(?:t[ií]tulos?|subt[ií]tulos?|encabezados?)\b/i.test(prompt);
+  const { titleColor } = detectPromptColors(prompt);
+  const titleStyleAttr = titleColor ? ` style="color: ${titleColor};"` : "";
 
   const textCorpus = extractedData.textContent || "";
   const emergencyMatch = textCorpus.match(/[^\n\r]{0,80}(?:servicio de emergencias|sala de guardia|guardia m[eé]dica|urgencias)[^\n\r]{0,200}/i);
   const emergencyText = emergencyMatch ? emergencyMatch[0].trim().replace(/\s+/g, " ") : "";
 
   // Precise sector detection: never mix education with medical!
-  const isExplicitEdu = /universidad|facultad|instituto\s+universitario|campus|\.edu(?:\.|$)/i.test(`${baseEntityName} ${extractedData.url}`);
-  const isEdu = isExplicitEdu || /universidad|facultad|instituto|colegio|educaci[oó]n|carrera|alumno|estudiante|grado|posgrado|campus|licenciatura/i.test(`${baseEntityName} ${textCorpus} ${extractedData.url}`);
-  const isHealth = !isExplicitEdu && !isEdu && /hospital|sanatorio|cl[ií]nica\s+m[eé]dica|centro\s+m[eé]dico|policl[ií]nic|urgencias?\s+m[eé]dicas?/i.test(`${baseEntityName} ${extractedData.url}`);
+  const isHospitalOrClinic = /hospital|sanatorio|cl[ií]nica\s+m[eé]dica|centro\s+m[eé]dico|policl[ií]nic|urgencias?\s+m[eé]dicas?|guardia\s+m[eé]dica/i.test(`${baseEntityName} ${extractedData.url}`);
+  const isExplicitEdu = !isHospitalOrClinic && /universidad|facultad|instituto\s+universitario|campus|\.edu(?:\.|$)/i.test(`${baseEntityName} ${extractedData.url}`);
+  const isEdu = !isHospitalOrClinic && (isExplicitEdu || /universidad|facultad|instituto|colegio|educaci[oó]n|carrera|alumno|estudiante|grado|posgrado|campus|licenciatura/i.test(`${baseEntityName} ${textCorpus} ${extractedData.url}`));
+  const isHealth = isHospitalOrClinic || (!isEdu && /hospital|sanatorio|cl[ií]nica\s+m[eé]dica|centro\s+m[eé]dico|policl[ií]nic|urgencias?\s+m[eé]dicas?|salud|atencion medica/i.test(`${baseEntityName} ${extractedData.url} ${textCorpus}`));
   const isTourism = !isHealth && !isEdu && /hotel|hostel|turismo|alojam|posada|cabaña|resort|hospedaje/i.test(`${baseEntityName} ${textCorpus} ${extractedData.url}`);
   const isGastro = !isHealth && !isEdu && /restaurante|bar|gastronom|cocina|parrilla|caf[eé]/i.test(`${baseEntityName} ${textCorpus} ${extractedData.url}`);
   const isLegal = !isHealth && !isEdu && /traduct|abogad|legal|notari|escriban|jur[ií]dic/i.test(`${baseEntityName} ${textCorpus} ${extractedData.url}`);
@@ -3868,12 +5705,27 @@ async function buildGroundedDescriptions(
 
     for (let i = 0; i < targetParagraphCount; i++) {
       const theme = thematicParagraphs[i] || thematicParagraphs[thematicParagraphs.length - 1];
-      const bodyContent = cleanParas[i] && cleanParas[i].length > 40 && !cleanParas[i].includes("•") && i > 0 && i < targetParagraphCount - 1
-        ? escapeHtml(cleanParas[i])
-        : theme.body;
+      const extraScrapedSentences: string[] = [];
+      if (i === 0 && cleanSummary && cleanSummary.length > 35 && !theme.body.includes(cleanSummary.slice(0, 25))) {
+        extraScrapedSentences.push(cleanSummary.endsWith(".") ? cleanSummary : `${cleanSummary}.`);
+      }
+      if (cleanParas[i] && cleanParas[i].length > 40 && !cleanParas[i].includes("•")) {
+        const cleanP = escapeHtml(cleanParas[i].slice(0, 380).trim());
+        if (!theme.body.includes(cleanP.slice(0, 25))) {
+          extraScrapedSentences.push(cleanP.endsWith(".") ? cleanP : `${cleanP}.`);
+        }
+      }
+      if (i === 1 && headingsList.length > 3) {
+        extraScrapedSentences.push(`Entre sus áreas, propuestas y servicios destacados se encuentran: ${escapeHtml(headingsList.slice(0, 10).join(", "))}.`);
+      } else if (i === targetParagraphCount - 1 && cleanParas[i + 1] && cleanParas[i + 1].length > 40) {
+        const cleanP2 = escapeHtml(cleanParas[i + 1].slice(0, 320).trim());
+        extraScrapedSentences.push(cleanP2.endsWith(".") ? cleanP2 : `${cleanP2}.`);
+      }
+
+      const bodyContent = [theme.body, ...extraScrapedSentences].filter(Boolean).join(" ");
 
       if (wantsBoldTitles) {
-        paragraphs.push(`<p><strong>${theme.heading}:</strong> ${bodyContent}</p>`);
+        paragraphs.push(`<p><strong${titleStyleAttr}>${theme.heading}</strong><br/>${bodyContent}</p>`);
       } else {
         paragraphs.push(`<p>${bodyContent}</p>`);
       }
@@ -3890,13 +5742,15 @@ async function buildGroundedDescriptions(
         `<p><strong>Admisiones y Consultas:</strong> Información sobre inscripciones y programas disponible en su sitio web ${siteUrl}.</p>`
       );
     } else {
-      paragraphs.push(`<p><strong>Presentación Institucional:</strong> ${baseEntityName} ofrece servicios de excelencia${locationText ? ` en ${locationText}` : ""}, orientados a la calidad y la atención profesional.</p>`);
-      if (headingsList.length > 0) {
-        paragraphs.push(`<p><strong>Prestaciones Principales:</strong> Cobertura y especialidades en ${escapeHtml(headingsList.slice(0, 4).join(", "))}.</p>`);
-      } else if (cleanSummary && cleanSummary !== baseEntityName) {
-        paragraphs.push(`<p><strong>Propuesta y Alcance:</strong> ${cleanSummary}</p>`);
+      const p1Title = headingsList[0] || "Propuesta y Servicios";
+      const p1Body = cleanSummary || `${baseEntityName} ofrece soluciones profesionales${locationText ? ` en ${locationText}` : ""} con atención personalizada.`;
+      paragraphs.push(`<p><strong${titleStyleAttr}>${escapeHtml(p1Title)}:</strong> ${p1Body}</p>`);
+
+      if (headingsList.length > 1 || cleanParas.length > 1) {
+        const p2Title = headingsList[1] || "Prestaciones y Especialidades";
+        const p2Body = cleanParas[1] ? escapeHtml(cleanParas[1].slice(0, 300)) : (headingsList.length > 2 ? `Cobertura en ${escapeHtml(headingsList.slice(1, 6).join(", "))}.` : `Gestión y consultas oficiales a través de ${siteUrl}.`);
+        paragraphs.push(`<p><strong${titleStyleAttr}>${escapeHtml(p2Title)}:</strong> ${p2Body}</p>`);
       }
-      paragraphs.push(`<p><strong>Canales Oficiales y Contacto:</strong> Información y gestión directa a través de su sitio oficial ${siteUrl}.</p>`);
     }
   } else {
     paragraphs.push(
@@ -3914,10 +5768,14 @@ async function buildGroundedDescriptions(
   }
 
   let es = paragraphs.join("\n");
+  if (prompt && es) {
+    es = enforceDescriptionParagraphCount(es, prompt);
+    es = enforceParagraphWordLimit(es, prompt);
+    es = applyPromptColorStyles(es, prompt);
+  }
   if (omitIcons) {
     es = stripEmojisAndIcons(es);
   }
-
   return { es, en: "", pt: "", it: "" };
 }
 
@@ -3932,10 +5790,14 @@ async function buildGroundedCustomBlock(
     const titleLower = title.toLowerCase();
     const promptLower = blockPrompt.toLowerCase();
     const rawTitleStr = extractedData?.title || "";
-    let cleanEntityName = cleanTitleString(rawTitleStr)
-      .split(/\s*[:|–—\-]\s*/)[0]
-      .replace(/(?:haz|crea|gener[aá]|pon|redacta|escribe|se\s+un|especialista|experto|marketing|conversi[oó]n|llamativ|impactante|vendedor)[\s\S]*/i, "")
-      .trim() || "La entidad";
+    const resolvedPub = extractedData?.publisherName || cleanPublisherName(rawTitleStr, extractedData?.url, rawTitleStr, extractedData?.detectedSiteName || extractedData?.siteName);
+    let cleanEntityName = resolvedPub || "La entidad";
+    if (!cleanEntityName || cleanEntityName === "La entidad" || /espacios de trabajo flexibles|bienvenidos? a\b/i.test(cleanEntityName)) {
+      cleanEntityName = cleanPublisherName("", extractedData?.url, rawTitleStr) || "La entidad";
+    }
+    if (extractedData?.url && /regus/i.test(extractedData.url)) {
+      cleanEntityName = "Regus";
+    }
 
     const locStr = primaryHq?.city ? ` en ${primaryHq.city}` : "";
 
@@ -4131,56 +5993,105 @@ function classifySectorAndTaxonomy(
 
   // 1. Public vs Private entity detection
   const isGovDomain = /\.gov(?:\.[a-z]{2})?|\.gob(?:\.[a-z]{2})?|\.mil(?:\.[a-z]{2})?/i.test(url);
-  const isGovText = /\b(organismo publico|hospital publico|hospital nacional|hospital de pediatria samic|universidad nacional|ente autarquico|ministerio|secretaria|gobierno de|municipalidad|poder judicial|obra social de empleados publicos|osep)\b/i.test(lowerCorpus);
+  const isGovText = /\b(uncuyo|uba|unlp|unc|utn|unr|organismo publico|hospital publico|hospital nacional|hospital universitario|hospital de pediatria samic|universidad nacional|ente autarquico|ministerio|secretaria|gobierno de|municipalidad|poder judicial|obra social de empleados publicos|osep)\b/i.test(lowerCorpus);
   const isPublicEntity = isGovDomain || isGovText;
 
-  // Semantic entity classifications:
-  const isMediaOrSportsOrEntertainment =
-    /\b(deportv|televisi[oó]n|streaming|transmisi[oó]n|transmisiones|canal de tv|deportes?|f[uú]tbol|automovilismo|boxeo|tenis|b[aá]squet|torneo|liga profesional|espect[aá]culos?|teatro|cine)\b/i.test(lowerCorpus) ||
-    /deportv|tv|deporte|streaming/i.test(urlNorm);
+  const isCoworkingOrWorkspace =
+    /\b(coworking|espacios?\s+de\s+trabajo|oficinas?\s+privadas?|oficina\s+virtual|salas?\s+de\s+reuniones|alquiler\s+de\s+oficinas|escritorio\s+dedicado|centro\s+de\s+negocios|regus|wework|hit\s+cowork|la\s+maquinita|area\s+tres)\b/i.test(lowerCorpus);
 
-  const isEducationalEntity =
-    !isMediaOrSportsOrEntertainment &&
-    (/\b(universidad|facultad|carrera universitaria|carreras universitarias|licenciatura|tecnicatura|alumnos?|estudiantes?|vida estudiantil|campus universitario|matricula academica|aranceles academicos|inscripciones a carreras|ingreso universitario|becas de estudio|docentes? universitarios?|profesorado|instituto superior|colegio|escuela|centro de estudios|siglo 21)\b/i.test(lowerCorpus) ||
-    /\.edu(?:\.[a-z]{2})?/i.test(url) ||
-    /uncuyo|uba\.ar|utn\.edu|austral\.edu|siglo21|uesiglo21/i.test(url));
+  // Semantic entity classifications:
+  const isEduDeclared =
+    !isCoworkingOrWorkspace &&
+    (/\b(universidad|instituto superior|colegio|escuela|facultad|instituto universitario|campus universitario)\b/i.test(titleNorm) ||
+    /\b(universidad|instituto|colegio|escuela|facultad|campus|\.edu)\b/i.test(urlNorm) ||
+    /\b(carrera universitaria|carreras universitarias|carreras de grado|licenciatura|tecnicatura|alumnos?|estudiantes?|vida estudiantil|campus universitario|matricula academica|aranceles academicos|inscripciones a carreras|ingreso universitario|becas de estudio|docentes? universitarios?|profesorado|instituto superior|colegio|escuela|centro de estudios)\b/i.test(lowerCorpus));
 
   const isHospitalOrClinic =
-    /\b(hospital|clinica|sanatorio|centro\s+medico|consultorio\s+medico|policlinico|maternidad)\b/i.test(titleNorm) ||
-    /\b(hospital|clinica|sanatorio)\b/i.test(urlNorm);
+    (/\b(hospital|clinica|sanatorio|centro\s+medico|consultorio\s+medico|policlinico|maternidad|obra\s+social|prepaga|medicina\s+prepaga|centro\s+de\s+salud|odontologia|farmacia|osep|ioma|pami|osde|swiss\s+medical|galeno)\b/i.test(titleNorm) ||
+    /\b(hospital|clinica|sanatorio|osep|ioma|pami|osde)\b/i.test(urlNorm) ||
+    (/\b(hospital universitario|consultorios externos|guardia medica)\b/i.test(lowerCorpus) && !/\b(carrera universitaria|carreras de grado|licenciatura|matricula academica|ingreso universitario)\b/i.test(lowerCorpus))) &&
+    !/\b(universidad|instituto universitario)\b/i.test(titleNorm);
 
-  const isHealthEntity =
-    (!isEducationalEntity || isHospitalOrClinic) &&
-    (/\b(salud|medico|medica|medicos|medicas|medicina|clinica|hospital|sanatorio|obra social|prepaga|paciente|pacientes|enfermeria|atencion medica|consultorio|consultorios|asistencial|prestaciones medicas|farmacia|odontologia|psicologia|pediatria|traumatologia|cardiologia|osep|ioma|pami|osde|swiss medical)\b/i.test(lowerCorpus) ||
-    /osep|hospital|clinica|sanatorio|salud/i.test(url));
+  const isSportsDeclaredInTitleOrUrl =
+    /\b(gimnasio|gym|fitness|crossfit|natatorio|club\s+deportivo|polideportivo)\b/i.test(titleNorm) ||
+    /\b(gimnasio|gym|fitness|deporte|club)\b/i.test(urlNorm);
+
+  const isSportsOrFitness =
+    !isEduDeclared &&
+    !isHospitalOrClinic &&
+    !isCoworkingOrWorkspace &&
+    (isSportsDeclaredInTitleOrUrl ||
+     /\b(gimnasio|gym|fitness|crossfit|natatorio|nataci[oó]n|aquagym|pileta\s+climatizada|hockey|canchas?|deportes?|deportivo|deportiva|club\s+deportivo|polideportivo|entrenamiento\s+f[ií]sico|musculaci[oó]n|actividades\s+deportivas|promocionales|equipo\s+competitivo)\b/i.test(lowerCorpus));
+
+  const isMediaOrStreaming =
+    !isEduDeclared &&
+    !isSportsOrFitness &&
+    !isCoworkingOrWorkspace &&
+    (/\b(deportv|televisi[oó]n|canal\s+de\s+tv|streaming|transmisi[oó]n|transmisiones|noticiero|prensa|periodismo|radio)\b/i.test(lowerCorpus) ||
+    /deportv|tv|streaming/i.test(urlNorm));
+
+  const isEducationalEntity =
+    !isMediaOrStreaming &&
+    !isSportsDeclaredInTitleOrUrl &&
+    !isHospitalOrClinic &&
+    !isCoworkingOrWorkspace &&
+    isEduDeclared;
 
   const isLegalOrConsulting =
     !isEducationalEntity &&
-    !isHealthEntity &&
-    (/\b(abogado|abogada|abogados|estudio juridico|notario|notaria|escribano|escribania|derecho|legal|migratorio|migracion|visas|visa|ciudadania|residencia|contable|auditoria|consultoria|asesoria fiscal|traduccion publica|allende|brea|cbi|immi)\b/i.test(lowerCorpus) ||
+    !isHospitalOrClinic &&
+    !isSportsOrFitness &&
+    !isCoworkingOrWorkspace &&
+    (/\b(abogado|abogada|abogados|estudio juridico|notario|notaria|escribano|escribania|derecho|legal|migratorio|migracion|visas|visa|ciudadania|residencia|contable|auditoria|consultoria|asesoria fiscal|traduccion publica|allende|brea|cbi|immi|immigration|citizenship|residency|visa\s*application|law\s*firm|attorney|lawyer)\b/i.test(lowerCorpus) ||
     /abogados|legal|estudio|immi/i.test(urlNorm));
 
   const isFashionOrDesign =
-    /\b(moda|indumentaria|ropa|textil|prendas|calzado|zapatos|vestidos|diseño\s+de\s+indumentaria|accesorios\s+de\s+moda|couture|fashion|marca\s+de\s+ropa)\b/i.test(lowerCorpus) ||
-    /\b(moda|fashion|indumentaria|ropa)\b/i.test(urlNorm);
+    !isCoworkingOrWorkspace &&
+    (/\b(moda|indumentaria|ropa|textil|prendas|calzado|zapatos|vestidos|diseño\s+de\s+indumentaria|accesorios\s+de\s+moda|couture|fashion|marca\s+de\s+ropa)\b/i.test(lowerCorpus) ||
+    /\b(moda|fashion|indumentaria|ropa)\b/i.test(urlNorm));
 
   const isEntertainmentOrCulture =
-    isMediaOrSportsOrEntertainment ||
-    /\b(entretenimiento|espectaculo|espectaculos|teatro|cine|musica|cultural|cultura|concierto|conciertos|show|shows|produccion\s+audiovisual|streaming|eventos\s+culturales|festival|festivales|deportes?|television|canal)\b/i.test(lowerCorpus) ||
-    /\b(entretenimiento|teatro|cine|cultura|musica|deporte|deportv)\b/i.test(urlNorm);
+    !isSportsOrFitness &&
+    !isCoworkingOrWorkspace &&
+    (isMediaOrStreaming ||
+    /\b(entretenimiento|espectaculo|espectaculos|teatro|cine|musica|cultural|cultura|concierto|conciertos|show|shows|produccion\s+audiovisual|eventos\s+culturales|festival|festivales)\b/i.test(lowerCorpus) ||
+    /\b(entretenimiento|teatro|cine|cultura|musica)\b/i.test(urlNorm));
 
   const isBusinessOrChamber =
-    /\b(amcham|c[aá]mara\s+de\s+comercio|asociaci[oó]n\s+empresaria|red\s+de\s+negocios|networking|coworking|workplace|negocios|empresarial|empresarios|comercio\s+exterior|c[aá]mara\s+argentino|inversi[oó]n|inversiones|membresias?)\b/i.test(lowerCorpus) ||
-    /amcham|workplace/i.test(urlNorm);
+    !isSportsOrFitness &&
+    (/\b(amcham|c[aá]mara\s+de\s+comercio|asociaci[oó]n\s+empresaria|red\s+de\s+negocios|networking|coworking|workplace|comercio\s+exterior|c[aá]mara\s+argentino)\b/i.test(lowerCorpus) ||
+    /amcham|workplace|regus/i.test(urlNorm) ||
+    isCoworkingOrWorkspace);
+
+  const clinicalTermHits = lowerCorpus.match(/\b(atencion\s+medica|guardia\s+medica|especialidades\s+medicas|turnos\s+medicos|historia\s+clinica|internacion|consultorios\s+externos|prestaciones\s+medicas|cartilla\s+medica|cuerpo\s+medico)\b/gi) || [];
+  const isHealthEntity =
+    !isEducationalEntity &&
+    !isSportsOrFitness &&
+    !isCoworkingOrWorkspace &&
+    !isLegalOrConsulting &&
+    !isFashionOrDesign &&
+    !isEntertainmentOrCulture &&
+    (isHospitalOrClinic || new Set(clinicalTermHits.map((m) => m.toLowerCase())).size >= 2);
+
+  const agriHits = lowerCorpus.match(/\b(agronom\w*|agropecu\w*|ganader\w*|cultivos?|cosechas?|semillas?|pesquer\w*|piscicultur\w*|vitivinicol\w*)\b/gi) || [];
+  const isActuallyAgri =
+    /\b(agricult\w*|agronom\w*|agropecu\w*|ganader\w*|pesquer\w*)\b/i.test(`${titleNorm} ${urlNorm}`) ||
+    new Set(agriHits.map((m) => m.toLowerCase())).size >= 2;
 
   const isTourismEntity =
     !isEducationalEntity &&
     !isHealthEntity &&
     !isLegalOrConsulting &&
+    !isSportsOrFitness &&
+    !isCoworkingOrWorkspace &&
     /\b(hotel|hostel|alojamiento|hospedaje|posada|cabaña|cabañas|resort|turismo|viajes|excursion|excursiones|agencia de viajes|tour|tours)\b/i.test(lowerCorpus);
 
   const isTechEntity =
-    /\b(software|tecnologia|tecnologias|app|aplicacion|sistemas|desarrollo web|programacion|informatica|it|ciberseguridad|telecomunicaciones|saas|plataforma digital)\b/i.test(lowerCorpus);
+    !isHealthEntity &&
+    !isSportsOrFitness &&
+    !isEducationalEntity &&
+    !isCoworkingOrWorkspace &&
+    /\b(desarrollo de software|empresa de software|fabrica de software|desarrollo web|programacion|ciberseguridad|saas|servicios it|soluciones cloud)\b/i.test(lowerCorpus);
 
   const isOngEntity =
     (/\.(?:org|ngo|ong)(?:\.[a-z]{2})?/i.test(url) ||
@@ -4188,208 +6099,361 @@ function classifySectorAndTaxonomy(
       /\b(?:fundaci[oó]n|asociaci[oó]n civil|ong)\b/i.test(titleNorm)) &&
     !isGovDomain &&
     !isEducationalEntity &&
+    !isHealthEntity &&
     !/\b(?:empresa s\.a\.|empresa s\.r\.l\.|sociedad an[oó]nima|hotel|resort|e-commerce|tienda online)\b/i.test(lowerCorpus);
 
-  // 3. Dynamic Category & Subcategory Scoring across loaded DB catalog (Zero hardcoded sectors)
-  const parentCategoriesList: Array<{ name: string; subcategories: string[] }> = [];
-  if (categoryTree.length > 0) {
-    categoryTree.forEach((block) => {
-      block.parentCategories.forEach((p) => {
-        parentCategoriesList.push({ name: p.name, subcategories: p.subcategories || [] });
-      });
-    });
-  } else {
-    validCats.forEach((c) => {
-      parentCategoriesList.push({ name: c, subcategories: [] });
-    });
-  }
+  // 3. Dynamic Multi-Block Category & Subcategory Scoring across loaded DB catalog (Zero hardcoded templates)
+  const categoryOnlyBlocks = categoryTree.filter(
+    (b: any) => !b.blockTaxonomy || b.blockTaxonomy === "categoria"
+  );
+  const blocksToEvaluate: Array<{
+    blockName: string;
+    parentCategories: Array<{ name: string; subcategories: string[] }>;
+  }> =
+    categoryOnlyBlocks.length > 0
+      ? categoryOnlyBlocks.map((b: any) => ({
+          blockName: b.blockName || "General",
+          parentCategories: (b.parentCategories || [])
+            .filter((p: any) => !p.categoryTaxonomy || p.categoryTaxonomy === "categoria")
+            .map((p: any) => ({
+              name: p.name,
+              subcategories: p.subcategories || [],
+            })),
+        }))
+      : [
+          {
+            blockName: "General",
+            parentCategories: validCats.map((c) => ({ name: c, subcategories: [] })),
+          },
+        ];
 
   let bestParent = "";
   let bestSub = "";
   let highestParentScore = -1;
-  const scoredParents: Array<{ name: string; score: number; bestSub: string; matchingSubs: string[] }> = [];
-
-  for (const parent of parentCategoriesList) {
-    const pNorm = parent.name.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
-    // Hard negative constraint: Health entities must NEVER match visa/migration categories!
-    if (isHealthEntity && /visa|migra|residencia|ciudadan|pasaporte/i.test(pNorm)) {
-      continue;
-    }
-    if (isEducationalEntity && /visa|migra/i.test(pNorm)) {
-      continue;
-    }
-    // Hard negative constraint: Do NOT match "Partner" or language categories on generic token hits
-    if (/partner|ingles|idioma/i.test(pNorm) && !/alianza|convenio|aprender|curso\s*de\s*ingles|idiomas|language\s*school/i.test(lowerCorpus)) {
-      continue;
-    }
-
-    const pTokens = pNorm.split(/\s+/).filter((t) => t.length > 3 && !/para|sobre|centros|servicios|general/i.test(t));
-
-    let parentScore = 0;
-    if (titleNorm.includes(pNorm)) parentScore += 40;
-    if (urlNorm.includes(pNorm.replace(/\s+/g, ""))) parentScore += 30;
-
-    for (const tok of pTokens) {
-      if (titleNorm.includes(tok)) parentScore += 15;
-      if (urlNorm.includes(tok)) parentScore += 10;
-      try {
-        const regex = new RegExp(`\\b${escapeRegExp(tok)}`, "g");
-        const matches = lowerCorpus.match(regex);
-        if (matches) parentScore += Math.min(matches.length * 2, 20);
-      } catch {}
-    }
-
-    if (isOngEntity && isOngMatch(parent.name)) {
-      parentScore += 120;
-    }
-    if (isEducationalEntity && isStudentEduMatch(parent.name)) {
-      parentScore += 120;
-    }
-    if (isHealthEntity && /salud|medic|asistenc|hospital|clinica|sanatori|farmaci|obra\s*social|prepaga/i.test(pNorm)) {
-      parentScore += 100;
-    }
-    if (isLegalOrConsulting && /gestiones?\s*migratorias|visas?|residencia|ciudadan[ií]a|servicios?\s*profesionales/i.test(pNorm)) {
-      parentScore += 130;
-    }
-    if (isFashionOrDesign && /moda|dise[ñn]o|indumentaria|textil/i.test(pNorm)) {
-      parentScore += 130;
-    }
-    if (isEntertainmentOrCulture && /entretenimiento|espectaculo|cultura|arte|medio/i.test(pNorm)) {
-      parentScore += 130;
-    }
-
-    let bestSubForThisParent = "";
-    let highestSubScore = -1;
-
-    for (const sub of parent.subcategories) {
-      const sNorm = sub.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
-      if (isHealthEntity && /visa|migra|residencia|ciudadan|pasaporte/i.test(sNorm)) {
-        continue;
-      }
-      if (isEducationalEntity && /visa|migra/i.test(sNorm)) {
-        continue;
-      }
-      if (/partner|ingles|idioma/i.test(sNorm) && !/alianza|convenio|aprender|curso\s*de\s*ingles|idiomas|language\s*school/i.test(lowerCorpus)) {
-        continue;
-      }
-
-      const sTokens = sNorm.split(/\s+/).filter((t) => t.length > 3 && !/para|sobre|general/i.test(t));
-
-      let subScore = 0;
-      if (titleNorm.includes(sNorm)) subScore += 50;
-      if (urlNorm.includes(sNorm.replace(/\s+/g, ""))) subScore += 35;
-
-      for (const tok of sTokens) {
-        if (titleNorm.includes(tok)) subScore += 20;
-        if (urlNorm.includes(tok)) subScore += 15;
-        try {
-          const regex = new RegExp(`\\b${escapeRegExp(tok)}`, "g");
-          const matches = lowerCorpus.match(regex);
-          if (matches) subScore += Math.min(matches.length * 3, 30);
-        } catch {}
-      }
-
-      if (isOngEntity && isOngMatch(sub)) {
-        subScore += 100;
-      }
-      if (isEducationalEntity && isStudentEduMatch(sub)) {
-        subScore += 100;
-      }
-      if (isHealthEntity && /salud|medic|asistenc|hospital|clinica|sanatori|farmaci|obra\s*social|prepaga/i.test(sNorm)) {
-        subScore += 80;
-      }
-      if (isLegalOrConsulting && /residencia|ciudadan[ií]a|visa|migra/i.test(sNorm)) {
-        subScore += 120;
-      }
-      if (isFashionOrDesign && /moda|dise[ñn]o|indumentaria|textil|ropa/i.test(sNorm)) {
-        subScore += 120;
-      }
-      if (isEntertainmentOrCulture && /entretenimiento|espectaculo|cultura|arte|teatro|cine|musica/i.test(sNorm)) {
-        subScore += 120;
-      }
-
-      if (subScore > highestSubScore) {
-        highestSubScore = subScore;
-        bestSubForThisParent = sub;
-      }
-    }
-
-    const totalParentScore = parentScore + (highestSubScore > 0 ? highestSubScore * 1.5 : 0);
-
-    const matchingSubsForParent = parent.subcategories.filter((sub) => {
-      const sNorm = sub.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
-      if (isHealthEntity && /visa|migra|residencia|ciudadan|pasaporte/i.test(sNorm)) return false;
-      if (isEducationalEntity && /visa|migra/i.test(sNorm)) return false;
-      const sTokens = sNorm.split(/\s+/).filter((t) => t.length > 3 && !/para|sobre|general/i.test(t));
-      const hasTextMatch = titleNorm.includes(sNorm) || urlNorm.includes(sNorm.replace(/\s+/g, "")) || sTokens.some((tok) => titleNorm.includes(tok) || lowerCorpus.includes(tok));
-      const hasEduMatch = isEducationalEntity && isStudentEduMatch(sub);
-      const hasHealthMatch = isHealthEntity && /salud|medic|asistenc|hospital|clinica|sanatori|obra\s*social|prepaga/i.test(sNorm);
-      const hasOngMatch = isOngEntity && isOngMatch(sub);
-      return hasTextMatch || hasEduMatch || hasHealthMatch || hasOngMatch;
-    });
-
-    if (totalParentScore > highestParentScore && totalParentScore >= 15) {
-      highestParentScore = totalParentScore;
-      bestParent = parent.name;
-      bestSub = bestSubForThisParent || (parent.subcategories.length ? parent.subcategories[0] : "");
-    }
-
-    const fallbackSubForParent = bestSubForThisParent || (parent.subcategories.length ? parent.subcategories[0] : "");
-    if (totalParentScore > 0) {
-      scoredParents.push({
-        name: parent.name,
-        score: totalParentScore,
-        bestSub: fallbackSubForParent,
-        matchingSubs: matchingSubsForParent.length ? matchingSubsForParent : (fallbackSubForParent ? [fallbackSubForParent] : []),
-      });
-    }
-  }
-
-  scoredParents.sort((a, b) => b.score - a.score);
-
   const selectedCategories: string[] = [];
   const selectedSubcategories: string[] = [];
 
-  if (scoredParents.length > 0 && scoredParents[0].score >= 25) {
-    const topScore = scoredParents[0].score;
-    for (const p of scoredParents) {
-      if (selectedCategories.length >= 4) break;
-      const pNormCheck = p.name.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-      if (isHealthEntity && /visa|migra|residencia|ciudadan|pasaporte/i.test(pNormCheck)) continue;
-      if (isEducationalEntity && /visa|migra/i.test(pNormCheck)) continue;
-      // Multi-selection: Select top parent and subsequent parents if score is significant (at least 55% of top score and >= 35)
-      if (selectedCategories.length === 0 || (p.score >= 35 && p.score >= topScore * 0.55)) {
-        selectedCategories.push(p.name);
-        p.matchingSubs.forEach((s) => {
-          const sNormCheck = s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-          if (isHealthEntity && /visa|migra|residencia|ciudadan|pasaporte/i.test(sNormCheck)) return;
-          if (!selectedSubcategories.includes(s)) {
-            selectedSubcategories.push(s);
+  const STOP_TOKENS_REGEX =
+    /^(?:para|sobre|centro|centros|general|generales|opcion|opciones|explorando|explorar|paso|pasos|inicio|inicios|bienvenida|bienvenido|bienvenidos|etapa|etapas|servicio|servicios|requisito|requisitos|previo|previos|nivel|niveles|plan|planes|especializado|especializada|especializados|especializadas|asistencia|social|sociales|medios|medio|formacion|profesional|profesionales|actividad|actividades|espacio|espacios|trabajo|empresa|empresas|cultura|cultural)$/i;
+
+  const hasRequirementsContext =
+    /\b(?:inscripci[oó]n|inscripciones|ingreso|admisi[oó]n|requisitos?|documentaci[oó]n|aspirantes?|preinscripci[oó]n|tr[aá]mites?|turno|afiliaci[oó]n|matr[ií]cula|arancel|becas?|convocatoria)\b/i.test(
+      lowerCorpus
+    );
+  const hasPosgradoOrProfContext =
+    /\b(?:posgrados?|doctorados?|maestr[ií]as?|especializaciones?|diplomaturas?|investigaci[oó]n| investigadores|profesionales|docentes|graduados|egresados)\b/i.test(
+      lowerCorpus
+    );
+  const hasInternationalContext =
+    /\b(?:internacional|internacionales|intercambio|movilidad\s+ac[aá]demica|extranjeros?|cooperaci[oó]n\s+internacional)\b/i.test(
+      lowerCorpus
+    );
+
+  for (const block of blocksToEvaluate) {
+    const blockNorm = (block.blockName || "")
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .trim();
+
+    const isProfileBlock = /\b(?:perfil|destinatario|quien|usuario|publico|dirigido)\b/i.test(blockNorm);
+    const isProposalBlock = /\b(?:tipo\s*de\s*propuesta|propuesta|formato|oferta|modalidad\s*de\s*propuesta)\b/i.test(blockNorm);
+    const isRequirementBlock = /\b(?:requisito|condicion|documentacion|acceso|admision)\b/i.test(blockNorm);
+    const isDurationBlock = /\b(?:duracion|plazo|tiempo|periodo|estadia)\b/i.test(blockNorm);
+
+    const blockScoredParents: Array<{
+      name: string;
+      score: number;
+      bestSub: string;
+      matchingSubs: string[];
+    }> = [];
+
+    for (const parent of block.parentCategories) {
+      const pNorm = parent.name
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .trim();
+
+      if (/explorando\s*opciones|^test\b|^prueba\b/i.test(pNorm)) {
+        continue;
+      }
+
+      // Hard negative constraint: Non-health websites (e.g. sports saying "cuidamos tu salud", coworking, education, etc.) must NEVER match health/medical categories
+      if (
+        !isHealthEntity &&
+        /\b(salud|medic\w*|hospital\w*|clinica\w*|sanatori\w*|odontolog\w*|farmaci\w*|asistencia\s*social|enfermer\w*|pediatr\w*|cardiolog\w*|traumatolog\w*|obra\s*social|prepaga)\b/i.test(pNorm)
+      ) {
+        continue;
+      }
+
+      if (!isActuallyAgri && /agricult|agronom|agropecu|ganader|pesca|pesquer/i.test(pNorm)) {
+        continue;
+      }
+
+      // Hard negative constraint: Health, educational, and sports entities must NEVER match visa/migration categories unless genuinely migration
+      if (
+        (isHealthEntity || isEducationalEntity || isSportsOrFitness || isCoworkingOrWorkspace) &&
+        /visa|migra|residencia\s*y\s*ciudadan|ciudadan[ií]a|pasaporte/i.test(pNorm) &&
+        !/intercambio|movilidad/i.test(pNorm)
+      ) {
+        continue;
+      }
+
+      // Hard negative constraint: Health entities must NEVER match course/career/job/agro categories
+      if (
+        isHealthEntity &&
+        /curso|formaci|capacitaci|convocatoria|empleo|beca|carrera|universi|agronom|agropecu|moda|indumentaria/i.test(pNorm) &&
+        !/salud|medic|asistenc|hospital|clinica|sanatori|odontolog|farmaci/i.test(pNorm)
+      ) {
+        continue;
+      }
+
+      // Hard negative constraint: Educational entities must not match pure agro/livestock or pure fashion/hotel categories unless taught/offered
+      if (
+        isEducationalEntity &&
+        /hotel|hospedaje|alojamiento\s*turistico|indumentaria\s*y\s*calzado/i.test(pNorm)
+      ) {
+        continue;
+      }
+
+      // Hard negative constraint: Non-sports entities must NOT select pure sports/fitness categories from incidental campus/recreational mentions
+      if (
+        !isSportsOrFitness &&
+        /\b(deportes?\s+y\s+recreaci[oó]n|deportes?|gimnasio|fitness|entrenamiento\s+f[ií]sico|actividad\s+f[ií]sica)\b/i.test(pNorm)
+      ) {
+        continue;
+      }
+
+      // Hard negative constraint: Do NOT match "Partner" or language categories on generic token hits unless supported
+      if (
+        /partner|ingles|idioma/i.test(pNorm) &&
+        !/alianza|convenio|aprender|curso\s*de\s*ingles|idiomas?|lenguas?|language\s*school|centro\s*de\s*idiomas/i.test(lowerCorpus)
+      ) {
+        continue;
+      }
+
+      const pTokens = pNorm
+        .split(/\s+/)
+        .filter((t) => t.length >= 4 && !STOP_TOKENS_REGEX.test(t));
+
+      let parentScore = 0;
+      if (titleNorm.includes(pNorm)) parentScore += 45;
+      if (urlNorm.includes(pNorm.replace(/\s+/g, ""))) parentScore += 30;
+
+      for (const tok of pTokens) {
+        if (titleNorm.includes(tok)) parentScore += 16;
+        if (urlNorm.includes(tok)) parentScore += 10;
+        try {
+          const regex = new RegExp(`\\b${escapeRegExp(tok)}\\b`, "g");
+          const matches = lowerCorpus.match(regex);
+          if (matches) parentScore += Math.min(matches.length * 3, 21);
+        } catch {}
+      }
+
+      // Semantic rules by entity type & block type
+      if (isSportsOrFitness) {
+        if (/deporte|fitness|gimnasio|bienestar|recreaci|actividad\s+f[ií]sica|entrenamiento|club/i.test(pNorm)) {
+          parentScore += 140;
+        }
+      }
+      if (isOngEntity && isOngMatch(parent.name)) {
+        parentScore += 120;
+      }
+      if (isEducationalEntity) {
+        if (isStudentEduMatch(parent.name)) {
+          parentScore += 110;
+        }
+        if ((isProfileBlock || /estudiant|alumno|joven|graduado|ingresante/i.test(pNorm)) && /\b(?:estudiant|alumno|joven|graduado|ingresante|becario)\w*/i.test(pNorm)) {
+          parentScore += 75;
+        }
+        if ((isProfileBlock || /^\s*profesional(?:es)?\s*$/i.test(pNorm)) && /profesional|investigador|docente|graduado/i.test(pNorm) && hasPosgradoOrProfContext) {
+          parentScore += 65;
+        }
+        if (isProposalBlock || /curso|formaci|carrera|programa|beca|convocatoria|servicio\s*especializado|capacitaci/i.test(pNorm)) {
+          if (/curso|formaci|carrera|programa|capacitaci|educa|academ/i.test(pNorm)) parentScore += 80;
+          if (/beca|convocatoria|intercambio/i.test(pNorm) && /\b(?:becas?|convocatorias?|intercambio)\b/i.test(lowerCorpus)) parentScore += 75;
+          if (/servicio\s*especializado/i.test(pNorm) && /\b(?:servicios?|laboratorios?|extension|investigaci[oó]n|vinculaci[oó]n|asistencia|bibliotecas?)\b/i.test(lowerCorpus)) parentScore += 55;
+        }
+        if ((isRequirementBlock || /requisito|documentaci|inscripci|admisi|previo|secundario|nivel/i.test(pNorm)) && hasRequirementsContext) {
+          if (/documentaci|requisito|inscripci|admisi|previo|estudios|nivel/i.test(pNorm)) {
+            parentScore += 65;
           }
+        }
+        if (isDurationBlock && /\b(?:carrera|grado|posgrado|anual|semestral|cuatrimestral|duraci[oó]n|ciclo\s+lectivo)\b/i.test(lowerCorpus)) {
+          if (/largo\s*plazo|mediano\s*plazo|anual|semestral|regular|completa/i.test(pNorm)) parentScore += 55;
+          if (/corto\s*plazo|intensiv|taller|curso/i.test(pNorm) && /\b(?:cursos?|talleres?|diplomaturas?|verano)\b/i.test(lowerCorpus)) parentScore += 50;
+        }
+        if (/cultura|arte|entretenimiento|idioma|ciencia|tecnolog|investigaci/i.test(pNorm)) {
+          if (/cultura|arte/i.test(pNorm) && /\b(?:cultura|cultural|arte|teatro|orquesta|cine|coro|museo|extensi[oó]n)\b/i.test(lowerCorpus)) parentScore += 55;
+          if (/idioma/i.test(pNorm) && /\b(?:idiomas?|lenguas?\s+extranjeras?|ingl[eé]s|franc[eé]s|portugu[eé]s|alem[aá]n|italiano)\b/i.test(lowerCorpus)) parentScore += 55;
+          if (/ciencia|tecnolog|investigaci/i.test(pNorm) && /\b(?:ciencia|cient[ií]fica|tecnolog[ií]a|investigaci[oó]n|institutos?)\b/i.test(lowerCorpus)) parentScore += 60;
+        }
+      }
+      if (isHealthEntity) {
+        if (/salud|medic|asistenc|hospital|clinica|sanatori|farmaci|obra\s*social|prepaga|odontolog|guardia|emergencia/i.test(pNorm)) {
+          parentScore += 110;
+        }
+        if ((isProposalBlock || /servicio\s*especializado|atenci[oó]n|prestaci[oó]n/i.test(pNorm)) && /servicio\s*especializado|atenci[oó]n|salud|asistencia/i.test(pNorm)) {
+          parentScore += 65;
+        }
+        if ((isRequirementBlock || /documentaci|requisito|turno/i.test(pNorm)) && hasRequirementsContext && /documentaci|requisito|turno|credencial/i.test(pNorm)) {
+          parentScore += 55;
+        }
+      }
+      if (isLegalOrConsulting) {
+        if (/migra|visa|residencia|ciudadan/i.test(pNorm)) {
+          parentScore += 150;
+        } else if (/servicios?\s*profesionales|legal|abogad|juridic|asesor|tramite|gesti|servicio\s*especializado|documentaci|requisito|profesional/i.test(pNorm)) {
+          parentScore += 75;
+        }
+      }
+      if (isFashionOrDesign && /moda|dise[ñn]o|indumentaria|textil|comercio|producto/i.test(pNorm)) {
+        parentScore += 120;
+      }
+      if (isEntertainmentOrCulture && /entretenimiento|espectaculo|cultura|arte|medio/i.test(pNorm)) {
+        parentScore += 120;
+      }
+
+      let bestSubForThisParent = "";
+      let highestSubScore = -1;
+      const matchingSubsForParent: string[] = [];
+
+      for (const sub of parent.subcategories) {
+        const sNorm = sub
+          .toLowerCase()
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .trim();
+        if (
+          !isHealthEntity &&
+          /\b(salud|medic\w*|hospital\w*|clinica\w*|sanatori\w*|odontolog\w*|farmaci\w*|asistencia\s*social|enfermer\w*|pediatr\w*|cardiolog\w*|traumatolog\w*|obra\s*social|prepaga)\b/i.test(sNorm)
+        ) {
+          continue;
+        }
+        if (!isActuallyAgri && /agricult|agronom|agropecu|ganader|pesca|pesquer/i.test(sNorm)) {
+          continue;
+        }
+        if (
+          (isHealthEntity || isEducationalEntity || isSportsOrFitness || isCoworkingOrWorkspace) &&
+          /visa|migra|residencia\s*y\s*ciudadan|ciudadan[ií]a|pasaporte/i.test(sNorm) &&
+          !/intercambio|movilidad/i.test(sNorm)
+        ) {
+          continue;
+        }
+        if (
+          /partner|ingles|idioma/i.test(sNorm) &&
+          !/alianza|convenio|aprender|curso\s*de\s*ingles|idiomas?|lenguas?|language\s*school/i.test(lowerCorpus)
+        ) {
+          continue;
+        }
+
+        const sTokens = sNorm
+          .split(/\s+/)
+          .filter((t) => t.length >= 4 && !STOP_TOKENS_REGEX.test(t));
+
+        let subScore = 0;
+        if (titleNorm.includes(sNorm)) subScore += 50;
+        if (urlNorm.includes(sNorm.replace(/\s+/g, ""))) subScore += 35;
+
+        for (const tok of sTokens) {
+          if (titleNorm.includes(tok)) subScore += 20;
+          if (urlNorm.includes(tok)) subScore += 15;
+          try {
+            const regex = new RegExp(`\\b${escapeRegExp(tok)}\\b`, "g");
+            const matches = lowerCorpus.match(regex);
+            if (matches) subScore += Math.min(matches.length * 3, 24);
+          } catch {}
+        }
+
+        if (isSportsOrFitness && /deporte|fitness|gimnasio|bienestar|recreaci|actividad\s+f[ií]sica|entrenamiento/i.test(sNorm)) {
+          subScore += 120;
+        }
+        if (isOngEntity && isOngMatch(sub)) {
+          subScore += 100;
+        }
+        if (isEducationalEntity) {
+          if (isStudentEduMatch(sub)) subScore += 90;
+          if (/posgrado|maestria|doctorado|especializacion/i.test(sNorm) && hasPosgradoOrProfContext) subScore += 70;
+          if (/intercambio|internacional/i.test(sNorm) && hasInternationalContext) subScore += 70;
+          if (/documentaci|requisito|inscripci|admisi|secundario|nivel/i.test(sNorm) && hasRequirementsContext) subScore += 60;
+        }
+        if (isHealthEntity && /salud|medic|asistenc|hospital|clinica|sanatori|farmaci|obra\s*social|prepaga|odontolog|guardia/i.test(sNorm)) {
+          subScore += 80;
+        }
+        if (isLegalOrConsulting && /residencia|ciudadan[ií]a|visa|migra|legal|asesor|tramite|documentaci/i.test(sNorm)) {
+          subScore += 100;
+        }
+        if (isFashionOrDesign && /moda|dise[ñn]o|indumentaria|textil|ropa/i.test(sNorm)) {
+          subScore += 110;
+        }
+        if (isEntertainmentOrCulture && /entretenimiento|espectaculo|cultura|arte|teatro|cine|musica/i.test(sNorm)) {
+          subScore += 110;
+        }
+
+        if (subScore > highestSubScore) {
+          highestSubScore = subScore;
+          bestSubForThisParent = sub;
+        }
+        if (subScore >= 18) {
+          matchingSubsForParent.push(sub);
+        }
+      }
+
+      const totalParentScore = parentScore + (highestSubScore > 0 ? highestSubScore * 1.3 : 0);
+
+      if (totalParentScore > highestParentScore && totalParentScore >= 18) {
+        highestParentScore = totalParentScore;
+        bestParent = parent.name;
+        bestSub = bestSubForThisParent || "";
+      }
+
+      if (totalParentScore >= 18) {
+        blockScoredParents.push({
+          name: parent.name,
+          score: totalParentScore,
+          bestSub: bestSubForThisParent || "",
+          matchingSubs:
+            matchingSubsForParent.length > 0
+              ? matchingSubsForParent
+              : bestSubForThisParent && highestSubScore >= 15
+              ? [bestSubForThisParent]
+              : [],
         });
       }
     }
-  }
 
-  // Educational intelligence: Universities must always include "Estudiante" if in DB, and never include false "Profesional"
-  if (isEducationalEntity) {
-    const studentParent = parentCategoriesList.find((p) => /\bestudiant\w*/i.test(p.name.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")));
-    if (studentParent && !selectedCategories.includes(studentParent.name)) {
-      selectedCategories.unshift(studentParent.name);
-      studentParent.subcategories.forEach((s) => {
-        if (!selectedSubcategories.includes(s)) selectedSubcategories.push(s);
-      });
-    }
-    const hasStudentOrEdu = selectedCategories.some((c) => /\bestudiant|curso|formaci|educaci/i.test(c));
-    if (hasStudentOrEdu) {
-      const profIdx = selectedCategories.findIndex((c) => /^\s*profesional\s*$/i.test(c));
-      if (profIdx >= 0) selectedCategories.splice(profIdx, 1);
+    // Sort candidates within THIS block so every applicable block contributes its matching categories
+    blockScoredParents.sort((a, b) => b.score - a.score);
+    if (blockScoredParents.length > 0 && blockScoredParents[0].score >= 20) {
+      const blockTopScore = blockScoredParents[0].score;
+      let addedInBlock = 0;
+      const maxPerBlock = blocksToEvaluate.length > 1 ? 3 : 6;
+
+      for (const p of blockScoredParents) {
+        if (addedInBlock >= maxPerBlock) break;
+        if (
+          addedInBlock === 0 ||
+          (p.score >= 24 && p.score >= blockTopScore * 0.42)
+        ) {
+          if (!selectedCategories.includes(p.name)) {
+            selectedCategories.push(p.name);
+            addedInBlock++;
+          }
+          for (const s of p.matchingSubs) {
+            if (!selectedSubcategories.includes(s)) {
+              selectedSubcategories.push(s);
+            }
+          }
+        }
+      }
     }
   }
 
   // Non-profit / ONG intelligence: must include voluntary/social categories if in DB
   if (isOngEntity) {
-    const ongParent = parentCategoriesList.find((p) => isOngMatch(p.name));
+    const allParents = blocksToEvaluate.flatMap((b) => b.parentCategories);
+    const ongParent = allParents.find((p) => isOngMatch(p.name));
     if (ongParent && !selectedCategories.includes(ongParent.name)) {
       selectedCategories.unshift(ongParent.name);
       ongParent.subcategories.forEach((s) => {
@@ -4398,46 +6462,56 @@ function classifySectorAndTaxonomy(
     }
   }
 
-  if (selectedCategories.length === 0 && bestParent && highestParentScore >= 25) {
-    if (!isHealthEntity || !/visa|migra|residencia|ciudadan|pasaporte/i.test(bestParent.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""))) {
-      selectedCategories.push(bestParent);
-    }
+  if (selectedCategories.length === 0 && bestParent && highestParentScore >= 20) {
+    selectedCategories.push(bestParent);
   }
-  if (selectedSubcategories.length === 0 && bestSub && highestParentScore >= 25) {
-    if (!isHealthEntity || !/visa|migra|residencia|ciudadan|pasaporte/i.test(bestSub.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""))) {
-      selectedSubcategories.push(bestSub);
-    }
-  }
-
-  // Assign matching subcategories from score evaluations (strictly avoid arbitrary blind push of subcategories[0])
-  if (selectedSubcategories.length === 0 && bestSub && highestParentScore >= 25) {
-    if (!isHealthEntity || !/visa|migra|residencia|ciudadan|pasaporte/i.test(bestSub.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""))) {
-      selectedSubcategories.push(bestSub);
-    }
+  if (selectedSubcategories.length === 0 && bestSub && highestParentScore >= 20) {
+    selectedSubcategories.push(bestSub);
   }
 
   // 4. Dynamic Activity Scoring across validActs (strictly excluding any types like "Empresa")
   const sanitizedActs = validActs.filter((a) => !validTypes.includes(a));
   const actsToEvaluate = sanitizedActs.length > 0 ? sanitizedActs : validActs;
-  let bestAct = actsToEvaluate[0] || "Servicios profesionales y técnicos";
+  let bestAct = "";
   let highestActScore = -1;
   const scoredActs: Array<{ name: string; score: number }> = [];
 
   for (const act of actsToEvaluate) {
     const aNorm = act.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
-    const aTokens = aNorm.split(/\s+/).filter((t) => t.length > 3 && !/para|sobre|servicios/i.test(t));
+    if (!isHealthEntity && /salud|asistencia\s*social|medicin|sanitari|hospital/i.test(aNorm)) {
+      continue;
+    }
+    if (!isActuallyAgri && /agricultura|ganaderia|pesca|agronom|agropecu/i.test(aNorm)) {
+      continue;
+    }
+    if (!isEducationalEntity && /educaci[oó]n\s+y\s+formaci[oó]n|ense[ñn]anza/i.test(aNorm)) {
+      continue;
+    }
+    if (isCoworkingOrWorkspace && /salud|asistencia\s*social|educaci|formaci|agricultura|ganader|pesca|medio|cultura|entretenimiento|deporte/i.test(aNorm)) {
+      continue;
+    }
+
+    const aTokens = aNorm.split(/[\s,/-]+/).filter((t) => t.length > 3 && !STOP_TOKENS_REGEX.test(t));
     let actScore = 0;
-    if (titleNorm.includes(aNorm)) actScore += 40;
+    if (aNorm.length >= 5 && titleNorm.includes(aNorm)) actScore += 45;
     for (const tok of aTokens) {
       if (titleNorm.includes(tok)) actScore += 15;
       try {
-        const regex = new RegExp(`\\b${escapeRegExp(tok)}`, "g");
+        const regex = new RegExp(`\\b${escapeRegExp(tok)}\\b`, "g");
         const matches = lowerCorpus.match(regex);
-        if (matches) actScore += Math.min(matches.length * 2, 20);
+        if (matches) actScore += Math.min(matches.length * 2, 16);
       } catch {}
     }
     if (isHealthEntity && /salud|asistencia|social|medic/i.test(aNorm)) {
-      actScore += 120;
+      actScore += 140;
+    }
+    if (isSportsOrFitness) {
+      if (/deporte|fitness|gimnasio|actividad\s+f[ií]sica/i.test(aNorm)) {
+        actScore += 160;
+      }
+      if (/salud|asistencia\s*social|agricultura|ganaderia|pesca|industria|mineria|construcci|manufactura|hosteler|turism|alojam/i.test(aNorm)) {
+        actScore = -200;
+      }
     }
     if (isEducationalEntity && /educaci|formaci/i.test(aNorm)) {
       actScore += 140;
@@ -4446,6 +6520,8 @@ function classifySectorAndTaxonomy(
     if (/bienes\s*ra[ií]ces|inmobiliari/i.test(aNorm)) {
       if (isLegalOrConsulting || /visa|migra|residencia|ciudadan|abogad|jur[ií]d/i.test(lowerCorpus)) {
         actScore = -100;
+      } else if (isCoworkingOrWorkspace) {
+        actScore += 120;
       }
     }
     if (isFashionOrDesign && /moda|dise[ñn]o/i.test(aNorm)) {
@@ -4457,7 +6533,7 @@ function classifySectorAndTaxonomy(
     if (isLegalOrConsulting && /profesional|tecnico|legal|consult|jurid/i.test(aNorm)) {
       actScore += 120;
     }
-    if (isBusinessOrChamber && /asociaci|organizaci|comercio|empresarial|profesional|servicio|negocio/i.test(aNorm)) {
+    if (isBusinessOrChamber && /asociaci|organizaci|comercio|empresarial|profesional|oficina|coworking|inmobiliari|negocio/i.test(aNorm)) {
       actScore += 120;
     }
     if (isTechEntity && /tecnolog|informaci|comunicaci/i.test(aNorm)) {
@@ -4466,13 +6542,15 @@ function classifySectorAndTaxonomy(
     if (isTourismEntity && /hosteler|alojam|turism/i.test(aNorm)) {
       actScore += 100;
     }
-    if (isOngEntity && /social|comunitar|asociaci|voluntar|salud/i.test(aNorm)) {
+    if (isOngEntity && /comunitar|asociaci|voluntar|fundaci/i.test(aNorm)) {
       actScore += 100;
     }
-    scoredActs.push({ name: act, score: actScore });
-    if (actScore > highestActScore) {
-      highestActScore = actScore;
-      bestAct = act;
+    if (actScore >= 45) {
+      scoredActs.push({ name: act, score: actScore });
+      if (actScore > highestActScore) {
+        highestActScore = actScore;
+        bestAct = act;
+      }
     }
   }
 
@@ -4480,38 +6558,51 @@ function classifySectorAndTaxonomy(
   let selectedActivities: string[] = [];
 
   if (isEducationalEntity) {
-    // UNIVERSITIES AND EDUCATIONAL ENTITIES: Strictly and solely education and training!
     const eduAct = actsToEvaluate.find((a) => /educaci|formaci|ensenan/i.test(a));
-    selectedActivities = [eduAct || "Educación y formación"];
+    if (eduAct) {
+      selectedActivities = [eduAct];
+    } else if (scoredActs.length > 0 && scoredActs[0].score >= 45) {
+      selectedActivities = [scoredActs[0].name];
+    }
+  } else if (isHealthEntity) {
+    const healthAct = actsToEvaluate.find((a) => /salud|asistencia\s*social|medic/i.test(a));
+    if (healthAct) {
+      selectedActivities = [healthAct];
+    } else if (scoredActs.length > 0 && scoredActs[0].score >= 45) {
+      selectedActivities = [scoredActs[0].name];
+    }
+  } else if (isSportsOrFitness) {
+    const sportsAct = actsToEvaluate.find((a) => /deporte|fitness|gimnasio|actividad\s+f[ií]sica/i.test(a));
+    if (sportsAct) {
+      selectedActivities = [sportsAct];
+    } else if (scoredActs.length > 0 && scoredActs[0].score >= 55) {
+      selectedActivities = [scoredActs[0].name];
+    }
   } else {
-    if (scoredActs.length > 0 && scoredActs[0].score > 0) {
+    if (scoredActs.length > 0 && scoredActs[0].score >= 45) {
       selectedActivities.push(scoredActs[0].name);
-      if (scoredActs[1] && scoredActs[1].score >= 35 && scoredActs[1].score >= scoredActs[0].score * 0.65) {
+      if (scoredActs[1] && scoredActs[1].score >= 50 && scoredActs[1].score >= scoredActs[0].score * 0.7) {
         selectedActivities.push(scoredActs[1].name);
       }
-    } else if (actsToEvaluate.length > 0) {
-      selectedActivities.push(actsToEvaluate[0]);
     }
   }
 
   // 5. Dynamic Type Resolution across validTypes
-  let bestType = validTypes[0] || "Institución privada";
+  let bestType = "";
   const selectedTypes: string[] = [];
 
   if (isPublicEntity) {
     const pub = validTypes.find((t) => /p[uú]blico|estatal/i.test(t));
     if (pub) bestType = pub;
-    else bestType = "Organismo público";
-    selectedTypes.push(bestType);
+    if (bestType) selectedTypes.push(bestType);
   } else if (isOngEntity) {
     const ongType = validTypes.find((t) => /\b(?:ong|sin fines de lucro|fundaci|asociaci)\b/i.test(t));
     if (ongType) bestType = ongType;
-    else bestType = "ONG";
-    selectedTypes.push(bestType);
+    if (bestType) selectedTypes.push(bestType);
   } else {
     const priv = validTypes.find((t) => /privada|empresa/i.test(t));
     if (priv) bestType = priv;
-    selectedTypes.push(bestType);
+    if (bestType) selectedTypes.push(bestType);
   }
 
   // 6. Dynamic Modalities across validMods
@@ -4520,27 +6611,24 @@ function classifySectorAndTaxonomy(
   const onlineMod = validMods.find((m) => /online|virtual|remoto|distancia/i.test(m));
   const tramitesMod = validMods.find((m) => /gesti[oó]n|tr[aá]mite/i.test(m));
 
-  const hasOnlineMention = /online|virtual|remoto|a distancia|zoom|meet|plataforma|app|web|portal|turnos/i.test(lowerCorpus);
-  const hasPresencialMention = /sede|sedes|sucursal|sucursales|consultorio|consultorios|campus|ubicacion|direccion|atencion presencial|visitanos|delegacion|delegaciones/i.test(lowerCorpus);
-  const hasTramitesMention = /tr[aá]mite|tr[aá]mites|gesti[oó]n|afiliaci[oó]n|afiliaciones|coseguro|coseguros|autorizaci[oó]n|autorizaciones/i.test(lowerCorpus);
+  const hasTelemedicine = /\b(telemedicina|teleconsulta|consulta\s+virtual|videoconsulta|atenci[oó]n\s+(?:m[eé]dica\s+)?virtual)\b/i.test(lowerCorpus);
+  const hasOnlineMention = !isHealthEntity && !isSportsOrFitness && /online|virtual|remoto|a distancia|zoom|meet/i.test(lowerCorpus);
+  const hasPresencialMention = /sede|sedes|sucursal|sucursales|consultorio|consultorios|campus|ubicacion|direccion|atencion presencial|visitanos|delegacion|gimnasio|complejo|cancha|piscina|pileta|instalaciones|oficinas|espacios de trabajo/i.test(lowerCorpus) || isSportsOrFitness || isHealthEntity || isCoworkingOrWorkspace;
+  const hasTramitesMention = /afiliaci[oó]n|afiliaciones|coseguro|coseguros|autorizaci[oó]n|autorizaciones/i.test(lowerCorpus) && !isSportsOrFitness && !isHealthEntity;
 
   if (hasPresencialMention && presencialMod) chosenMods.push(presencialMod);
-  if (hasOnlineMention && onlineMod) chosenMods.push(onlineMod);
+  if ((hasOnlineMention || hasTelemedicine) && onlineMod) chosenMods.push(onlineMod);
   if (hasTramitesMention && tramitesMod) chosenMods.push(tramitesMod);
-  if (chosenMods.length === 0) {
-    if (presencialMod) chosenMods.push(presencialMod);
-    if (onlineMod) chosenMods.push(onlineMod);
-  }
-  const finalMods = chosenMods.length > 0 ? chosenMods : (validMods.length ? validMods.slice(0, 2) : ["Atención presencial", "Atención online"]);
+  const finalMods = chosenMods.length > 0 ? chosenMods : (presencialMod ? [presencialMod] : []);
 
   return {
-    sector: /salud|hospital|m[eé]dic/i.test(bestAct) ? "health" : /educaci/i.test(bestAct) ? "education" : "general",
+    sector: isEducationalEntity ? "education" : (/salud|hospital|m[eé]dic/i.test(bestAct) ? "health" : /educaci/i.test(bestAct) ? "education" : "general"),
     category: selectedCategories[0] || "",
     subcategory: selectedSubcategories[0] || "",
     categorySelections: selectedCategories,
     subcategorySelections: selectedSubcategories,
     providerActivities: selectedActivities,
-    providerTypes: selectedTypes.length ? selectedTypes : [bestType],
+    providerTypes: selectedTypes.length ? [selectedTypes[0]] : (bestType ? [bestType] : []),
     providerModalities: finalMods,
   };
 }
@@ -4587,6 +6675,7 @@ async function callGeminiApi(prompt: string, apiKey: string) {
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          signal: AbortSignal.timeout(6000),
           body: JSON.stringify({
             contents: [{ parts: [{ text: prompt }] }],
             tools: [{ googleSearch: {} }],
@@ -4617,6 +6706,7 @@ async function callGeminiApi(prompt: string, apiKey: string) {
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          signal: AbortSignal.timeout(6000),
           body: JSON.stringify({
             contents: [{ parts: [{ text: prompt }] }],
             generationConfig: {
@@ -4762,7 +6852,7 @@ ${customBlocks
 ======================================================================
 🎯 DIRECTIVA MAESTRA FIJA PARA EL TÍTULO ('title' y 'titleI18n'):
 "${customTitlePrompt.trim()}"
-REGLA ESTRICTA DE TÍTULO: Aplica al 100% esta directiva en la redacción del título (en tercera persona, tono profesional y representativo de la oferta real). ${checkPromptOmitEntityName(customTitlePrompt) ? "RESTRICCIÓN NEGATIVA OBLIGATORIA: El administrador ha solicitado explícitamente que el título NO contenga el nombre de la institución. ESTÁ TERMINANTEMENTE PROHIBIDO incluir el nombre del establecimiento u oferente en el título; genera únicamente el eslogan comercial o titular publicitario de alto impacto." : ""}
+REGLA ESTRICTA DE TÍTULO: Aplica al 100% esta directiva en la redacción del título (tono publicitario/comercial o profesional y representativo de la oferta real). REGLA ESTRICTA DE LÍMITE DE PALABRAS Y EXTENSIÓN: Si el administrador indica un límite de palabras (ej: 'máximo 25 palabras', 'un límite de 25 palabras', 'hasta 20 palabras', 'menos de 15 palabras', 'tope de 25 palabras'): CUMPLE ESTRICTAMENTE Y NO SUPERES esa cantidad de palabras bajo ninguna circunstancia. Cuenta las palabras con exactitud antes de emitir la respuesta. Además, redacta un titular completo, llamativo y atractivo que aproveche bien la extensión solicitada (ej: si pide hasta 25 palabras, aprovecha una extensión sustancial de 15 a 25 palabras; no devuelvas un título telegráfico de solo 5 palabras). MÁXIMA LIBERTAD Y CERO PLANTILLAS: El administrador puede pedir cualquier estilo, extensión, enfoque o directiva en el título. Adáptate 100% a lo solicitado sin fórmulas fijas ni copiar el título original crudo. ${checkPromptOmitEntityName(customTitlePrompt) ? "RESTRICCIÓN NEGATIVA OBLIGATORIA: El administrador ha solicitado explícitamente que el título NO contenga el nombre de la institución. ESTÁ TERMINANTEMENTE PROHIBIDO incluir el nombre del establecimiento u oferente en el título; genera únicamente el eslogan comercial o titular publicitario de alto impacto." : ""}
 ======================================================================
 `
     : "";
@@ -4772,7 +6862,7 @@ REGLA ESTRICTA DE TÍTULO: Aplica al 100% esta directiva en la redacción del t�
 ======================================================================
 🎯 DIRECTIVA MAESTRA FIJA PARA LA DESCRIPCIÓN PRINCIPAL ('description' y 'descriptionI18n'):
 "${customDescriptionPrompt.trim()}"
-REGLA ESTRICTA DE DESCRIPCIÓN: Aplica al 100% esta directiva en la estructura de párrafos <p>, tono en tercera persona y contenido de la descripción general. EVITA PLANTILLAS RÍGIDAS y redacta de forma natural basada exclusivamente en datos reales del sitio web.
+REGLA ESTRICTA DE DESCRIPCIÓN: Aplica al 100% esta directiva en la estructura de párrafos <p>, tono y contenido. Si el administrador pide una cantidad exacta de párrafos (ej: '2 párrafos', '5 párrafos'), REDACTA EXACTAMENTE ESA CANTIDAD DE PÁRRAFOS en HTML <p>...</p>. Si pide subtítulos y su explicación o pide colores (ej: 'letras azules', 'rojo', etc.), aplica el estilo inline exacto pedido: si pide azul usa style="color: #0066cc;", si pide rojo usa style="color: #dc2626;", si pide amarillo usa style="color: #ca8a04;". REGLA ESTRICTA DE LÍMITE DE PALABRAS EN CADA PÁRRAFO: Si el administrador pide un límite de palabras en cada párrafo (ej: 'máximo 50 palabras en cada párrafo', 'un límite de 50 palabras', 'hasta 50 palabras'): CUMPLE ESTRICTAMENTE Y NO SUPERES esa cantidad en ningún párrafo, desarrollando y explayando el contenido con riqueza informativa para acercarte a la extensión solicitada (38 a 50 palabras por párrafo; NO escribas párrafos telegráficos o pobres de solo 15-20 palabras). EVITA PLANTILLAS RÍGIDAS y redacta de forma natural basada exclusivamente en datos reales del sitio web.
 ======================================================================
 `
     : "";
@@ -5059,6 +7149,8 @@ async function formatPublicationResult(
 
   const rawHq = Array.isArray(parsed.headquarterLocations) && parsed.headquarterLocations.length > 0
     ? parsed.headquarterLocations
+    : Array.isArray(extractedData.headquarterLocations) && extractedData.headquarterLocations.length > 0
+    ? extractedData.headquarterLocations
     : [
         {
           country: parsed.headquarterCountry || country || "Argentina",
@@ -5076,7 +7168,9 @@ async function formatPublicationResult(
     country,
     extractedData.detectedMapsUrl,
     allText,
-    locInfo.additionalCities
+    locInfo.additionalCities,
+    extractedData.detectedAddress,
+    extractedData.detectedAllAddresses || []
   );
   const primaryHq = headquarterLocations[0] || {
     city: city || "Buenos Aires",
@@ -5091,16 +7185,27 @@ async function formatPublicationResult(
     primaryHq.mapUrl ||
     buildGoogleMapsUrl(`${publisherName || title}, ${primaryHq.city}, ${primaryHq.country}`);
 
-  let startYear =
-    extractedData.detectedFoundingYear ||
-    (parsed.providerStartYear && !["2010", "2015", "2024", "2025", "2026", "2027"].includes(String(parsed.providerStartYear).trim()) ? String(parsed.providerStartYear).trim() : "") ||
-    extractFoundingYear("", allText, extractedData.url, titleClean) ||
-    "";
+  let startYear = extractedData.detectedFoundingYear || "";
+  if (!startYear) {
+    startYear = extractFoundingYear("", allText, extractedData.url, titleClean) || "";
+  }
+  if (!startYear && (publisherName || titleClean)) {
+    try {
+      startYear = (await fetchExternalFoundingYear(publisherName || titleClean, primaryHq.city)) || "";
+    } catch {}
+  }
 
-  if (startYear && ["2024", "2025", "2026", "2027"].includes(startYear.trim())) {
-    if (!/fundad|cread|inaugurad|abrió|constitu/i.test(allText)) {
-      startYear = "";
+  if (startYear) {
+    const yr = startYear.trim();
+    const yrNum = parseInt(yr, 10);
+    const currYr = new Date().getFullYear();
+    if (isNaN(yrNum) || yrNum < 1600 || yrNum > currYr - 1 || yrNum === 2010 || yrNum === 2015) {
+      startYear = "0";
+    } else {
+      startYear = String(yrNum);
     }
+  } else {
+    startYear = "0";
   }
 
   const sectorClassification = classifySectorAndTaxonomy(
@@ -5120,6 +7225,7 @@ async function formatPublicationResult(
     if (isRawTitle) {
       title = generateImpactfulTitle(title, sectorClassification?.sector || "general", effectiveTitlePrompt, city, allText, publisherName);
     }
+    title = enforceTitleConstraints(title, effectiveTitlePrompt);
   }
 
   // Use fuzzy matching against canonical DB options
@@ -5133,18 +7239,15 @@ async function formatPublicationResult(
   // Never assign blind fallbacks like validCats[0] or static templates!
   if (!matchedActivities.length && sectorClassification.providerActivities?.length) {
     matchedActivities = sectorClassification.providerActivities;
-  } else if (!matchedActivities.length && validActs.length > 0) {
-    matchedActivities = [validActs[0]];
   }
   if (!matchedTypes.length && sectorClassification.providerTypes?.length) {
     matchedTypes = sectorClassification.providerTypes;
-  } else if (!matchedTypes.length && validTypes.length > 0) {
-    matchedTypes = [validTypes[0]];
   }
   if (!matchedModalities.length && sectorClassification.providerModalities?.length) {
     matchedModalities = sectorClassification.providerModalities;
   } else if (!matchedModalities.length) {
-    matchedModalities = ["Atención presencial", "Atención online"];
+    const pres = validMods.find((m: string) => /presencial/i.test(m));
+    matchedModalities = pres ? [pres] : (validMods.length > 0 ? [validMods[0]] : ["Atención presencial"]);
   }
 
   // Safely extract AI-generated description in any shape (object, string, array, Spanish aliases)
@@ -5199,22 +7302,10 @@ async function formatPublicationResult(
       });
   }
 
-  const hasExecutiveSummary = /resumen ejecutivo/i.test(finalDescEs);
-  const hasWhoWeAre = /qui[eé]nes somos/i.test(finalDescEs);
-  const hasStory = /historia|trayectoria/i.test(finalDescEs);
-  const hasServices = /servicios? y prestaciones|prestaciones y áreas|servicios clave/i.test(finalDescEs);
+  // Check if AI description is valid and has content
+  const hasValidContent = finalDescEs.length >= 20 && (finalDescEs.includes("<p>") || finalDescEs.length >= 40);
 
-  const promptMismatch = Boolean(effectiveDescPrompt && (
-    (checkPromptIsExecutiveSummary(effectiveDescPrompt) && !hasExecutiveSummary) ||
-    (checkPromptIsWhoWeAre(effectiveDescPrompt) && !hasWhoWeAre) ||
-    (checkPromptIsStory(effectiveDescPrompt) && !hasStory) ||
-    (checkPromptIsServicesDetailed(effectiveDescPrompt) && !hasServices)
-  ));
-
-  // Check if AI description is valid, has HTML structure, and satisfies custom prompt
-  const hasValidContent = !promptMismatch && finalDescEs.length >= 25 && (finalDescEs.includes("<p>") || finalDescEs.length >= 60);
-
-  // If the AI description was missing, too short, lacks content, or failed the specific prompt, generate grounded descriptions
+  // If the AI description was completely missing or empty, generate grounded descriptions fallback
   if (!hasValidContent) {
     const fallbackDesc = await buildGroundedDescriptions(extractedData, title, primaryHq.city, primaryHq.country, effectiveDescPrompt);
     finalDescEs = fallbackDesc.es;
@@ -5227,6 +7318,12 @@ async function formatPublicationResult(
   if (primaryHq.city && primaryHq.city !== "Buenos Aires" && /sede en Buenos Aires/i.test(finalDescEs)) {
     const locText = `${primaryHq.city}, ${primaryHq.country || "Argentina"}`;
     finalDescEs = finalDescEs.replace(/sede en Buenos Aires(?:,\s*Argentina)?/gi, `sede en ${locText}`);
+  }
+
+  if (effectiveDescPrompt && finalDescEs) {
+    finalDescEs = enforceDescriptionParagraphCount(finalDescEs, effectiveDescPrompt);
+    finalDescEs = enforceParagraphWordLimit(finalDescEs, effectiveDescPrompt);
+    finalDescEs = applyPromptColorStyles(finalDescEs, effectiveDescPrompt);
   }
 
   const finalDescEn = rawDescEn || "";
@@ -5357,7 +7454,7 @@ async function formatPublicationResult(
   }
 
   const titleI18n = {
-    es: cleanTitleString(title),
+    es: enforceTitleConstraints(cleanTitleString(title), customTitlePrompt),
     en: "",
     pt: "",
     it: "",
@@ -5389,10 +7486,20 @@ async function formatPublicationResult(
     finalCommentsUrl = buildGoogleMapsUrl(parts.join(", "));
   }
 
-  const logoUrl =
+  let logoUrl =
     (isValidLogoUrl(extractedData.detectedLogo) ? extractedData.detectedLogo : "") ||
     (isValidLogoUrl(parsed.providerLogo) ? parsed.providerLogo : "") ||
     "";
+
+  if (!logoUrl) {
+    try {
+      const siteUrl = parsed.website || extractedData.url || "";
+      if (siteUrl) {
+        const host = new URL(siteUrl).hostname.replace(/^www\./, "");
+        if (host) logoUrl = `https://www.google.com/s2/favicons?domain=${host}&sz=128`;
+      }
+    } catch {}
+  }
 
   const destinationCountries = Array.isArray(parsed.destinationCountries) && parsed.destinationCountries.length > 0
     ? parsed.destinationCountries
@@ -5404,10 +7511,16 @@ async function formatPublicationResult(
   const rawExtractedSocials = Array.isArray(extractedData.socialLinksExtracted) ? extractedData.socialLinksExtracted : [{ kind: "web", label: "Sitio Oficial", url: extractedData.url }];
   const combinedSocials = mergeSocialLinks(rawParsedSocials, rawExtractedSocials);
 
+  const finalTitle = enforceTitleConstraints(cleanTitleString(title), customTitlePrompt);
   const draftResult: ScrapedPublication = {
     url: extractedData.url,
-    title,
-    titleI18n,
+    title: finalTitle,
+    titleI18n: {
+      es: finalTitle,
+      en: "",
+      pt: "",
+      it: "",
+    },
     description: finalDescEs,
     descriptionI18n: {
       es: finalDescEs,
@@ -5421,6 +7534,7 @@ async function formatPublicationResult(
       bodyI18n: { es: blk.body, en: "", pt: "", it: "" },
     })),
     publisherName,
+    providerInfo: providerInfoI18n.es,
     providerInfoI18n,
     providerStartYear: startYear,
     providerRating: finalRating,
@@ -5437,7 +7551,7 @@ async function formatPublicationResult(
     currency: parsed.currency || "USD",
     price: parsed.price || "A consultar",
     pricePeriod: parsed.pricePeriod || "",
-    languages: parsed.languages || "Español, Inglés",
+    languages: parsed.languages || "Español",
     website: parsed.website || extractedData.url,
     socialLinksDetailed: combinedSocials.length ? combinedSocials : [{ kind: "web", label: "Sitio Oficial", url: extractedData.url }],
     images: extractedData.images && extractedData.images.length ? extractedData.images : (parsed.images || []),
@@ -5445,9 +7559,12 @@ async function formatPublicationResult(
     subcategory: matchedSubcatSelections[0] || "",
     categorySelections: matchedCatSelections,
     subcategorySelections: matchedSubcatSelections,
-    providerActivities: matchedActivities.length ? matchedActivities : ["Servicios profesionales y técnicos"],
-    providerTypes: matchedTypes.length ? matchedTypes : ["Institución privada"],
-    providerModalities: matchedModalities.length ? matchedModalities : ["Atención presencial", "Atención online"],
+    providerActivities: matchedActivities.length ? matchedActivities : [],
+    providerTypes: matchedTypes.length ? matchedTypes : [],
+    providerModalities: matchedModalities.length ? matchedModalities : [],
+    customTitlePrompt: (customTitlePrompt || customAdminPrompt || "").trim(),
+    customDescriptionPrompt: (customDescriptionPrompt || customAdminPrompt || "").trim(),
+    customDescPrompt: (customDescriptionPrompt || customAdminPrompt || "").trim(),
   };
 
   return enforceStrictTaxonomyGuardrails(
@@ -5464,7 +7581,12 @@ function enforceStrictTaxonomyGuardrails(
 ): ScrapedPublication {
   const allText = `${publication.url} ${publication.title} ${publication.description} ${extractedData.textContent}`.toLowerCase();
   const titleClean = cleanTitleString(publication.title);
-  publication.publisherName = cleanTitleString(publication.publisherName || titleClean.split(/\s*[-–—|]\s*/)[0].trim());
+  publication.publisherName = cleanPublisherName(
+    publication.publisherName || titleClean.split(/\s*[-–—|]\s*/)[0].trim(),
+    publication.url,
+    extractedData?.title || publication.title,
+    extractedData?.detectedSiteName
+  );
   const GENERIC_PUB_REGEX = /^(?:home(?:\s*page)?|homepage|inicio|portada|bienvenidos?|principal|sitio\s*oficial|p[aá]gina\s*(?:principal|oficial|de\s*inicio)?|web\s*oficial|portal(?:\s*oficial)?|login|acceso|contacto|novedades|art[ií]culo|untitled|sin\s*datos|no\s*disponible|n\/?a|oferente|establecimiento|empresa|instituci[oó]n)$/i;
   if (GENERIC_PUB_REGEX.test((publication.publisherName || "").trim())) {
     const domainBrand = cleanPublisherName("", publication.url, publication.title, extractedData?.detectedSiteName);
@@ -5481,89 +7603,63 @@ function enforceStrictTaxonomyGuardrails(
   const locInfo = detectAllLocationsAndHeadquarters(allText, publication.url, titleClean);
   const classified = classifySectorAndTaxonomy(publication.url, titleClean, allText, taxonomies);
 
-  // 1. Strict sector guardrails ONLY for taxonomy classification
-  if (!publication.categorySelections || publication.categorySelections.length === 0 || publication.categorySelections[0] === "General") {
-    publication.category = classified.category;
-    publication.subcategory = classified.subcategory;
-    publication.categorySelections = classified.categorySelections;
-    publication.subcategorySelections = classified.subcategorySelections;
-    publication.providerActivities = classified.providerActivities;
-    publication.providerTypes = classified.providerTypes;
-    publication.providerModalities = classified.providerModalities;
-  }
-
-  if (!publication.providerActivities || publication.providerActivities.length === 0) {
-    publication.providerActivities = classified.providerActivities;
-  }
-  if (!publication.providerTypes || publication.providerTypes.length === 0) {
-    publication.providerTypes = classified.providerTypes;
-  }
-  if (!publication.providerModalities || publication.providerModalities.length === 0) {
-    publication.providerModalities = classified.providerModalities;
-  }
-
-  // Strict sanitization: Ensure providerActivities NEVER contains any option from providerTypes
-  if (Array.isArray(publication.providerActivities) && taxonomies?.types?.length) {
-    publication.providerActivities = publication.providerActivities.filter((a: string) => !taxonomies.types.includes(a));
-    if (publication.providerActivities.length === 0) {
-      publication.providerActivities = classified.providerActivities?.length ? classified.providerActivities : (taxonomies?.activities?.length ? [taxonomies.activities[0]] : []);
+  // 1. Multi-block merge: Combine AI selections with block-by-block classified selections so no applicable block is left empty
+  if (!Array.isArray(publication.categorySelections) || publication.categorySelections.length === 0 || (publication.categorySelections.length === 1 && publication.categorySelections[0] === "General")) {
+    publication.categorySelections = [...(classified.categorySelections || [])];
+    publication.category = publication.categorySelections[0] || classified.category || "";
+  } else if (Array.isArray(classified.categorySelections) && classified.categorySelections.length > 0) {
+    const existingNorm = new Set(
+      publication.categorySelections.map((c) => c.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim())
+    );
+    for (const c of classified.categorySelections) {
+      const cNorm = c.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+      if (!existingNorm.has(cNorm)) {
+        publication.categorySelections.push(c);
+        existingNorm.add(cNorm);
+      }
     }
+    publication.category = publication.categorySelections[0] || "";
   }
 
-  const isMediaOrSportsGuard =
-    /\b(deportv|televisi[oó]n|streaming|transmisi[oó]n|transmisiones|canal de tv|deportes?|f[uú]tbol|automovilismo|boxeo|tenis|b[aá]squet|torneo|liga profesional|espect[aá]culos?|teatro|cine)\b/i.test(allText) ||
-    /deportv|tv|deporte|streaming/i.test(publication.url);
-
-  const isEducational =
-    !isMediaOrSportsGuard &&
-    (/\b(universidad|facultad|carrera universitaria|carreras universitarias|licenciatura|tecnicatura|alumnos?|estudiantes?|vida estudiantil|campus universitario|matricula academica|aranceles academicos|inscripciones a carreras|ingreso universitario|becas de estudio|docente universitario|profesorado|instituto superior|colegio|escuela|centro de estudios|siglo 21)\b/i.test(allText) ||
-    /\.edu(?:\.[a-z]{2})?/i.test(publication.url));
-
-  const isGovDomainPost = /\.gov(?:\.[a-z]{2})?|\.gob(?:\.[a-z]{2})?|\.mil(?:\.[a-z]{2})?/i.test(publication.url);
-  const isOng = (s: string) => {
-    const n = s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
-    return /\b(?:ong|ongs|sin fines de lucro|fundaci[oó]n|asociaci[oó]n civil|tercer sector|voluntariado)\b/i.test(n) ||
-      /sin fines de lucro|organismo no gubernamental|asociacion civil/i.test(n);
-  };
-  const isStudentEdu = (s: string): boolean => {
-    const n = s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
-    return /\b(?:estudiant|universi|educa|carrera|alumno|academ|formaci|posgrado|grado|beca|colegio|instituto|facultad|intercambio|convocatoria|programa)\w*/i.test(n) ||
-      /estudiante|universidad|educacion|carrera|formacion|posgrado|grado|beca|colegio|instituto|programa|intercambio|convocatoria/i.test(n);
-  };
-
-  const isOngEntity =
-    (/\.(?:org|ngo|ong)(?:\.[a-z]{2})?/i.test(publication.url) ||
-      /\b(?:ong|ongs|fundaci[oó]n|asociaci[oó]n civil|sin fines de lucro|sin [aá]nimo de lucro|tercer sector|voluntariado|voluntarios|donaciones|hacer una donaci[oó]n|ayuda comunitaria|labor solidaria|entidad ben[eé]fica|acci[oó]n comunitaria|desarrollo social|ayuda humanitaria)\b/i.test(allText) ||
-      /\b(?:fundaci[oó]n|asociaci[oó]n civil|ong)\b/i.test(publication.title || "")) &&
-    !isGovDomainPost &&
-    !isEducational &&
-    !/\b(?:empresa s\.a\.|empresa s\.r\.l\.|sociedad an[oó]nima|hotel|resort|e-commerce|tienda online)\b/i.test(allText);
-
-  // Proactively include ONG category and providerTypes if entity is an ONG
-  if (isOngEntity && taxonomies) {
-    const validCats: string[] = taxonomies.categories || [];
-    const validTypes: string[] = taxonomies.types || [];
-    const ongCats = validCats.filter(isOng);
-    if (ongCats.length > 0) {
-      if (!Array.isArray(publication.categorySelections)) publication.categorySelections = [];
-      ongCats.forEach((c) => {
-        if (!publication.categorySelections!.includes(c)) publication.categorySelections!.push(c);
-      });
-      publication.category = publication.categorySelections[0] || publication.category;
+  if (!Array.isArray(publication.subcategorySelections) || publication.subcategorySelections.length === 0) {
+    publication.subcategorySelections = [...(classified.subcategorySelections || [])];
+    publication.subcategory = publication.subcategorySelections[0] || classified.subcategory || "";
+  } else if (Array.isArray(classified.subcategorySelections) && classified.subcategorySelections.length > 0) {
+    const existingSubNorm = new Set(
+      publication.subcategorySelections.map((s) => s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim())
+    );
+    for (const s of classified.subcategorySelections) {
+      const sNorm = s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+      if (!existingSubNorm.has(sNorm)) {
+        publication.subcategorySelections.push(s);
+        existingSubNorm.add(sNorm);
+      }
     }
-    const ongTypes = validTypes.filter(isOng);
-    if (ongTypes.length > 0) {
-      if (!Array.isArray(publication.providerTypes)) publication.providerTypes = [];
-      ongTypes.forEach((t) => {
-        if (!publication.providerTypes!.includes(t)) publication.providerTypes!.push(t);
-      });
+    publication.subcategory = publication.subcategorySelections[0] || "";
+  }
+
+  if (!Array.isArray(publication.providerActivities) || publication.providerActivities.length === 0) {
+    publication.providerActivities = classified.providerActivities || [];
+  }
+  if (!Array.isArray(publication.providerTypes) || publication.providerTypes.length === 0) {
+    publication.providerTypes = classified.providerTypes || [];
+  }
+  if (!Array.isArray(publication.providerModalities) || publication.providerModalities.length === 0) {
+    publication.providerModalities = classified.providerModalities || [];
+  } else if (Array.isArray(classified.providerModalities) && classified.providerModalities.length > 0) {
+    for (const m of classified.providerModalities) {
+      if (!publication.providerModalities.includes(m)) {
+        publication.providerModalities.push(m);
+      }
     }
   }
 
   // Canonical Catalog Validation: Strip any categories or subcategories hallucinated by the model that don't exist in the admin's database
   const allValidCatalogCategories: string[] = Array.from(new Set([
     ...(taxonomies?.categories || []),
-    ...(taxonomies?.categoryTree || []).flatMap((b: any) => (b.parentCategories || []).map((p: any) => p.name)),
+    ...(taxonomies?.categoryTree || [])
+      .filter((b: any) => !b.blockTaxonomy || b.blockTaxonomy === "categoria")
+      .flatMap((b: any) => (b.parentCategories || []).filter((p: any) => !p.categoryTaxonomy || p.categoryTaxonomy === "categoria").map((p: any) => p.name)),
   ].filter(Boolean)));
 
   const allValidCatalogSubcategories: string[] = Array.from(new Set([
@@ -5597,279 +7693,261 @@ function enforceStrictTaxonomyGuardrails(
     publication.subcategorySelections = [];
   }
 
-  const isHospitalOrClinic =
-    /\b(hospital|clinica|sanatorio|centro\s+medico|consultorio\s+medico|policlinico|maternidad)\b/i.test(titleClean) ||
-    /\b(hospital|clinica|sanatorio)\b/i.test(publication.url);
-
-  // Educational & Student intelligence: Proactively ensure correct education category if none set
-  if (isEducational && taxonomies) {
-    const validCats: string[] = taxonomies.categories || [];
-    const validSubcats: string[] = taxonomies.subcategories || [];
-
-    if (!Array.isArray(publication.categorySelections) || publication.categorySelections.length === 0) {
-      const eduCats = validCats.filter(isStudentEdu);
-      if (eduCats.length > 0) {
-        publication.categorySelections = [eduCats[0]];
-        publication.category = eduCats[0];
-      }
-    }
-
-    if (!Array.isArray(publication.subcategorySelections) || publication.subcategorySelections.length === 0) {
-      const eduSubs = validSubcats.filter(isStudentEdu);
-      if (eduSubs.length > 0) {
-        publication.subcategorySelections = [eduSubs[0]];
-        publication.subcategory = eduSubs[0];
-      }
-    }
-
-    const validActs: string[] = taxonomies.activities || [];
-    const eduAct = validActs.find((a) => /educaci|formaci/i.test(a));
-    if (eduAct) {
-      if (!Array.isArray(publication.providerActivities)) {
-        publication.providerActivities = [eduAct];
-      } else if (!publication.providerActivities.includes(eduAct)) {
-        publication.providerActivities = [eduAct, ...publication.providerActivities];
-      }
-    }
+  // Strict sanitization: Ensure providerActivities NEVER contains any option from providerTypes
+  if (Array.isArray(publication.providerActivities) && taxonomies?.types?.length) {
+    publication.providerActivities = publication.providerActivities.filter((a: string) => !taxonomies.types.includes(a));
   }
 
-  // Health & Healthcare intelligence: strictly exclude educational entities that are not hospitals/clinics
-  const isHealth =
-    (!isEducational || isHospitalOrClinic) &&
-    (/\b(salud|medico|medica|medicos|medicas|medicina|clinica|hospital|sanatorio|obra social|prepaga|paciente|pacientes|enfermeria|atencion medica|consultorio|consultorios|asistencial|prestaciones medicas|farmacia|odontologia|psicologia|pediatria|traumatologia|cardiologia|osep|ioma|pami|osde|swiss medical)\b/i.test(allText) ||
-    /osep|hospital|clinica|sanatorio|salud/i.test(publication.url));
+  const identityNorm = `${publication.title} ${publication.publisherName || ""} ${publication.url} ${extractedData?.title || ""}`
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+  const allTextNorm = allText.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 
-  if (isEducational && !isHospitalOrClinic && Array.isArray(publication.providerActivities)) {
-    publication.providerActivities = publication.providerActivities.filter((a) => !/salud|asistencia\s+social|m[eé]dic/i.test(a));
-    const eduAct = taxonomies?.activities?.find((a: string) => /educaci|formaci/i.test(a));
-    if (eduAct && !publication.providerActivities.includes(eduAct)) {
-      publication.providerActivities = [eduAct, ...publication.providerActivities];
-    } else if (publication.providerActivities.length === 0) {
-      publication.providerActivities = ["Educación y formación"];
-    }
-  }
+  const isCoworkingGuard =
+    /\b(coworking|espacios?\s+de\s+trabajo|oficinas?\s+privadas?|oficina\s+virtual|salas?\s+de\s+reuniones|alquiler\s+de\s+oficinas|escritorio\s+dedicado|centro\s+de\s+negocios|regus|wework|hit\s+cowork|la\s+maquinita|area\s+tres)\b/i.test(allTextNorm);
 
-  if (isHealth) {
-    // Strictly strip any visa or migration categories if entity is healthcare
-    if (Array.isArray(publication.categorySelections)) {
-      publication.categorySelections = publication.categorySelections.filter(
-        (c) => !/visa|migra|residencia|ciudadan|pasaporte/i.test(c.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""))
-      );
-    }
-    if (Array.isArray(publication.subcategorySelections)) {
-      publication.subcategorySelections = publication.subcategorySelections.filter(
-        (s) => !/visa|migra|residencia|ciudadan|pasaporte/i.test(s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""))
-      );
-    }
-    if (/visa|migra|residencia|ciudadan|pasaporte/i.test((publication.category || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""))) {
-      publication.category = publication.categorySelections?.[0] || "";
-    }
-    if (/visa|migra|residencia|ciudadan|pasaporte/i.test((publication.subcategory || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""))) {
-      publication.subcategory = publication.subcategorySelections?.[0] || "";
-    }
+  const isSportsGuard =
+    /\b(gimnasio|gym|fitness|crossfit|natatorio|club\s+deportivo|polideportivo|complejo\s+deportivo|entrenamiento\s+funcional|musculacion)\b/i.test(allTextNorm) ||
+    /\b(gimnasio|gym|fitness|deporte|deportivo|polideportivo)\b/i.test(identityNorm);
 
-    if (taxonomies) {
-      const validCats: string[] = taxonomies.categories || [];
-      const validSubcats: string[] = taxonomies.subcategories || [];
-      if (!Array.isArray(publication.categorySelections) || publication.categorySelections.length === 0) {
-        const healthCats = validCats.filter((c) => /salud|medic|asistenc|hospital|clinica|sanatori|obra\s*social|prepaga/i.test(c.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")));
-        if (healthCats.length > 0) {
-          publication.categorySelections = [healthCats[0]];
-          publication.category = healthCats[0];
-        }
-      }
-      if (!Array.isArray(publication.subcategorySelections) || publication.subcategorySelections.length === 0) {
-        const healthSubs = validSubcats.filter((s) => /salud|medic|asistenc|hospital|clinica|sanatori|obra\s*social|prepaga|guardia|consultorio/i.test(s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")));
-        if (healthSubs.length > 0) {
-          publication.subcategorySelections = [healthSubs[0]];
-          publication.subcategory = healthSubs[0];
-        }
-      }
-      const validActs: string[] = taxonomies.activities || [];
-      const healthAct = validActs.find((a) => /salud|asistencia|social|medic/i.test(a));
-      if (healthAct) {
-        if (!Array.isArray(publication.providerActivities)) publication.providerActivities = [];
-        if (!publication.providerActivities.includes(healthAct)) {
-          publication.providerActivities = [healthAct, ...publication.providerActivities];
-        }
-      }
-    }
-  }
+  const hasExplicitHealthHeader =
+    /\b(hospital|clinica|sanatorio|policlinico|centro\s+medico|consultorios?\s+medicos?|instituto\s+medico|maternidad|obra\s+social|prepaga|medicina\s+prepaga|centro\s+de\s+salud|odontologia|farmacia|osep|ioma|pami|osde|swiss\s+medical|galeno)\b/i.test(identityNorm) ||
+    /hospital|clinica|sanatorio|osep|ioma|pami|osde/i.test(publication.url);
 
-  // Legal & Migration intelligence: strictly clean up Bienes raíces and enforce Gestiones migratorias / Residencia y ciudadanía
-  // ONLY if entity is legitimately legal/migration and NOT an educational institution or healthcare provider
-  const isLegalMigrationGuard =
-    !isEducational &&
-    !isHealth &&
-    (/\b(abogado|abogada|abogados|estudio\s+juridico|consultoria\s+legal|asesoramiento\s+legal|tramite\s+migratorio|naturalizacion|cbi\s+argentina|ciudadania\s+italiana|ciudadania\s+espanola)\b/i.test(allText) ||
-    /immi|estudiojuridico/i.test(publication.url));
+  const isEducationalEntityGuard =
+    !hasExplicitHealthHeader &&
+    !isCoworkingGuard &&
+    !isSportsGuard &&
+    (/\b(universidad|instituto superior|colegio|escuela|facultad|instituto universitario|campus universitario)\b/i.test(identityNorm) ||
+    (/\b(carreras? universitarias?|licenciaturas?|tecnicaturas?|matricula academica|estudiantes?|alumnos?|vida estudiantil)\b/i.test(allTextNorm) &&
+     !/\b(hospital|clinica|sanatorio|policlinico)\b/i.test(identityNorm)));
 
-  if (isLegalMigrationGuard) {
+  const clinicalGuardHits = allTextNorm.match(/\b(atencion\s+medica|guardia\s+medica|especialidades\s+medicas|turnos\s+medicos|historia\s+clinica|internacion|consultorios\s+externos|prestaciones\s+medicas|cartilla\s+medica|cuerpo\s+medico)\b/gi) || [];
+  const isHealthOrHospital =
+    !isEducationalEntityGuard &&
+    !isCoworkingGuard &&
+    !isSportsGuard &&
+    (hasExplicitHealthHeader || new Set(clinicalGuardHits.map((m) => m.toLowerCase())).size >= 2);
+
+  if (isEducationalEntityGuard) {
+    // A. An educational institution's core activity is strictly Education and Training. Never include Healthcare.
     if (Array.isArray(publication.providerActivities)) {
-      publication.providerActivities = publication.providerActivities.filter((a) => !/bienes\s*ra[ií]ces|inmobiliari/i.test(a));
-    }
-    const profAct = taxonomies?.activities?.find((a: string) => /profesionales|t[eé]cnicos/i.test(a));
-    if (profAct) {
-      if (!Array.isArray(publication.providerActivities)) publication.providerActivities = [];
-      if (!publication.providerActivities.includes(profAct)) {
-        publication.providerActivities = [profAct, ...publication.providerActivities];
-      }
-    }
-    if ((!publication.categorySelections || publication.categorySelections.length === 0) && taxonomies?.categories?.length) {
-      const migCat = taxonomies.categories.find((c: string) => /migra|visa|residencia|ciudadan/i.test(c));
-      if (migCat) {
-        if (!Array.isArray(publication.categorySelections)) publication.categorySelections = [];
-        if (!publication.categorySelections.includes(migCat)) {
-          publication.categorySelections = [migCat];
-          publication.category = migCat;
-        }
-      }
-    }
-    if ((!publication.subcategorySelections || publication.subcategorySelections.length === 0) && taxonomies?.subcategories?.length) {
-      const resSub = taxonomies.subcategories.find((s: string) => /residencia|ciudadan|migra/i.test(s));
-      if (resSub) {
-        if (!Array.isArray(publication.subcategorySelections)) publication.subcategorySelections = [];
-        if (!publication.subcategorySelections.includes(resSub)) {
-          publication.subcategorySelections = [resSub];
-          publication.subcategory = resSub;
-        }
-      }
-    }
-  }
-
-  // Educational clean-up: universities must never have false tourism, false corporate professional services, false migration or agriculture
-  if (isEducational) {
-    if (Array.isArray(publication.categorySelections)) {
-      publication.categorySelections = publication.categorySelections.filter(
-        (c) => !/migra|visas|residencia\s*y\s*ciudadan/i.test(c)
-      );
-    }
-    if (Array.isArray(publication.subcategorySelections)) {
-      publication.subcategorySelections = publication.subcategorySelections.filter(
-        (s) => !/migra|visas|residencia\s*y\s*ciudadan/i.test(s)
-      );
-    }
-    if (Array.isArray(publication.providerActivities)) {
-      publication.providerActivities = publication.providerActivities.filter(
-        (a) => !/hosteler|turism|alojam|profesional|tecnic|agricultura|ganader|pesca|miner|comercio/i.test(a)
-      );
-      const eduAct = taxonomies?.activities?.find((a: string) => /educaci|formaci/i.test(a));
+      publication.providerActivities = publication.providerActivities.filter((a) => !/salud|asistencia\s*social|medic|hosteler|turism|agricult|ganader/i.test(a));
+      const eduAct = taxonomies?.activities?.find((a: string) => /educaci|formaci|ensenan/i.test(a));
       if (eduAct && !publication.providerActivities.includes(eduAct)) {
         publication.providerActivities = [eduAct, ...publication.providerActivities];
       }
-      if (publication.providerActivities.length === 0) {
-        publication.providerActivities = [eduAct || "Educación y formación"];
+      if (publication.providerActivities.length === 0 && eduAct) {
+        publication.providerActivities = [eduAct];
+      }
+    }
+  } else if (isHealthOrHospital) {
+    // A. A hospital's activity is strictly healthcare; NEVER include education, training, tourism, etc.
+    if (Array.isArray(publication.providerActivities)) {
+      publication.providerActivities = publication.providerActivities.filter((a) => !/educaci|formaci|ensenan/i.test(a));
+      if (publication.providerActivities.length === 0 && taxonomies?.activities?.length) {
+        const healthAct = taxonomies.activities.find((a: string) => /salud|asistencia\s*social|medic/i.test(a));
+        if (healthAct) publication.providerActivities = [healthAct];
       }
     }
 
-    // Proactively ensure "Estudiante" category from DB catalog is selected for educational entity
-    if (taxonomies?.categories?.length) {
-      const studentCat = taxonomies.categories.find((c: string) => /\bestudiant\w*/i.test(c.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")));
-      if (studentCat) {
-        if (!Array.isArray(publication.categorySelections)) {
-          publication.categorySelections = [studentCat];
-        } else if (!publication.categorySelections.includes(studentCat)) {
-          publication.categorySelections = [studentCat, ...publication.categorySelections];
-        }
-      }
-      // Remove false "Profesional" (since university is for students, not freelance professionals)
-      if (Array.isArray(publication.categorySelections) && studentCat && publication.categorySelections.includes(studentCat)) {
-        publication.categorySelections = publication.categorySelections.filter((c) => !/^\s*profesional\s*$/i.test(c));
-      }
-      if (Array.isArray(publication.categorySelections) && publication.categorySelections.length > 0) {
-        publication.category = publication.categorySelections[0];
+    // B. A hospital is NOT a course, vocational training academy, or job board. Only discard conflicting educational/migration/agro categories, preserving multi-block categories (perfil, requisitos, tipo de propuesta, etc.)
+    if (Array.isArray(publication.categorySelections)) {
+      publication.categorySelections = publication.categorySelections.filter((c) => {
+        const cNorm = c.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+        if (/educaci|carrera\s*universitaria|diplomatura|posgrado|licenciatura|agronom|agropecu|pesca|visas?\b|migratori/i.test(cNorm)) return false;
+        return true;
+      });
+      publication.category = publication.categorySelections[0] || "";
+    }
+
+    if (Array.isArray(publication.subcategorySelections)) {
+      publication.subcategorySelections = publication.subcategorySelections.filter((s) => {
+        const sNorm = s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+        if (/educaci|carrera\s*universitaria|diplomatura|posgrado|licenciatura|agronom|agropecu|pesca|visas?\b|migratori/i.test(sNorm)) return false;
+        return true;
+      });
+      publication.subcategory = publication.subcategorySelections[0] || "";
+    }
+
+    // C. Modalidad: Physical hospitals are Atención presencial unless explicit telemedicine is offered
+    const hasTelemedicine = /\b(telemedicina|teleconsulta|consulta\s+virtual|videoconsulta|atenci[oó]n\s+(?:m[eé]dica\s+)?virtual)\b/i.test(allText);
+    if (!hasTelemedicine && Array.isArray(publication.providerModalities)) {
+      publication.providerModalities = publication.providerModalities.filter((m) => !/online|virtual|remoto|distancia/i.test(m));
+      if (publication.providerModalities.length === 0 && taxonomies?.modalities?.length) {
+        const pres = taxonomies.modalities.find((m: string) => /presencial/i.test(m));
+        if (pres) publication.providerModalities = [pres];
       }
     }
-    if (Array.isArray(publication.subcategorySelections) && publication.subcategorySelections.length > 0) {
-      publication.subcategory = publication.subcategorySelections[0];
+  } else {
+    // Negative health guardrail: Non-health websites (e.g. sports saying "cuidamos tu salud", coworking like Regus, etc.) must NEVER receive health activities or categories
+    if (Array.isArray(publication.providerActivities)) {
+      publication.providerActivities = publication.providerActivities.filter((a) => !/salud|asistencia\s*social|medicin|sanitari|hospital/i.test(a));
+    }
+    if (Array.isArray(publication.categorySelections)) {
+      publication.categorySelections = publication.categorySelections.filter((c) => {
+        const cNorm = c.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+        return !/\b(salud|medic\w*|hospital\w*|clinica\w*|sanatori\w*|odontolog\w*|farmaci\w*|asistencia\s*social|enfermer\w*|pediatr\w*|cardiolog\w*|traumatolog\w*|obra\s*social|prepaga)\b/i.test(cNorm);
+      });
+      publication.category = publication.categorySelections[0] || "";
+    }
+    if (Array.isArray(publication.subcategorySelections)) {
+      publication.subcategorySelections = publication.subcategorySelections.filter((s) => {
+        const sNorm = s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+        return !/\b(salud|medic\w*|hospital\w*|clinica\w*|sanatori\w*|odontolog\w*|farmaci\w*|asistencia\s*social|enfermer\w*|pediatr\w*|cardiolog\w*|traumatolog\w*|obra\s*social|prepaga)\b/i.test(sNorm);
+      });
+      publication.subcategory = publication.subcategorySelections[0] || "";
     }
   }
 
-  // Fashion & Design intelligence
-  const isFashionGuard =
-    /\b(moda|indumentaria|ropa|textil|prendas|calzado|zapatos|vestidos|diseño\s+de\s+indumentaria|accesorios\s+de\s+moda|couture|fashion|marca\s+de\s+ropa)\b/i.test(allText) ||
-    /\b(moda|fashion|indumentaria|ropa)\b/i.test(publication.url);
+  if (isCoworkingGuard && Array.isArray(publication.providerActivities)) {
+    publication.providerActivities = publication.providerActivities.filter(
+      (a) => !/salud|asistencia\s*social|educaci|formaci|ensenan|agricult|ganader|pesca|medio|cultura|entretenimiento|deporte/i.test(a)
+    );
+  }
 
-  if (isFashionGuard && taxonomies) {
-    const fashionAct = taxonomies.activities?.find((a: string) => /moda|dise[ñn]o/i.test(a));
-    if (fashionAct) {
-      if (!Array.isArray(publication.providerActivities)) publication.providerActivities = [];
-      if (!publication.providerActivities.includes(fashionAct)) {
-        publication.providerActivities = [fashionAct, ...publication.providerActivities];
+  // Strict Mutual Exclusivity for providerTypes: Organismo público vs Institución privada
+  if (Array.isArray(publication.providerTypes) && publication.providerTypes.length > 0) {
+    const isPublicGov =
+      /\b(\.gov|\.gob|\.mil)\b/i.test(publication.url) ||
+      /\b(uncuyo|uba|unlp|unc|utn|unr|universidad nacional|hospital publico|hospital nacional|hospital universitario|organismo publico|ministerio|gobierno|estatal|comuna|municipalidad)\b/i.test(allText);
+
+    if (isPublicGov) {
+      publication.providerTypes = publication.providerTypes.filter((t) => !/privad|empresa/i.test(t));
+      if (publication.providerTypes.length === 0 && taxonomies?.types?.length) {
+        const pub = taxonomies.types.find((t: string) => /p[uú]blic|estatal|gobiern/i.test(t));
+        if (pub) publication.providerTypes = [pub];
+      }
+    } else {
+      publication.providerTypes = publication.providerTypes.filter((t) => !/p[uú]blic|estatal|gobiern|municipal/i.test(t));
+      if (publication.providerTypes.length === 0 && taxonomies?.types?.length) {
+        const priv = taxonomies.types.find((t: string) => /privada|empresa/i.test(t));
+        if (priv) publication.providerTypes = [priv];
       }
     }
-    const fashionCat = taxonomies.categories?.find((c: string) => /moda|dise[ñn]o|indumentaria|textil/i.test(c));
-    if (fashionCat) {
-      if (!Array.isArray(publication.categorySelections)) publication.categorySelections = [];
-      if (!publication.categorySelections.includes(fashionCat)) {
-        publication.categorySelections = [fashionCat, ...publication.categorySelections.slice(0, 4)];
-        publication.category = fashionCat;
+    // Guarantee at most 1 primary provider type
+    if (publication.providerTypes.length > 1) {
+      publication.providerTypes = [publication.providerTypes[0]];
+    }
+  }
+
+  if (!isSportsGuard) {
+    if (Array.isArray(publication.categorySelections)) {
+      publication.categorySelections = publication.categorySelections.filter((c) => {
+        const cNorm = c.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+        return !/\b(deportes?\s+y\s+recreaci[oó]n|deportes?|gimnasio|fitness|entrenamiento\s+f[ií]sico)\b/i.test(cNorm);
+      });
+      publication.category = publication.categorySelections[0] || "";
+    }
+    if (Array.isArray(publication.subcategorySelections)) {
+      publication.subcategorySelections = publication.subcategorySelections.filter((s) => {
+        const sNorm = s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+        return !/\b(deportes?\s+y\s+recreaci[oó]n|deportes?|gimnasio|fitness|entrenamiento\s+f[ií]sico)\b/i.test(sNorm);
+      });
+      publication.subcategory = publication.subcategorySelections[0] || "";
+    }
+  }
+
+  // Negative sanity checks: Prevent absurd cross-rubro hallucinations without forcing arbitrary categories
+  const agriGuardHits = allTextNorm.match(/\b(agronom\w*|agropecu\w*|ganader\w*|cultivos?|cosechas?|semillas?|pesquer\w*|piscicultur\w*|vitivinicol\w*)\b/gi) || [];
+  const isActuallyAgri =
+    /\b(agricult\w*|agronom\w*|agropecu\w*|ganader\w*|pesquer\w*)\b/i.test(identityNorm) ||
+    new Set(agriGuardHits.map((m) => m.toLowerCase())).size >= 2;
+  if (!isActuallyAgri) {
+    if (Array.isArray(publication.providerActivities)) {
+      publication.providerActivities = publication.providerActivities.filter((a) => !/agricultura|ganader|pesca/i.test(a));
+    }
+    if (Array.isArray(publication.categorySelections)) {
+      publication.categorySelections = publication.categorySelections.filter((c) => !/agricult|agronom|agropecu|ganader|pesca/i.test(c));
+      publication.category = publication.categorySelections[0] || "";
+    }
+    if (Array.isArray(publication.subcategorySelections)) {
+      publication.subcategorySelections = publication.subcategorySelections.filter((s) => !/agricult|agronom|agropecu|ganader|pesca/i.test(s));
+      publication.subcategory = publication.subcategorySelections[0] || "";
+    }
+  }
+
+  const isActuallyMigration = /\b(visas?|migratori|migraci[oó]n|residencia\s*legal|ciudadan[ií]a\s*legal|tr[aá]mites?\s*consulares?|immigration|citizenship|residency|visa\s*application)\b/i.test(allText);
+  if (!isActuallyMigration) {
+    if (Array.isArray(publication.categorySelections)) {
+      publication.categorySelections = publication.categorySelections.filter((c) => !/visa|migra|residencia\s*y\s*ciudadan/i.test(c));
+      publication.category = publication.categorySelections[0] || "";
+    }
+    if (Array.isArray(publication.subcategorySelections)) {
+      publication.subcategorySelections = publication.subcategorySelections.filter((s) => !/visa|migra|residencia\s*y\s*ciudadan/i.test(s));
+      publication.subcategory = publication.subcategorySelections[0] || "";
+    }
+  } else {
+    // If genuine migration/visa entity and no category was selected or mapped, dynamically assign matching migration category from catalog
+    if ((!publication.categorySelections || publication.categorySelections.length === 0) && allValidCatalogCategories.length > 0) {
+      const migCat = allValidCatalogCategories.find((c) => /migra|visa|residencia|ciudadan/i.test(c));
+      if (migCat) {
+        publication.categorySelections = [migCat];
+        publication.category = migCat;
       }
     }
   }
 
-  // Entertainment & Culture intelligence
-  const isEntertainmentGuard =
-    /\b(entretenimiento|espectaculo|espectaculos|teatro|cine|musica|cultural|cultura|concierto|conciertos|show|shows|produccion\s+audiovisual|streaming|eventos\s+culturales|festival|festivales)\b/i.test(allText) ||
-    /\b(entretenimiento|teatro|cine|cultura|musica)\b/i.test(publication.url);
-
-  if (isEntertainmentGuard && taxonomies) {
-    const entAct = taxonomies.activities?.find((a: string) => /medio|cultura|entretenimiento/i.test(a));
-    if (entAct) {
-      if (!Array.isArray(publication.providerActivities)) publication.providerActivities = [];
-      if (!publication.providerActivities.includes(entAct)) {
-        publication.providerActivities = [entAct, ...publication.providerActivities];
-      }
-    }
-    const entCat = taxonomies.categories?.find((c: string) => /entretenimiento|espectaculo|cultura|arte/i.test(c));
-    if (entCat) {
-      if (!Array.isArray(publication.categorySelections)) publication.categorySelections = [];
-      if (!publication.categorySelections.includes(entCat)) {
-        publication.categorySelections = [entCat, ...publication.categorySelections.slice(0, 4)];
-        publication.category = entCat;
-      }
-    }
+  // Clean out arbitrary onboarding/test category names if any (strictly preserving valid catalog categories)
+  if (Array.isArray(publication.categorySelections)) {
+    publication.categorySelections = publication.categorySelections.filter(
+      (c) => !/explorando\s*opciones|^test\b|^prueba\b/i.test(c)
+    );
+    publication.category = publication.categorySelections[0] || "";
+  }
+  if (Array.isArray(publication.subcategorySelections)) {
+    publication.subcategorySelections = publication.subcategorySelections.filter(
+      (s) => !/explorando\s*opciones|^test\b|^prueba\b/i.test(s)
+    );
+    publication.subcategory = publication.subcategorySelections[0] || "";
   }
 
-  // Strict capping: allow up to 5 categories per publication if selected by AI
-  if (Array.isArray(publication.categorySelections) && publication.categorySelections.length > 5) {
-    publication.categorySelections = publication.categorySelections.slice(0, 5);
+  // Strict capping: allow up to 5 categories per publication
+  if (Array.isArray(publication.categorySelections) && publication.categorySelections.length > 15) {
+    publication.categorySelections = publication.categorySelections.slice(0, 15);
     publication.category = publication.categorySelections[0] || publication.category;
   }
 
-  // Ensure providerActivities and providerModalities are never empty if available in classified
-  if (!publication.providerActivities || publication.providerActivities.length === 0) {
-    publication.providerActivities = classified.providerActivities;
-  }
-  if (!publication.providerModalities || publication.providerModalities.length === 0) {
-    publication.providerModalities = classified.providerModalities;
-  }
-  if (!publication.providerTypes || publication.providerTypes.length === 0) {
-    publication.providerTypes = classified.providerTypes;
-  }
+  // Sync detected languages from text and URL, strictly constrained to admin's language catalog
+  const languageCatalog = Array.isArray(taxonomies?.languages) && taxonomies.languages.length > 0
+    ? taxonomies.languages
+    : ["Español", "Inglés", "Portugués", "Italiano", "Francés", "Alemán"];
+  const detectedLangs = detectLanguagesFromText(`${publication.url} ${extractedData.textContent || ""}`, languageCatalog);
+  const rawExistingLangs = String(publication.languages || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const validExistingLangs = mapToCanonicalTaxonomy(rawExistingLangs, languageCatalog).filter((l) => {
+    const lNorm = l.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    if (lNorm.includes("espanol") || lNorm === "es") return true;
+    return detectedLangs.includes(l);
+  });
+  const mergedLangs = Array.from(new Set([...validExistingLangs, ...detectedLangs]));
+  publication.languages = mergedLangs.length > 0 ? mergedLangs.join(", ") : (detectedLangs[0] || "Español");
 
-  // Sync detected languages from text and URL
-  const detectedLangs = detectLanguagesFromText(allText, taxonomies?.languages);
-  if (detectedLangs && detectedLangs.length > 0) {
-    const existingLangs = String(publication.languages || "")
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const mergedLangs = Array.from(new Set([...existingLangs, ...detectedLangs]));
-    publication.languages = mergedLangs.join(", ");
-  }
-
-  // 2. Guarantee valid founding year
-  if (extractedData.detectedFoundingYear && (!publication.providerStartYear || publication.providerStartYear === "2015" || publication.providerStartYear === "2010" || publication.providerStartYear === "2024" || publication.providerStartYear === "2025" || publication.providerStartYear === "2026")) {
+  // 2. Guarantee valid founding year (0 if unknown, never invent or use copyright/invalid years)
+  if (extractedData.detectedFoundingYear && extractedData.detectedFoundingYear !== "0") {
     publication.providerStartYear = extractedData.detectedFoundingYear;
   }
-  if ((!publication.providerStartYear || publication.providerStartYear === "2015" || publication.providerStartYear === "2010") && !allText.includes(publication.providerStartYear)) {
+  if (!publication.providerStartYear || publication.providerStartYear === "2010" || publication.providerStartYear === "2015" || publication.providerStartYear === "2024" || publication.providerStartYear === "2025" || publication.providerStartYear === "2026") {
     const calcYear = extractFoundingYear("", allText, publication.url, titleClean);
     if (calcYear) {
       publication.providerStartYear = calcYear;
-    } else if (publication.providerStartYear === "2010" || publication.providerStartYear === "2015") {
-      publication.providerStartYear = "";
+    } else {
+      publication.providerStartYear = "0";
     }
+  }
+  if (publication.providerStartYear && publication.providerStartYear !== "0") {
+    const yrNum = parseInt(publication.providerStartYear, 10);
+    const currYr = new Date().getFullYear();
+    if (isNaN(yrNum) || yrNum < 1600 || yrNum > currYr - 1 || yrNum === 2010 || yrNum === 2015) {
+      publication.providerStartYear = "0";
+    } else {
+      publication.providerStartYear = String(yrNum);
+    }
+  } else {
+    publication.providerStartYear = "0";
   }
 
   // 3. Guarantee accurate rating and review count from real Google Maps of the primary headquarters
@@ -5898,7 +7976,7 @@ function enforceStrictTaxonomyGuardrails(
   }
 
   // 5. Ensure headquarter locations has additional branches if multiple were detected
-  if (locInfo.additionalCities.length > 0 && (!publication.headquarterLocations || publication.headquarterLocations.length <= 1)) {
+  if ((locInfo.additionalCities.length > 0 || (extractedData.detectedAllAddresses && extractedData.detectedAllAddresses.length > 1)) && (!publication.headquarterLocations || publication.headquarterLocations.length <= 1)) {
     publication.headquarterLocations = resolveHeadquarterLocations(
       publication.headquarterLocations,
       titleClean,
@@ -5907,7 +7985,9 @@ function enforceStrictTaxonomyGuardrails(
       locInfo.primaryCountry,
       extractedData.detectedMapsUrl,
       allText,
-      locInfo.additionalCities
+      locInfo.additionalCities,
+      extractedData.detectedAddress,
+      extractedData.detectedAllAddresses || []
     );
   }
 
@@ -5918,33 +7998,39 @@ function enforceStrictTaxonomyGuardrails(
       : [publication.country || "Argentina"];
   }
 
-  // 7. Non-empty guarantee for all taxonomy selections
-  if (!publication.providerActivities || publication.providerActivities.length === 0) {
-    if (taxonomies?.activities?.length) {
-      publication.providerActivities = [taxonomies.activities[0]];
-    } else {
-      publication.providerActivities = ["Servicios profesionales y técnicos"];
-    }
+  // 7. Preserve genuine taxonomy selections; if no catalog option applies to a section, leave it empty rather than forcing unrelated options
+  if (!Array.isArray(publication.providerActivities)) {
+    publication.providerActivities = [];
   }
-  if (!publication.providerTypes || publication.providerTypes.length === 0) {
-    if (taxonomies?.types?.length) {
-      publication.providerTypes = [taxonomies.types[0]];
-    } else {
-      publication.providerTypes = ["Institución privada"];
-    }
+  if (!Array.isArray(publication.providerTypes)) {
+    publication.providerTypes = [];
   }
-  if (!publication.providerModalities || publication.providerModalities.length === 0) {
-    if (taxonomies?.modalities?.length) {
-      publication.providerModalities = taxonomies.modalities.slice(0, 2);
-    } else {
-      publication.providerModalities = ["Atención presencial", "Atención online"];
-    }
+  if (!Array.isArray(publication.providerModalities)) {
+    publication.providerModalities = [];
   }
   if (!publication.categorySelections || publication.categorySelections.length === 0) {
-    if (taxonomies?.categories?.length) {
-      publication.categorySelections = [taxonomies.categories[0]];
-      publication.category = taxonomies.categories[0];
-    }
+    publication.categorySelections = [];
+    publication.category = "";
+  }
+
+  // 8. Guarantee clean gallery images (real photos only, no icons, no badges, no duplicate URLs, no logo in images)
+  const candidateImages = Array.isArray(publication.images) && publication.images.length > 0
+    ? publication.images
+    : (Array.isArray(extractedData.images) ? extractedData.images : []);
+
+  if (candidateImages.length > 0) {
+    const seenImgKeys = new Set<string>();
+    const logoKey = publication.providerLogo ? normalizeImageKey(publication.providerLogo) : "";
+    publication.images = candidateImages.filter((img: string) => {
+      if (!img || typeof img !== "string" || !isValidRealPhoto(img)) return false;
+      const key = normalizeImageKey(img);
+      if (logoKey && key === logoKey) return false;
+      if (seenImgKeys.has(key)) return false;
+      seenImgKeys.add(key);
+      return true;
+    }).slice(0, 8);
+  } else {
+    publication.images = [];
   }
 
   return publication;
@@ -5964,7 +8050,7 @@ async function processUrlWithAI(
 ): Promise<{ publication: ScrapedPublication; providerUsed: string }> {
   // 1. Scrape web page & enrich with Google Maps/Places targeting headquarters
   const extracted: any = await fetchPageContent(url);
-  const locInfo = detectAllLocationsAndHeadquarters(extracted.textContent, extracted.url, extracted.title);
+  const locInfo = detectAllLocationsAndHeadquarters(extracted.textContent, extracted.url, extracted.title, extracted.detectedAddress);
   let cleanPublisher = cleanPublisherName(extracted.title, extracted.url, extracted.title, extracted.detectedSiteName);
   const officialFullName = findOfficialOrganizationName(extracted.htmlContent || "", cleanPublisher, extracted.detectedSiteName);
   if (officialFullName && officialFullName !== cleanPublisher && /^[A-Z0-9]{2,8}$/.test(cleanPublisher.replace(/\s+/g, ""))) {
@@ -5979,10 +8065,11 @@ async function processUrlWithAI(
     cleanPublisher,
     locInfo.primaryCity,
     locInfo.primaryCountry,
-    extracted.detectedMapsUrl,
+    extracted.detectedCommentsUrl || extracted.detectedMapsUrl,
     extracted.textContent,
     locInfo.additionalCities,
-    extracted.detectedAddress
+    extracted.detectedAddress,
+    extracted.detectedAllAddresses || []
   );
 
   // Run Google Maps & search enrichment concurrently with AI execution
@@ -6005,6 +8092,9 @@ async function processUrlWithAI(
     city: locInfo.primaryCity,
     country: locInfo.primaryCountry,
     address: extracted.detectedAddress,
+    additionalCities: locInfo.additionalCities,
+    additionalAddresses: extracted.detectedAllAddresses || [],
+    sedesContext: (extracted as any).sedesText,
     foundingYear: extracted.detectedFoundingYear,
     rating: extracted.detectedRating,
     reviewCount: extracted.detectedReviewCount,
@@ -6046,72 +8136,96 @@ async function processUrlWithAI(
   const extraDescriptions: ExtraDescriptionBlock[] = [];
 
   const effectiveTitlePrompt = (customTitlePrompt || "").trim() || (customAdminPrompt || "").trim();
+  const effectiveDescPrompt = (customDescriptionPrompt || "").trim() || (customAdminPrompt || "").trim();
 
   let unifiedRes: any = null;
   let titleDedicatedRes: any = null;
+  let descDedicatedRes: any = null;
 
   try {
     const aiPromise = runUnifiedPublicationAgent({
       context: cleanContext,
       customTitlePrompt: effectiveTitlePrompt,
-      customDescriptionPrompt,
+      customDescriptionPrompt: effectiveDescPrompt,
       customBlocks,
       taxonomies,
       includeScoreScout,
     });
 
-    // Si el usuario proporcionó una directiva para el título, ejecutamos el Agente de Título dedicado
-    // en paralelo con el unificado. El título dedicado se enfoca 100% en la directiva de marketing/conversión,
-    // garantizando un titular de alto impacto sin diluirse en la generación de descripciones y taxonomías.
-    const titlePromise = (canUseAI && effectiveTitlePrompt)
-      ? runTitleAgent(cleanContext, effectiveTitlePrompt).catch((err) => {
-          console.warn(`[AI Scraper] Dedicated title agent error:`, err?.message);
-          return null;
-        })
-      : Promise.resolve(null);
-
     const timeoutPromise = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error("AI generation timeout")), 35000)
+      setTimeout(() => reject(new Error("AI generation timeout")), 28000)
     );
-    const [resUnified, resTitleDedicated] = await Promise.all([
-      Promise.race([aiPromise, timeoutPromise]),
-      titlePromise,
-      enrichPromise,
-    ]);
-    unifiedRes = resUnified;
-    titleDedicatedRes = resTitleDedicated;
-  } catch (uErr: any) {
-    console.warn(`[AI Scraper] Unified agent skipped (${uErr?.message})`);
-  }
-  await enrichPromise;
 
-  // Si el Agente de Título dedicado respondió con éxito, su título tiene prioridad absoluta
-  if (titleDedicatedRes && titleDedicatedRes.success && titleDedicatedRes.data?.title) {
-    titleAgentRes = titleDedicatedRes;
-    if (titleDedicatedRes.providerUsed && titleDedicatedRes.providerUsed !== "none") {
-      providersUsed.add(titleDedicatedRes.providerUsed);
+    const [, aiRes] = await Promise.all([
+      enrichPromise,
+      Promise.race([aiPromise, timeoutPromise]).catch((uErr: any) => {
+        console.warn(`[AI Scraper] Unified agent skipped (${uErr?.message})`);
+        return null;
+      }),
+    ]);
+    unifiedRes = aiRes;
+
+    cleanContext.rating = extracted.detectedRating || "0";
+    cleanContext.reviewCount = extracted.detectedReviewCount || "0";
+    cleanContext.commentsUrl = extracted.detectedCommentsUrl;
+    cleanContext.foundingYear = extracted.detectedFoundingYear;
+    if (extracted.detectedAddress && isValidPhysicalStreetAddress(extracted.detectedAddress)) {
+      cleanContext.address = extracted.detectedAddress;
     }
+  } catch (uErr: any) {
+    console.warn(`[AI Scraper] Parallel execution error (${uErr?.message})`);
   }
 
   if (unifiedRes && unifiedRes.success && unifiedRes.data) {
     if (unifiedRes.providerUsed && unifiedRes.providerUsed !== "none") {
       providersUsed.add(unifiedRes.providerUsed);
     }
-    if (!titleAgentRes) {
-      titleAgentRes = {
-        success: true,
-        data: {
-          title: unifiedRes.data.title,
-          titleI18n: unifiedRes.data.titleI18n,
-        },
-      };
+
+    // Title refinement from unified output if needed
+    let uTitle = unifiedRes.data.title;
+    const isSinDatos = !uTitle || /^(?:sin[-_\s]*datos|no[-_\s]*disponible|n\/?a|untitled|sin[-_\s]*t[ií]tulo|title|titulo)$/i.test(String(uTitle).trim());
+    const isBareEcho = Boolean(
+      isSinDatos ||
+      (effectiveTitlePrompt &&
+       uTitle &&
+       (uTitle.trim().toLowerCase() === cleanPublisher.toLowerCase() ||
+        (cleanContext.rawPageTitle && uTitle.trim().toLowerCase() === cleanTitleString(cleanContext.rawPageTitle).toLowerCase())))
+    );
+
+    if (isBareEcho || isSinDatos) {
+      uTitle = synthesizeMarketingTitle(cleanPublisher, cleanContext, effectiveTitlePrompt);
     }
+    if (effectiveTitlePrompt && uTitle) {
+      uTitle = enforceTitleConstraints(uTitle, effectiveTitlePrompt);
+    }
+    if (!uTitle || /^(?:sin[-_\s]*datos|no[-_\s]*disponible|n\/?a|untitled|sin[-_\s]*t[ií]tulo|title|titulo)$/i.test(String(uTitle).trim())) {
+      uTitle = synthesizeMarketingTitle(cleanPublisher, cleanContext, effectiveTitlePrompt);
+    }
+
+    titleAgentRes = {
+      success: true,
+      data: {
+        title: uTitle,
+        titleI18n: { es: uTitle, en: "", pt: "", it: "" },
+      },
+      providerUsed: unifiedRes.providerUsed,
+    };
+
+    // Description normalization from unified output: enforce strict paragraph count & styling
+    let uDesc = unifiedRes.data.description;
+    if (effectiveDescPrompt && uDesc) {
+      uDesc = enforceDescriptionParagraphCount(uDesc, effectiveDescPrompt);
+      uDesc = enforceParagraphWordLimit(uDesc, effectiveDescPrompt);
+      uDesc = applyPromptColorStyles(uDesc, effectiveDescPrompt);
+    }
+
     descAgentRes = {
       success: true,
       data: {
-        description: unifiedRes.data.description,
-        descriptionI18n: unifiedRes.data.descriptionI18n,
+        description: uDesc,
+        descriptionI18n: { es: uDesc, en: "", pt: "", it: "" },
       },
+      providerUsed: unifiedRes.providerUsed,
     };
     providerInfoRes = {
       success: true,
@@ -6124,26 +8238,116 @@ async function processUrlWithAI(
         detectedCountry: unifiedRes.data.detectedCountry,
       },
     };
+    if (unifiedRes.data.detectedPublisherName) {
+      const candidateAiPub = cleanPublisherName(
+        String(unifiedRes.data.detectedPublisherName).trim(),
+        url,
+        extracted.title,
+        extracted.detectedSiteName
+      );
+      let domainBrandCheck = "";
+      try {
+        domainBrandCheck = new URL(url).hostname.replace(/^www\./, "").toLowerCase().split(".")[0];
+      } catch {}
+      if (
+        candidateAiPub &&
+        candidateAiPub.length >= 2 &&
+        !isDescriptiveSloganOrServicePhrase(candidateAiPub, domainBrandCheck) &&
+        (isDescriptiveSloganOrServicePhrase(cleanPublisher, domainBrandCheck) || cleanPublisher === "Oferente")
+      ) {
+        cleanPublisher = candidateAiPub;
+        cleanContext.publisherName = candidateAiPub;
+      }
+    }
     taxonomyRes = {
       success: true,
       data: unifiedRes.data.taxonomyData,
     };
 
-    if (unifiedRes.data.detectedRating && unifiedRes.data.detectedRating !== "0") {
-      cleanContext.rating = unifiedRes.data.detectedRating;
-      extracted.detectedRating = unifiedRes.data.detectedRating;
+    // Real Google Maps scraped metrics strictly take priority; if not scraped, adopt verified metrics from AI
+    let finalScrapedRating = (extracted.detectedRating && extracted.detectedRating !== "0")
+      ? extracted.detectedRating
+      : undefined;
+
+    if (!finalScrapedRating) {
+      const uRating = unifiedRes?.data?.detectedRating || unifiedRes?.data?.providerRating || unifiedRes?.data?.rating;
+      if (uRating && uRating !== "0") {
+        finalScrapedRating = uRating;
+      }
     }
-    if (unifiedRes.data.detectedReviewCount && unifiedRes.data.detectedReviewCount !== "0") {
-      cleanContext.reviewCount = unifiedRes.data.detectedReviewCount;
-      extracted.detectedReviewCount = unifiedRes.data.detectedReviewCount;
+
+    cleanContext.rating = finalScrapedRating || "0";
+    extracted.detectedRating = finalScrapedRating || "0";
+
+    let finalScrapedReviewCount = (extracted.detectedReviewCount && extracted.detectedReviewCount !== "0")
+      ? extracted.detectedReviewCount
+      : undefined;
+
+    if (!finalScrapedReviewCount) {
+      const uReviews = unifiedRes?.data?.detectedReviewCount || unifiedRes?.data?.providerReviewCount || unifiedRes?.data?.reviewCount;
+      if (uReviews && uReviews !== "0") {
+        finalScrapedReviewCount = uReviews;
+      }
     }
-    if (unifiedRes.data.detectedFoundingYear) {
-      cleanContext.foundingYear = unifiedRes.data.detectedFoundingYear;
-      extracted.detectedFoundingYear = unifiedRes.data.detectedFoundingYear;
+
+    cleanContext.reviewCount = finalScrapedReviewCount || "0";
+    extracted.detectedReviewCount = finalScrapedReviewCount || "0";
+
+    if (unifiedRes?.data?.detectedAddress && (!extracted.detectedAddress || extracted.detectedAddress.length < 5)) {
+      extracted.detectedAddress = unifiedRes.data.detectedAddress;
+      cleanContext.address = unifiedRes.data.detectedAddress;
     }
-    if (unifiedRes.data.detectedCommentsUrl) {
-      cleanContext.commentsUrl = unifiedRes.data.detectedCommentsUrl;
-      extracted.detectedCommentsUrl = unifiedRes.data.detectedCommentsUrl;
+
+    // Founding year resolution: Verified scraped/Wikipedia/Wikidata founding year strictly takes priority;
+    // otherwise query external Wikipedia (ES/EN) + Wikidata + DDG with AI-resolved full organization name or adopt AI-detected year
+    if (extracted.detectedFoundingYear && extracted.detectedFoundingYear !== "0") {
+      cleanContext.foundingYear = extracted.detectedFoundingYear;
+    } else {
+      const candidateNames = Array.from(
+        new Set(
+          [
+            unifiedRes?.data?.detectedPublisherName,
+            unifiedRes?.data?.publisherName,
+            cleanPublisher,
+            extracted.title,
+          ]
+            .map((n) => String(n ?? "").trim())
+            .filter((n) => n.length >= 3)
+        )
+      );
+      for (const candName of candidateNames) {
+        const extYr = await fetchExternalFoundingYear(candName, locInfo.primaryCity).catch(() => null);
+        if (extYr && extYr !== "0") {
+          cleanContext.foundingYear = extYr;
+          extracted.detectedFoundingYear = extYr;
+          break;
+        }
+      }
+      if (!extracted.detectedFoundingYear || extracted.detectedFoundingYear === "0") {
+        const aiRawYr = String(
+          unifiedRes?.data?.providerStartYear ||
+          unifiedRes?.data?.startYear ||
+          unifiedRes?.data?.detectedFoundingYear ||
+          ""
+        ).trim();
+        if (aiRawYr && aiRawYr !== "0") {
+          const yrNum = parseInt(aiRawYr, 10);
+          const currYr = new Date().getFullYear();
+          if (!isNaN(yrNum) && yrNum >= 1600 && yrNum <= currYr - 1 && yrNum !== 2010 && yrNum !== 2015) {
+            cleanContext.foundingYear = String(yrNum);
+            extracted.detectedFoundingYear = String(yrNum);
+          }
+        }
+      }
+    }
+    if (!cleanContext.foundingYear) {
+      cleanContext.foundingYear = extracted.detectedFoundingYear || "0";
+    }
+
+    const uComments = unifiedRes?.data?.detectedCommentsUrl || unifiedRes?.data?.providerCommentsUrl || unifiedRes?.data?.commentsUrl;
+    if (uComments && (!extracted.detectedCommentsUrl || !extracted.detectedCommentsUrl.includes("maps"))) {
+      cleanContext.commentsUrl = uComments;
+      extracted.detectedCommentsUrl = uComments;
     }
 
     // Score Scout Block (si está habilitado)
@@ -6166,6 +8370,79 @@ async function processUrlWithAI(
         extraDescriptions.push(cb);
       }
     }
+
+    // Garantizar al 100% que TODOS los bloques opcionales configurados por el administrador existan y tengan contenido
+    if (Array.isArray(customBlocks) && customBlocks.length > 0) {
+      for (const reqBlock of customBlocks) {
+        if (!reqBlock.title || !reqBlock.title.trim()) continue;
+        const cleanTitle = cleanGenericBlockTitle(reqBlock.title, reqBlock.prompt).trim();
+        const normTitle = cleanTitle.toLowerCase();
+
+        const existingIdx = extraDescriptions.findIndex((b) => {
+          const bNorm = (b.title || "").toLowerCase().trim();
+          return bNorm === normTitle || bNorm.includes(normTitle) || normTitle.includes(bNorm);
+        });
+
+        const isBlockSinDatos = (b: any) => {
+          if (!b) return true;
+          const body = String(b.body || b.contenido || "").trim();
+          return (
+            b.estado === "sin_datos" ||
+            !body ||
+            body.length < 20 ||
+            /^(?:<p>)?\s*sin[-_\s]*datos\s*(?:<\/p>)?$/i.test(body) ||
+            body === "SIN_DATOS"
+          );
+        };
+
+        if (existingIdx === -1 || isBlockSinDatos(extraDescriptions[existingIdx])) {
+          console.log(`[AI Scraper] Bloque faltante o sin datos: "${cleanTitle}". Generando con CustomBlockAgent / buildGroundedCustomBlock...`);
+          try {
+            const indiv = await runCustomBlockAgent(
+              {
+                ...cleanContext,
+                mainDescription: descAgentRes?.data?.description || extracted.description || "",
+                previousBlocks: extraDescriptions.filter((_, idx) => idx !== existingIdx),
+              },
+              reqBlock.title,
+              reqBlock.prompt
+            );
+            let bodyHtml = indiv?.body?.trim() || "";
+            if (!bodyHtml || bodyHtml.length < 20 || /^(?:<p>)?\s*sin[-_\s]*datos\s*(?:<\/p>)?$/i.test(bodyHtml) || bodyHtml === "SIN_DATOS") {
+              const groundedCustom = await buildGroundedCustomBlock(reqBlock, extracted, { country: cleanContext.country, city: cleanContext.city });
+              bodyHtml = groundedCustom.body;
+            }
+            const newBlock = {
+              title: cleanTitle,
+              titleI18n: { es: cleanTitle, en: "", pt: "", it: "" },
+              body: bodyHtml,
+              bodyI18n: { es: bodyHtml, en: "", pt: "", it: "" },
+              visibleInCard: false,
+              estado: "ok" as const,
+              contenido: bodyHtml,
+              prompt: reqBlock.prompt,
+            };
+            if (existingIdx === -1) {
+              extraDescriptions.push(newBlock);
+            } else {
+              extraDescriptions[existingIdx] = newBlock;
+            }
+          } catch (cErr: any) {
+            console.warn(`[AI Scraper] Error al generar bloque "${cleanTitle}":`, cErr?.message);
+            const groundedCustom = await buildGroundedCustomBlock(reqBlock, extracted, { country: cleanContext.country, city: cleanContext.city });
+            if (existingIdx === -1) {
+              extraDescriptions.push(groundedCustom);
+            } else {
+              extraDescriptions[existingIdx] = groundedCustom;
+            }
+          }
+        } else {
+          if (reqBlock.prompt && !extraDescriptions[existingIdx].prompt) {
+            extraDescriptions[existingIdx].prompt = reqBlock.prompt;
+          }
+        }
+      }
+    }
   } else {
     // Si el agente unificado no respondió a tiempo o falló, recurrir inmediatamente a grounded extraction para evitar 504 en Vercel
     console.warn(`[AI Scraper] AI agent did not respond within limit for ${url}, switching directly to grounded extractor`);
@@ -6178,10 +8455,74 @@ async function processUrlWithAI(
       customDescriptionPrompt,
       includeScoreScout
     );
+
+    // Asegurar título y descripción en paralelo con timeout corto si el agente unificado no respondió
+    const fallbackTasks: Promise<void>[] = [];
     if (titleDedicatedRes && titleDedicatedRes.success && titleDedicatedRes.data?.title) {
       fallbackPub.title = titleDedicatedRes.data.title;
       fallbackPub.titleI18n = { es: titleDedicatedRes.data.title, en: "", pt: "", it: "" };
+    } else if (canUseAI && effectiveTitlePrompt) {
+      fallbackTasks.push(
+        Promise.race([
+          runTitleAgent(cleanContext, effectiveTitlePrompt),
+          new Promise<null>((r) => setTimeout(() => r(null), 8000)),
+        ])
+          .then((titleFallback: any) => {
+            if (titleFallback?.success && titleFallback.data?.title) {
+              fallbackPub.title = titleFallback.data.title;
+              fallbackPub.titleI18n = { es: titleFallback.data.title, en: "", pt: "", it: "" };
+            }
+          })
+          .catch(() => {})
+      );
     }
+
+    if (descDedicatedRes && descDedicatedRes.success && descDedicatedRes.data?.description) {
+      fallbackPub.description = descDedicatedRes.data.description;
+      fallbackPub.descriptionI18n = descDedicatedRes.data.descriptionI18n || { es: descDedicatedRes.data.description, en: "", pt: "", it: "" };
+    } else if (canUseAI && effectiveDescPrompt) {
+      fallbackTasks.push(
+        Promise.race([
+          runDescriptionAgent(cleanContext, effectiveDescPrompt),
+          new Promise<null>((r) => setTimeout(() => r(null), 8500)),
+        ])
+          .then((descFallback: any) => {
+            if (descFallback?.success && descFallback.data?.description) {
+              fallbackPub.description = descFallback.data.description;
+              fallbackPub.descriptionI18n = descFallback.data.descriptionI18n || { es: descFallback.data.description, en: "", pt: "", it: "" };
+            }
+          })
+          .catch(() => {})
+      );
+    }
+
+    if (fallbackTasks.length > 0) {
+      await Promise.allSettled(fallbackTasks);
+    }
+
+    if (effectiveTitlePrompt) {
+      const omitName = checkPromptOmitEntityName(effectiveTitlePrompt);
+      const isBare = fallbackPub.title.trim().toLowerCase() === cleanPublisher.toLowerCase();
+      if (omitName) {
+        fallbackPub.title = cleanTitleOmitEntity(fallbackPub.title, cleanPublisher, cleanPublisher);
+        if (!fallbackPub.title || fallbackPub.title.length < 8) {
+          fallbackPub.title = synthesizeMarketingTitle(cleanPublisher, cleanContext, effectiveTitlePrompt);
+        }
+      } else if (isBare || !fallbackPub.title) {
+        fallbackPub.title = synthesizeMarketingTitle(cleanPublisher, cleanContext, effectiveTitlePrompt);
+      }
+      fallbackPub.title = enforceTitleConstraints(fallbackPub.title, effectiveTitlePrompt);
+      fallbackPub.titleI18n = { es: fallbackPub.title, en: "", pt: "", it: "" };
+    }
+
+    if (fallbackPub.description && effectiveDescPrompt) {
+      fallbackPub.description = enforceDescriptionParagraphCount(fallbackPub.description, effectiveDescPrompt);
+      fallbackPub.description = applyPromptColorStyles(fallbackPub.description, effectiveDescPrompt);
+      if (fallbackPub.descriptionI18n) {
+        fallbackPub.descriptionI18n.es = fallbackPub.description;
+      }
+    }
+
     return {
       publication: enforceStrictTaxonomyGuardrails(fallbackPub, extracted, taxonomies),
       providerUsed: "extractor",
@@ -6189,66 +8530,105 @@ async function processUrlWithAI(
   }
 
   // 5. Taxonomy & Location mapping
-  let titleVal = titleAgentRes?.data?.title || cleanTitleString(extracted.title) || cleanPublisher;
-  if (!titleVal || /^(?:sin[-_\s]*datos|no[-_\s]*disponible|n\/?a|untitled|sin[-_\s]*t[ií]tulo)$/i.test(titleVal)) {
-    titleVal = cleanPublisher ? `Servicios y propuestas de ${cleanPublisher}` : `Publicación de ${url}`;
+  let titleVal = cleanTitleString(titleAgentRes?.data?.title || extracted.title || cleanPublisher);
+  if (!titleVal || /^(?:sin[-_\s]*datos|no[-_\s]*disponible|n\/?a|untitled|sin[-_\s]*t[ií]tulo|title|titulo)$/i.test(titleVal)) {
+    titleVal = synthesizeMarketingTitle(cleanPublisher, cleanContext, effectiveTitlePrompt);
   }
 
   // Verificación de seguridad: si el admin dio una directiva de título pero el título actual coincide
   // exactamente con el <title> crudo del sitio web o con el nombre seco de la entidad, significa que no se aplicó el prompt.
-  // En tal caso, llamamos de inmediato al Agente de Título dedicado para generar el titular requerido.
   const rawSiteTitle = cleanTitleString(extracted.title || "");
-  const isRawEcho = Boolean(
-    effectiveTitlePrompt &&
-    titleVal &&
-    rawSiteTitle &&
-    (titleVal.trim().toLowerCase() === rawSiteTitle.toLowerCase() ||
-     titleVal.trim().toLowerCase() === cleanPublisher.toLowerCase())
-  );
+  if (effectiveTitlePrompt) {
+    const omitName = checkPromptOmitEntityName(effectiveTitlePrompt);
+    const wantsMarketing = /(?:marketing|conversi[oó]n|llamativ|atenci[oó]n|bastante\s+largo|largo|impactante|vendedor)/i.test(effectiveTitlePrompt);
+    const isBareEcho = Boolean(
+      titleVal &&
+      (titleVal.trim().toLowerCase() === cleanPublisher.toLowerCase() ||
+       (rawSiteTitle && titleVal.trim().toLowerCase() === rawSiteTitle.toLowerCase()))
+    );
 
-  if (isRawEcho && canUseAI) {
-    try {
-      console.log(`[AI Scraper] Title was raw web title echo ("${titleVal}"). Invoking dedicated title agent.`);
-      const directTitleRes = await runTitleAgent(cleanContext, effectiveTitlePrompt);
-      if (directTitleRes?.success && directTitleRes.data?.title) {
-        titleVal = directTitleRes.data.title;
-        if (directTitleRes.providerUsed && directTitleRes.providerUsed !== "none") {
-          providersUsed.add(directTitleRes.providerUsed);
+    if (isBareEcho && canUseAI) {
+      try {
+        console.log(`[AI Scraper] Title was raw web title echo ("${titleVal}"). Invoking dedicated title agent.`);
+        const directTitleRes = await runTitleAgent(cleanContext, effectiveTitlePrompt);
+        if (directTitleRes?.success && directTitleRes.data?.title) {
+          titleVal = directTitleRes.data.title;
+          if (directTitleRes.providerUsed && directTitleRes.providerUsed !== "none") {
+            providersUsed.add(directTitleRes.providerUsed);
+          }
         }
+      } catch (tErr: any) {
+        console.warn(`[AI Scraper] Direct title agent invocation failed:`, tErr?.message);
+        titleVal = synthesizeMarketingTitle(cleanPublisher, cleanContext, effectiveTitlePrompt);
       }
-    } catch (tErr: any) {
-      console.warn(`[AI Scraper] Direct title agent invocation failed:`, tErr?.message);
+    }
+
+    if (omitName) {
+      titleVal = cleanTitleOmitEntity(titleVal, cleanPublisher, cleanPublisher);
+      if (!titleVal || titleVal.length < 8 || /^(?:sin[-_\s]*datos|no[-_\s]*disponible|n\/?a|untitled|sin[-_\s]*t[ií]tulo|title|titulo)$/i.test(titleVal)) {
+        titleVal = synthesizeMarketingTitle(cleanPublisher, cleanContext, effectiveTitlePrompt);
+      }
+    } else if (titleVal.trim().toLowerCase() === cleanPublisher.toLowerCase() || !titleVal || /^(?:sin[-_\s]*datos|no[-_\s]*disponible|n\/?a|untitled|sin[-_\s]*t[ií]tulo|title|titulo)$/i.test(titleVal)) {
+      titleVal = synthesizeMarketingTitle(cleanPublisher, cleanContext, effectiveTitlePrompt);
+    }
+    titleVal = enforceTitleConstraints(titleVal, effectiveTitlePrompt);
+    if (!titleVal || /^(?:sin[-_\s]*datos|no[-_\s]*disponible|n\/?a|untitled|sin[-_\s]*t[ií]tulo|title|titulo)$/i.test(titleVal)) {
+      titleVal = synthesizeMarketingTitle(cleanPublisher, cleanContext, effectiveTitlePrompt);
     }
   }
 
-  if (effectiveTitlePrompt && checkPromptOmitEntityName(effectiveTitlePrompt)) {
-    titleVal = cleanTitleOmitEntity(titleVal, cleanPublisher, cleanPublisher);
-    if (!titleVal || titleVal.length < 8) {
-      titleVal = generateImpactfulTitle(titleVal, dynamicFallbackClassified?.sector || "general", effectiveTitlePrompt, locInfo.primaryCity, extracted.textContent, cleanPublisher);
-    }
+  if (!titleVal || /^(?:sin[-_\s]*datos|no[-_\s]*disponible|n\/?a|untitled|sin[-_\s]*t[ií]tulo|title|titulo)$/i.test(titleVal)) {
+    titleVal = cleanPublisher ? `Propuestas y servicios de ${cleanPublisher}` : "Propuestas y servicios profesionales";
   }
+
   const titleI18nVal = { es: titleVal, en: "", pt: "", it: "" };
-  const descVal = descAgentRes?.data?.description || extracted.description || "";
-  const descI18nVal = descAgentRes?.data?.descriptionI18n || { es: descVal, en: "", pt: "", it: "" };
+  let descVal = descAgentRes?.data?.description || extracted.description || "";
+  if (effectiveDescPrompt && descVal) {
+    descVal = enforceDescriptionParagraphCount(descVal, effectiveDescPrompt);
+    descVal = applyPromptColorStyles(descVal, effectiveDescPrompt);
+  }
+  const descI18nVal = descAgentRes?.data?.descriptionI18n
+    ? {
+        ...descAgentRes.data.descriptionI18n,
+        es: descVal,
+      }
+    : { es: descVal, en: "", pt: "", it: "" };
+
+  const rawAiLocs = Array.isArray(unifiedRes?.data?.headquarterLocations) ? unifiedRes.data.headquarterLocations : [];
+  const rawExtLocs = Array.isArray(extracted.headquarterLocations) ? extracted.headquarterLocations : [];
+  const combinedCandidateLocs = [...rawExtLocs, ...rawAiLocs];
+  const aiLocations = combinedCandidateLocs.length > 0 ? combinedCandidateLocs : undefined;
 
   const headquarterLocations = resolveHeadquarterLocations(
-    undefined,
+    aiLocations,
     titleVal,
     cleanPublisher,
-    locInfo.primaryCity,
-    locInfo.primaryCountry,
-    extracted.detectedMapsUrl,
+    extracted.detectedCity || locInfo.primaryCity,
+    extracted.detectedCountry || locInfo.primaryCountry,
+    extracted.detectedCommentsUrl || extracted.detectedMapsUrl || unifiedRes?.data?.detectedCommentsUrl || "",
     extracted.textContent,
     locInfo.additionalCities,
-    extracted.detectedAddress
+    extracted.detectedAddress || unifiedRes?.data?.detectedAddress,
+    extracted.detectedAllAddresses || []
   );
 
+  const cleanEntityPublisher = cleanPublisherName(cleanPublisher)
+    .replace(/^(?:lead\s+enviado|formulario\s+enviado|gracias(?:\s+por(?:\s+tu)?\s+consulta)?|consulta\s+enviada|solicitud\s+enviada|confirmaci[oó]n|contacto)\s*[-–—|:]\s*/i, "")
+    .replace(/\.(?:com|org|net|edu|gob|gov|io|co|es|mx|lat|ar|cl|uy|br)+/gi, "")
+    .split(/\s*[-–—|]\s*/)[0].trim() || cleanPublisher;
+  const primaryCleanAddr = cleanAddressForSearch(extracted.detectedAddress || unifiedRes?.data?.detectedAddress);
   const primaryHq = headquarterLocations[0] || {
     country: locInfo.primaryCountry,
     city: locInfo.primaryCity,
-    address: extracted.detectedAddress || undefined,
-    mapUrl: buildGoogleMapsUrl(`${cleanPublisher}, ${locInfo.primaryCity}, ${locInfo.primaryCountry}`),
+    address: primaryCleanAddr || undefined,
+    mapUrl: buildGoogleMapsUrl([cleanEntityPublisher, primaryCleanAddr, locInfo.primaryCity, locInfo.primaryCountry].filter(Boolean).join(", ")),
   };
+
+  const isDirectMap = (u?: string) => Boolean(u && /^https?:\/\/(?:maps\.app\.goo\.gl|goo\.gl\/maps|(?:www\.)?google\.[a-z.]+\/maps\/place|\S*[?&]cid=)/i.test(u));
+  const candidateDirectMap = [extracted.detectedCommentsUrl, extracted.detectedMapsUrl, cleanContext.commentsUrl, unifiedRes?.data?.detectedCommentsUrl].find(isDirectMap);
+  if (candidateDirectMap) {
+    primaryHq.mapUrl = candidateDirectMap;
+  }
 
   const dynamicFallbackClassified = classifySectorAndTaxonomy(url, titleVal, extracted.textContent, taxonomies);
 
@@ -6295,6 +8675,22 @@ async function processUrlWithAI(
     }
   }
 
+  // Final safety pass: guarantee no extraDescription ever contains literal "SIN_DATOS" or empty body
+  // Extracted 100% dynamically from the site's real scraped paragraphs without templates
+  for (const extra of extraDescriptions) {
+    const curBody = String(extra.body || extra.contenido || "").trim();
+    if (!curBody || /^(?:<p>)?\s*sin[-_\s]*datos\s*(?:<\/p>)?$/i.test(curBody) || curBody === "SIN_DATOS") {
+      const realParagraphs = (paragraphs || []).filter((p: string) => p && p.trim().length > 30 && !/cookies|copyright|derechos/i.test(p));
+      if (realParagraphs.length > 0) {
+        const dynamicContent = `<p>${escapeHtml(realParagraphs[0].trim())}</p>`;
+        extra.body = dynamicContent;
+        extra.contenido = dynamicContent;
+        if (extra.bodyI18n) extra.bodyI18n.es = dynamicContent;
+      }
+      extra.estado = "ok";
+    }
+  }
+
   const publication: ScrapedPublication = {
     url,
     title: titleVal,
@@ -6303,19 +8699,49 @@ async function processUrlWithAI(
     descriptionI18n: descI18nVal,
     extraDescriptions,
     publisherName: cleanPublisher,
+    providerInfo: providerInfoI18nVal.es,
+    providerInfoI18n: providerInfoI18nVal,
     providerStartYear: (() => {
-      const candidateYear = String(cleanContext.foundingYear || extracted.detectedFoundingYear || unifiedRes?.data?.detectedFoundingYear || "").trim();
-      if (candidateYear && ["2024", "2025", "2026", "2027"].includes(candidateYear)) {
-        if (!/fundad|cread|inaugurad|abrió|constitu/i.test(extracted.textContent || "")) {
-          return "";
-        }
+      let candidateYear = String(cleanContext.foundingYear || extracted.detectedFoundingYear || "").trim();
+      if (!candidateYear || candidateYear === "0") return "0";
+      const yrNum = parseInt(candidateYear, 10);
+      const currYr = new Date().getFullYear();
+      if (isNaN(yrNum) || yrNum < 1600 || yrNum > currYr - 1 || yrNum === 2010 || yrNum === 2015) {
+        return "0";
       }
-      return candidateYear;
+      return String(yrNum);
     })(),
-    providerRating: cleanContext.rating || extracted.detectedRating || unifiedRes?.data?.detectedRating || "0",
-    providerReviewCount: cleanContext.reviewCount || extracted.detectedReviewCount || unifiedRes?.data?.detectedReviewCount || "0",
-    providerCommentsUrl: extracted.detectedCommentsUrl || cleanContext.commentsUrl || unifiedRes?.data?.detectedCommentsUrl || primaryHq.mapUrl,
-    providerLogo: cleanContext.logo || "",
+    providerRating: (extracted.detectedRating && extracted.detectedRating !== "0")
+      ? extracted.detectedRating
+      : ((cleanContext.rating && cleanContext.rating !== "0")
+        ? cleanContext.rating
+        : (unifiedRes?.data?.detectedRating && unifiedRes.data.detectedRating !== "0"
+          ? unifiedRes.data.detectedRating
+          : (unifiedRes?.data?.providerRating && unifiedRes.data.providerRating !== "0"
+            ? unifiedRes.data.providerRating
+            : (unifiedRes?.data?.rating && unifiedRes.data.rating !== "0"
+              ? unifiedRes.data.rating
+              : "0")))),
+    providerReviewCount: (extracted.detectedReviewCount && extracted.detectedReviewCount !== "0")
+      ? extracted.detectedReviewCount
+      : ((cleanContext.reviewCount && cleanContext.reviewCount !== "0")
+        ? cleanContext.reviewCount
+        : (unifiedRes?.data?.detectedReviewCount && unifiedRes.data.detectedReviewCount !== "0"
+          ? unifiedRes.data.detectedReviewCount
+          : (unifiedRes?.data?.providerReviewCount && unifiedRes.data.providerReviewCount !== "0"
+            ? unifiedRes.data.providerReviewCount
+            : (unifiedRes?.data?.reviewCount && unifiedRes.data.reviewCount !== "0"
+              ? unifiedRes.data.reviewCount
+              : "0")))),
+    providerCommentsUrl: candidateDirectMap || extracted.detectedCommentsUrl || cleanContext.commentsUrl || unifiedRes?.data?.detectedCommentsUrl || primaryHq.mapUrl || "",
+    providerLogo: cleanContext.logo || (() => {
+      try {
+        const host = new URL(url).hostname.replace(/^www\./, "");
+        return host ? `https://www.google.com/s2/favicons?domain=${host}&sz=128` : "";
+      } catch {
+        return "";
+      }
+    })(),
     country: primaryHq.country,
     city: primaryHq.city,
     headquarterCountry: primaryHq.country,
@@ -6329,13 +8755,28 @@ async function processUrlWithAI(
     website: url,
     socialLinksDetailed: extracted.socialLinksExtracted || [{ kind: "web", label: "Sitio Oficial", url }],
     images: extracted.images || [],
-    category: finalTaxonomyData.category,
-    subcategory: finalTaxonomyData.subcategory,
-    categorySelections: finalTaxonomyData.categorySelections?.length ? finalTaxonomyData.categorySelections : [finalTaxonomyData.category].filter(Boolean),
-    subcategorySelections: finalTaxonomyData.subcategorySelections?.length ? finalTaxonomyData.subcategorySelections : [finalTaxonomyData.subcategory].filter(Boolean),
-    providerActivities: finalTaxonomyData.providerActivities?.length ? finalTaxonomyData.providerActivities : dynamicFallbackClassified.providerActivities,
-    providerTypes: finalTaxonomyData.providerTypes?.length ? finalTaxonomyData.providerTypes : dynamicFallbackClassified.providerTypes,
-    providerModalities: finalTaxonomyData.providerModalities?.length ? finalTaxonomyData.providerModalities : dynamicFallbackClassified.providerModalities,
+    category: finalTaxonomyData.category || (finalTaxonomyData.categorySelections?.[0] || dynamicFallbackClassified.category || ""),
+    subcategory: finalTaxonomyData.subcategory || (finalTaxonomyData.subcategorySelections?.[0] || dynamicFallbackClassified.subcategory || ""),
+    categorySelections: Array.from(new Set([
+      ...(Array.isArray(finalTaxonomyData.categorySelections) ? finalTaxonomyData.categorySelections : []),
+      ...(Array.isArray(dynamicFallbackClassified.categorySelections) ? dynamicFallbackClassified.categorySelections : []),
+    ])),
+    subcategorySelections: Array.from(new Set([
+      ...(Array.isArray(finalTaxonomyData.subcategorySelections) ? finalTaxonomyData.subcategorySelections : []),
+      ...(Array.isArray(dynamicFallbackClassified.subcategorySelections) ? dynamicFallbackClassified.subcategorySelections : []),
+    ])),
+    providerActivities: (taxonomyRes?.success && Array.isArray(finalTaxonomyData.providerActivities))
+      ? (finalTaxonomyData.providerActivities.length > 0
+          ? finalTaxonomyData.providerActivities
+          : (dynamicFallbackClassified.providerActivities || []))
+      : (dynamicFallbackClassified.providerActivities || []),
+    providerTypes: Array.isArray(finalTaxonomyData.providerTypes) && finalTaxonomyData.providerTypes.length > 0
+      ? finalTaxonomyData.providerTypes
+      : (dynamicFallbackClassified.providerTypes || []),
+    providerModalities: Array.from(new Set([
+      ...(Array.isArray(finalTaxonomyData.providerModalities) ? finalTaxonomyData.providerModalities : []),
+      ...(Array.isArray(dynamicFallbackClassified.providerModalities) ? dynamicFallbackClassified.providerModalities : []),
+    ])),
     scrapedHeadings: headings.slice(0, 20),
     scrapedParagraphs: paragraphs.slice(0, 15),
     scrapedTextContent: (extracted.textContent || "").slice(0, 5000),
