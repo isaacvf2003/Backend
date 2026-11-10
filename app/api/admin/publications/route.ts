@@ -203,14 +203,27 @@ export async function PATCH(req: Request) {
 
     const body = await req.json();
     const id = String(body.id ?? "").trim();
-    const status = String(body.status ?? "").trim();
-    if (!id || !status) {
-      return NextResponse.json({ ok: false, error: "Missing id or status" }, { status: 400 });
+    if (!id) {
+      return NextResponse.json({ ok: false, error: "Missing id" }, { status: 400 });
+    }
+
+    const data: Record<string, unknown> = {};
+    if (body.status !== undefined) data.status = String(body.status).trim();
+    if (body.titleI18n !== undefined) data.titleI18n = body.titleI18n;
+    if (body.descriptionI18n !== undefined) data.descriptionI18n = body.descriptionI18n;
+    if (body.categoryI18n !== undefined) data.categoryI18n = body.categoryI18n;
+    if (body.subcategoryI18n !== undefined) data.subcategoryI18n = body.subcategoryI18n;
+    if (body.fields !== undefined) data.fields = body.fields;
+    if (body.socialLinks !== undefined) data.socialLinks = body.socialLinks;
+    if (body.languages !== undefined) data.languages = body.languages;
+
+    if (Object.keys(data).length === 0) {
+      return NextResponse.json({ ok: false, error: "No fields to update" }, { status: 400 });
     }
 
     const updated = await prisma.publication.update({
       where: { id },
-      data: { status },
+      data,
       include: {
         filterOptions: {
           include: { filterOption: true },
