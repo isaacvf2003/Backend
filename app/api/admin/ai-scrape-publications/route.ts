@@ -7658,8 +7658,7 @@ function enforceStrictTaxonomyGuardrails(
   const allValidCatalogCategories: string[] = Array.from(new Set([
     ...(taxonomies?.categories || []),
     ...(taxonomies?.categoryTree || [])
-      .filter((b: any) => !b.blockTaxonomy || b.blockTaxonomy === "categoria")
-      .flatMap((b: any) => (b.parentCategories || []).filter((p: any) => !p.categoryTaxonomy || p.categoryTaxonomy === "categoria").map((p: any) => p.name)),
+      .flatMap((b: any) => (b.parentCategories || []).map((p: any) => p.name)),
   ].filter(Boolean)));
 
   const allValidCatalogSubcategories: string[] = Array.from(new Set([
@@ -7941,7 +7940,9 @@ function enforceStrictTaxonomyGuardrails(
   if (publication.providerStartYear && publication.providerStartYear !== "0") {
     const yrNum = parseInt(publication.providerStartYear, 10);
     const currYr = new Date().getFullYear();
-    if (isNaN(yrNum) || yrNum < 1600 || yrNum > currYr - 1 || yrNum === 2010 || yrNum === 2015) {
+    const inText = allText.includes(String(yrNum));
+    const isKnownOrg = Boolean(externalFoundingCache.get((publication.publisherName || "").toLowerCase().trim()));
+    if (isNaN(yrNum) || yrNum < 1600 || yrNum > currYr - 1 || yrNum === 2010 || yrNum === 2015 || (!inText && !isKnownOrg)) {
       publication.providerStartYear = "0";
     } else {
       publication.providerStartYear = String(yrNum);
@@ -8153,7 +8154,7 @@ async function processUrlWithAI(
     });
 
     const timeoutPromise = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error("AI generation timeout")), 28000)
+      setTimeout(() => reject(new Error("AI generation timeout")), 48000)
     );
 
     const [, aiRes] = await Promise.all([
@@ -8333,9 +8334,13 @@ async function processUrlWithAI(
         if (aiRawYr && aiRawYr !== "0") {
           const yrNum = parseInt(aiRawYr, 10);
           const currYr = new Date().getFullYear();
-          if (!isNaN(yrNum) && yrNum >= 1600 && yrNum <= currYr - 1 && yrNum !== 2010 && yrNum !== 2015) {
+          const inText = extracted.textContent && extracted.textContent.includes(String(yrNum));
+          if (!isNaN(yrNum) && yrNum >= 1600 && yrNum <= currYr - 1 && yrNum !== 2010 && yrNum !== 2015 && inText) {
             cleanContext.foundingYear = String(yrNum);
             extracted.detectedFoundingYear = String(yrNum);
+          } else {
+            cleanContext.foundingYear = "0";
+            extracted.detectedFoundingYear = "0";
           }
         }
       }
