@@ -493,14 +493,27 @@ export async function sendTravelServiceStatusEmail(params: {
   const reapplyBlock = params.reapplyUrl && ["rechazado", "falta info"].includes(params.status)
     ? `<p style="font-size:15px;line-height:1.5;margin:14px 0 0">${txt.reapply}</p><div style="margin-top:14px"><a href="${params.reapplyUrl}" style="display:inline-block;background:#0ea5b7;color:#fff;text-decoration:none;padding:10px 14px;border-radius:10px;font-weight:600">${txt.cta}</a></div>`
     : "";
-  const optionsBlock = params.status === "aprobado"
+  const optionsBlock = params.status === "aprobado" && (params.featuredOneTimeUrl || params.keepFreeUrl)
     ? `
-      <div style="margin-top:14px;padding:12px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0">
-        <div style="font-weight:600;margin-bottom:10px">Opciones de plan</div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap">
-          ${params.keepFreeUrl ? `<a href="${params.keepFreeUrl}" style="display:inline-block;background:#0ea5b7;color:#fff;text-decoration:none;padding:8px 12px;border-radius:10px;font-weight:600">Seguir gratis</a>` : ""}
-          ${params.featuredOneTimeUrl ? `<a href="${params.featuredOneTimeUrl}" style="display:inline-block;background:#1d4ed8;color:#fff;text-decoration:none;padding:8px 12px;border-radius:10px;font-weight:600">Pagar 120 días</a>` : ""}
-          ${params.featuredMonthlyUrl ? `<a href="${params.featuredMonthlyUrl}" style="display:inline-block;background:#7c3aed;color:#fff;text-decoration:none;padding:8px 12px;border-radius:10px;font-weight:600">Pagar mensual</a>` : ""}
+      <div style="margin-top:22px;padding:20px;border-radius:18px;background:#f8fafc;border:1px solid #e2e8f0">
+        <div style="font-size:16px;font-weight:700;color:#0f172a;margin-bottom:14px">Opciones para tu publicación</div>
+        <div style="display:flex;gap:12px;flex-wrap:wrap">
+          ${params.featuredOneTimeUrl ? `
+            <div style="flex:1;min-width:220px;padding:16px;border-radius:14px;background:#f0fdfa;border:2px solid #0ea5e9">
+              <span style="display:inline-block;background:linear-gradient(135deg,#0ea5e9,#2563eb);color:#fff;font-size:10px;font-weight:800;letter-spacing:0.06em;padding:3px 8px;border-radius:999px;margin-bottom:8px">★ RECOMENDADO</span>
+              <div style="font-weight:700;color:#0f172a;font-size:15px;margin-bottom:2px">Plan Destacado (120 días)</div>
+              <div style="font-size:13px;color:#0284c7;margin-bottom:12px">Primeros puestos en búsquedas y contacto directo</div>
+              <a href="${escapeHtml(params.featuredOneTimeUrl)}" style="display:block;text-align:center;background:linear-gradient(135deg,#0ea5e9,#2563eb);color:#fff;text-decoration:none;padding:10px 14px;border-radius:10px;font-weight:700;font-size:14px">Activar Destacado (120 días) →</a>
+            </div>
+          ` : ""}
+          ${params.keepFreeUrl ? `
+            <div style="flex:1;min-width:220px;padding:16px;border-radius:14px;background:#ffffff;border:1px solid #cbd5e1">
+              <span style="display:inline-block;background:#e2e8f0;color:#475569;font-size:10px;font-weight:700;letter-spacing:0.06em;padding:3px 8px;border-radius:999px;margin-bottom:8px">GRATIS</span>
+              <div style="font-weight:700;color:#334155;font-size:15px;margin-bottom:2px">Plan Gratuito (60 días)</div>
+              <div style="font-size:13px;color:#64748b;margin-bottom:12px">Presencia estándar en el catálogo</div>
+              <a href="${escapeHtml(params.keepFreeUrl)}" style="display:block;text-align:center;background:#f8fafc;color:#0f172a;border:1.5px solid #94a3b8;text-decoration:none;padding:9px 14px;border-radius:10px;font-weight:600;font-size:14px">Seguir Gratis (60 días)</a>
+            </div>
+          ` : ""}
         </div>
       </div>
     `
@@ -681,7 +694,7 @@ export async function sendTravelServiceExpiryReminderEmail(params: {
   recipientName?: string | null;
   keepFreeUrl: string;
   featuredOneTimeUrl: string;
-  featuredMonthlyUrl: string;
+  featuredMonthlyUrl?: string;
 }) {
   const locale = normalizeLocale(params.locale);
   const subjectMap = {
@@ -690,13 +703,128 @@ export async function sendTravelServiceExpiryReminderEmail(params: {
     pt: "Sua publicação está prestes a expirar na TravelGrin",
     it: "La tua pubblicazione sta per scadere su TravelGrin",
   } as const;
-  const cta = {
-    es: { free: "Seguir gratis", oneTime: "Pagar 120 días", monthly: "Pagar mensual" },
-    en: { free: "Keep free", oneTime: "Pay 120 days", monthly: "Pay monthly" },
-    pt: { free: "Continuar grátis", oneTime: "Pagar 120 dias", monthly: "Pagar mensal" },
-    it: { free: "Continua gratis", oneTime: "Paga 120 giorni", monthly: "Paga mensile" },
+  const dateObj = new Date(params.expirationIso);
+  const dateLocale = locale === "en" ? "en-US" : locale === "pt" ? "pt-BR" : locale === "it" ? "it-IT" : "es-AR";
+  const formattedDate = !Number.isNaN(dateObj.getTime())
+    ? dateObj.toLocaleDateString(dateLocale, {
+        day: "numeric",
+        month: "long",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      })
+    : params.expirationIso;
+
+  const copy = {
+    es: {
+      alertBadge: "Aviso de vencimiento",
+      alertText: (name: string, date: string) =>
+        `Tu publicación ${name ? `<strong>${escapeHtml(name)}</strong>` : ""} está programada para caducar el <strong>${escapeHtml(date)}</strong>.`,
+      chooseIntro: "Para continuar recibiendo consultas de viajeros en TravelGrin, elegí cómo deseas continuar:",
+      featuredBadge: "★ RECOMENDADO",
+      featuredTitle: "Plan Destacado (120 días)",
+      featuredSubtitle: "Máxima visibilidad y contactos directos garantizados",
+      featuredFeatures: [
+        "Primeros puestos prioritarios en el buscador inteligente y filtros por país",
+        "Insignia dorada de \"Destacado\" para mayor confianza de los viajeros",
+        "Enlaces directos a tu WhatsApp, sitio web y redes sociales",
+        "120 días de presencia activa ininterrumpida",
+      ],
+      featuredCta: "Elegir Plan Destacado (120 días) →",
+      freeBadge: "GRATIS",
+      freeTitle: "Seguir en Plan Gratuito (60 días)",
+      freeSubtitle: "Mantené tu publicación visible en el catálogo general",
+      freeFeatures: [
+        "60 días adicionales de vigencia activa",
+        "Presencia en el catálogo general de TravelGrin",
+        "Renovación inmediata con 1 solo clic",
+      ],
+      freeCta: "Continuar Gratis (60 días)",
+      footerNote: "Si no realizás ninguna acción antes del vencimiento, tu publicación se pausará temporalmente hasta que elijas renovarla.",
+    },
+    en: {
+      alertBadge: "Expiration Notice",
+      alertText: (name: string, date: string) =>
+        `Your publication ${name ? `<strong>${escapeHtml(name)}</strong>` : ""} is scheduled to expire on <strong>${escapeHtml(date)}</strong>.`,
+      chooseIntro: "To continue receiving traveler inquiries on TravelGrin, choose how you want to continue:",
+      featuredBadge: "★ RECOMMENDED",
+      featuredTitle: "Featured Plan (120 days)",
+      featuredSubtitle: "Maximum visibility and direct traveler contacts",
+      featuredFeatures: [
+        "Top priority placement in smart search and destination filters",
+        "Golden \"Featured\" trust badge for higher conversions",
+        "Direct links to your WhatsApp, website, and social channels",
+        "120 continuous days of active visibility",
+      ],
+      featuredCta: "Choose Featured (120 days) →",
+      freeBadge: "FREE",
+      freeTitle: "Keep Free Plan (60 days)",
+      freeSubtitle: "Keep your publication listed in the general directory",
+      freeFeatures: [
+        "60 additional days of active presence",
+        "Listed in TravelGrin general catalog",
+        "Instant 1-click renewal",
+      ],
+      freeCta: "Continue Free (60 days)",
+      footerNote: "If no action is taken before expiration, your publication will be paused until you choose to renew.",
+    },
+    pt: {
+      alertBadge: "Aviso de expiração",
+      alertText: (name: string, date: string) =>
+        `Sua publicação ${name ? `<strong>${escapeHtml(name)}</strong>` : ""} está programada para expirar em <strong>${escapeHtml(date)}</strong>.`,
+      chooseIntro: "Para continuar recebendo contatos de viajantes na TravelGrin, escolha como deseja continuar:",
+      featuredBadge: "★ RECOMENDADO",
+      featuredTitle: "Plano Destacado (120 dias)",
+      featuredSubtitle: "Visibilidade máxima e contatos diretos garantidos",
+      featuredFeatures: [
+        "Primeiras posições prioritárias na busca inteligente e filtros por país",
+        "Selo dourado de \"Destaque\" para transmitir máxima confiança",
+        "Links diretos para seu WhatsApp, site e redes sociais",
+        "120 dias de presença ativa ininterrupta",
+      ],
+      featuredCta: "Escolher Destacado (120 dias) →",
+      freeBadge: "GRÁTIS",
+      freeTitle: "Continuar no Plano Grátis (60 dias)",
+      freeSubtitle: "Mantenha sua publicação visível no catálogo geral",
+      freeFeatures: [
+        "60 dias adicionais de vigência ativa",
+        "Presença contínua no diretório da TravelGrin",
+        "Renovação imediata com apenas 1 clique",
+      ],
+      freeCta: "Continuar Grátis (60 dias)",
+      footerNote: "Se nenhuma ação for realizada antes do vencimento, sua publicação será pausada até que você decida renová-la.",
+    },
+    it: {
+      alertBadge: "Avviso di scadenza",
+      alertText: (name: string, date: string) =>
+        `La tua pubblicazione ${name ? `<strong>${escapeHtml(name)}</strong>` : ""} scadrà il <strong>${escapeHtml(date)}</strong>.`,
+      chooseIntro: "Per continuare a ricevere richieste dai viaggiatori su TravelGrin, scegli come continuare:",
+      featuredBadge: "★ CONSIGLIATO",
+      featuredTitle: "Piano in Evidenza (120 giorni)",
+      featuredSubtitle: "Massima visibilità e contatti diretti garantiti",
+      featuredFeatures: [
+        "Primi posti prioritari nella ricerca intelligente e filtri per destinazione",
+        "Distintivo dorato \"In Evidenza\" per la massima fiducia",
+        "Link diretti a WhatsApp, sito web e canali social",
+        "120 giorni di presenza attiva ininterrotta",
+      ],
+      featuredCta: "Scegli in Evidenza (120 giorni) →",
+      freeBadge: "GRATIS",
+      freeTitle: "Continua nel Piano Gratuito (60 giorni)",
+      freeSubtitle: "Mantieni la tua pubblicazione nel catalogo generale",
+      freeFeatures: [
+        "60 giorni aggiuntivi di presenza attiva",
+        "Presenza nel catalogo generale TravelGrin",
+        "Rinnovo immediato con 1 solo clic",
+      ],
+      freeCta: "Continua Gratis (60 giorni)",
+      footerNote: "Se non effettui alcuna azione prima della scadenza, la pubblicazione verrà temporaneamente sospesa fino al rinnovo.",
+    },
   } as const;
-  const label = cta[locale];
+
+  const txt = copy[locale];
+  const safeName = params.publicationName ? String(params.publicationName).trim() : "";
+
   await sendEmail({
     to: params.email,
     subject: subjectMap[locale],
@@ -705,14 +833,83 @@ export async function sendTravelServiceExpiryReminderEmail(params: {
       title: subjectMap[locale],
       recipientName: params.recipientName,
       bodyHtml: `
-        <p style="margin:0 0 16px;font-size:15px;line-height:1.7;color:#334155">
-          Tu publicacion ${params.publicationName ? `<strong>${escapeHtml(params.publicationName)}</strong>` : ""} esta por caducar el ${escapeHtml(new Date(params.expirationIso).toLocaleString("es-AR"))}.
+        <!-- Expiration Alert Box -->
+        <div style="margin:0 0 22px;padding:16px 18px;border-radius:16px;background:#fffbeb;border:1px solid #fef3c7">
+          <div style="font-size:12px;font-weight:800;color:#92400e;text-transform:uppercase;letter-spacing:0.06em;margin-bottom:6px">
+            ⏰ ${txt.alertBadge}
+          </div>
+          <div style="font-size:15px;line-height:1.6;color:#78350f">
+            ${txt.alertText(safeName, formattedDate)}
+          </div>
+        </div>
+
+        <p style="margin:0 0 20px;font-size:15px;line-height:1.7;color:#334155">
+          ${txt.chooseIntro}
         </p>
-        <p style="margin:0 0 16px;font-size:15px;line-height:1.7;color:#334155">Elegi como queres continuar:</p>
-        <div style="display:flex;gap:10px;flex-wrap:wrap">
-          <a href="${escapeHtml(params.keepFreeUrl)}" style="padding:10px 14px;border-radius:12px;background:#0ea5b7;color:#fff;text-decoration:none;font-weight:600">${label.free}</a>
-          <a href="${escapeHtml(params.featuredOneTimeUrl)}" style="padding:10px 14px;border-radius:12px;background:#1d4ed8;color:#fff;text-decoration:none;font-weight:600">${label.oneTime}</a>
-          <a href="${escapeHtml(params.featuredMonthlyUrl)}" style="padding:10px 14px;border-radius:12px;background:#7c3aed;color:#fff;text-decoration:none;font-weight:600">${label.monthly}</a>
+
+        <!-- Option 1: Featured 120 Days (Recommended) -->
+        <div style="margin:0 0 20px;padding:24px;border-radius:20px;background:#f0fdfa;border:2px solid #0ea5e9;box-shadow:0 6px 24px rgba(14,165,233,0.12)">
+          <div style="margin-bottom:10px">
+            <span style="display:inline-block;background:linear-gradient(135deg,#0ea5e9 0%,#2563eb 100%);color:#ffffff;font-size:11px;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;padding:4px 12px;border-radius:999px">
+              ${txt.featuredBadge}
+            </span>
+          </div>
+          <div style="font-size:20px;font-weight:800;color:#0f172a;line-height:1.25;margin-bottom:4px">
+            ${txt.featuredTitle}
+          </div>
+          <div style="font-size:14px;color:#0284c7;font-weight:600;margin-bottom:16px">
+            ${txt.featuredSubtitle}
+          </div>
+          <table cellpadding="0" cellspacing="0" border="0" style="width:100%;margin-bottom:20px">
+            ${txt.featuredFeatures
+              .map(
+                (f) => `
+              <tr>
+                <td style="vertical-align:top;padding:4px 8px 4px 0;color:#0284c7;font-size:16px;line-height:1.4;font-weight:bold;width:20px">✓</td>
+                <td style="vertical-align:top;padding:4px 0;color:#334155;font-size:14px;line-height:1.5">${escapeHtml(f)}</td>
+              </tr>
+            `,
+              )
+              .join("")}
+          </table>
+          <a href="${escapeHtml(params.featuredOneTimeUrl)}" style="display:block;text-align:center;box-sizing:border-box;background:linear-gradient(135deg,#0ea5e9 0%,#2563eb 100%);color:#ffffff;text-decoration:none;font-size:16px;font-weight:700;padding:14px 22px;border-radius:14px;box-shadow:0 4px 14px rgba(37,99,235,0.32)">
+            ${txt.featuredCta}
+          </a>
+        </div>
+
+        <!-- Option 2: Keep Free 60 Days -->
+        <div style="margin:0 0 20px;padding:22px;border-radius:20px;background:#ffffff;border:1.5px solid #cbd5e1">
+          <div style="margin-bottom:8px">
+            <span style="display:inline-block;background:#e2e8f0;color:#475569;font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;padding:3px 10px;border-radius:999px">
+              ${txt.freeBadge}
+            </span>
+          </div>
+          <div style="font-size:18px;font-weight:700;color:#1e293b;line-height:1.3;margin-bottom:4px">
+            ${txt.freeTitle}
+          </div>
+          <div style="font-size:14px;color:#64748b;margin-bottom:14px">
+            ${txt.freeSubtitle}
+          </div>
+          <table cellpadding="0" cellspacing="0" border="0" style="width:100%;margin-bottom:18px">
+            ${txt.freeFeatures
+              .map(
+                (f) => `
+              <tr>
+                <td style="vertical-align:top;padding:3px 8px 3px 0;color:#64748b;font-size:15px;line-height:1.4;font-weight:bold;width:20px">✓</td>
+                <td style="vertical-align:top;padding:3px 0;color:#475569;font-size:14px;line-height:1.5">${escapeHtml(f)}</td>
+              </tr>
+            `,
+              )
+              .join("")}
+          </table>
+          <a href="${escapeHtml(params.keepFreeUrl)}" style="display:block;text-align:center;box-sizing:border-box;background:#f8fafc;color:#0f172a;border:1.5px solid #94a3b8;text-decoration:none;font-size:15px;font-weight:600;padding:12px 18px;border-radius:14px">
+            ${txt.freeCta}
+          </a>
+        </div>
+
+        <!-- Clarification Footer -->
+        <div style="padding:14px 18px;border-radius:14px;background:#f8fafc;border:1px solid #e2e8f0;font-size:13px;line-height:1.6;color:#64748b;text-align:center">
+          ${txt.footerNote}
         </div>
       `,
     }),

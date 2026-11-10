@@ -33,12 +33,10 @@ export async function GET() {
 export async function POST(req: Request) {
   try {
     const body = await req.json().catch(() => ({}));
-    const country = String(body?.country ?? "").trim();
     const serviceId = String(body?.serviceId ?? "").trim();
     const promoCode = String(body?.promoCode ?? "").trim();
     const amount = Number(body?.amount ?? 0);
     const requestedCurrency = String(body?.currency ?? "").trim().toUpperCase();
-    const email = String(body?.email ?? "").trim();
     const locale = String(body?.locale ?? "es").trim().toLowerCase();
     const requestedPaymentType = String(body?.paymentType ?? "one_time").trim().toLowerCase();
     const paymentType = requestedPaymentType === "monthly" ? "monthly" : "one_time";
@@ -46,6 +44,23 @@ export async function POST(req: Request) {
     const planType = requestedPlanType === "featured_monthly" || paymentType === "monthly"
       ? "featured_monthly"
       : "featured_120d";
+
+    let serviceExtra: Record<string, any> = {};
+    let serviceEmail: string | null = null;
+    if (serviceId) {
+      const serviceRows = await prisma.$queryRawUnsafe<Array<{ email: string | null; whatSearching: string | null }>>(
+        `SELECT email, "whatSearching" FROM travel_services WHERE id = $1 LIMIT 1`,
+        serviceId,
+      );
+      if (serviceRows[0]) {
+        serviceEmail = serviceRows[0].email;
+        serviceExtra = parseJsonObject(serviceRows[0].whatSearching);
+      }
+    }
+
+    const email = String(body?.email ?? "").trim() || String(serviceEmail ?? serviceExtra.email ?? "").trim();
+    const country = String(body?.country ?? "").trim() || String(serviceExtra.country ?? serviceExtra.destinationCountry ?? serviceExtra.destination ?? serviceExtra.originCountry ?? "").trim();
+
     const frontendBase = String(
       process.env.FRONTEND_URL ??
       process.env.NEXT_PUBLIC_SITE_URL ??
@@ -83,11 +98,6 @@ export async function POST(req: Request) {
     if (!Number.isFinite(finalAmount) || finalAmount < 0) {
       return NextResponse.json({ ok: false, error: "No hay precio activo configurado para este plan y pais." }, { status: 400 });
     }
-    const serviceRows = await prisma.$queryRawUnsafe<Array<{ whatSearching: string | null }>>(
-      `SELECT "whatSearching" FROM travel_services WHERE id = $1 LIMIT 1`,
-      serviceId,
-    );
-    const serviceExtra = parseJsonObject(serviceRows[0]?.whatSearching);
 
     const pending = await createPendingTravelServicePayment({
       serviceId,

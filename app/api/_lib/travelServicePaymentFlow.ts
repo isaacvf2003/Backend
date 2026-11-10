@@ -187,6 +187,9 @@ async function syncLinkedPublicationExpiry(input: {
             fields = CASE WHEN $3::boolean THEN COALESCE(fields, '{}'::jsonb) || $5::jsonb ELSE fields END,
             "updatedAt" = NOW()
         WHERE COALESCE(fields->>'sourceServiceId', '') = $1
+           OR COALESCE(fields->>'relatedSubmissionId', '') = $1
+           OR COALESCE(fields->>'serviceId', '') = $1
+           OR id = $1
       `,
       sourceId,
       input.expirationIso,

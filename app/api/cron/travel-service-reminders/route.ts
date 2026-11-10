@@ -99,8 +99,7 @@ export async function GET(req: Request) {
       const locale = String(extra.locale ?? "es");
       const publicationName = String(extra.name ?? extra.profileName ?? "").trim() || null;
       const keepFreeUrl = `${baseUrl}/?featuredPayment=keep_free&serviceId=${encodeURIComponent(serviceId)}`;
-      const featuredOneTimeUrl = `${baseUrl}/?featuredPayment=upgrade_one_time&serviceId=${encodeURIComponent(serviceId)}`;
-      const featuredMonthlyUrl = `${baseUrl}/?featuredPayment=upgrade_monthly&serviceId=${encodeURIComponent(serviceId)}`;
+      const featuredOneTimeUrl = `${baseUrl}/featured-payment-launch?serviceId=${encodeURIComponent(serviceId)}&planType=featured_120d&state=renew`;
 
       await sendTravelServiceExpiryReminderEmail({
         email,
@@ -110,7 +109,6 @@ export async function GET(req: Request) {
         recipientName: String(extra.name ?? "").trim(),
         keepFreeUrl,
         featuredOneTimeUrl,
-        featuredMonthlyUrl,
       }).catch(() => null);
 
       extra.lastReminderKey = reminderKey;
