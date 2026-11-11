@@ -5,6 +5,11 @@ import {
   applyPromptColorStyles,
   checkPromptOmitEntityName,
   cleanTitleOmitEntity,
+  enforceDescriptionParagraphCount,
+  enforceParagraphWordLimit,
+  synthesizeMarketingTitle,
+  enforceTitleConstraints,
+  buildRichProviderInfo,
 } from "@/app/lib/aiPublicationAgents";
 
 export const maxDuration = 60;
@@ -60,14 +65,14 @@ let cachedRefineModel: string | null = null;
 
 async function callGemini(prompt: string, apiKey: string, temperature = 0.92): Promise<string> {
   const candidateModels = [
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
     "gemini-2.0-flash",
     "gemini-2.0-flash-lite",
-    "gemini-1.5-flash",
-    "gemini-1.5-flash-8b",
   ];
   let lastError: any = null;
   const startTime = Date.now();
-  const MAX_TOTAL_GEMINI_MS = 7500; // Stay strictly below Vercel's 10s serverless timeout
+  const MAX_TOTAL_GEMINI_MS = 8500; // Stay strictly below Vercel's 10s serverless timeout
 
   const tryModel = async (model: string): Promise<string | null> => {
     if (Date.now() - startTime > MAX_TOTAL_GEMINI_MS) {
@@ -83,7 +88,7 @@ async function callGemini(prompt: string, apiKey: string, temperature = 0.92): P
     };
 
     try {
-      const remainingMs = Math.max(2000, Math.min(3800, MAX_TOTAL_GEMINI_MS - (Date.now() - startTime)));
+      const remainingMs = Math.max(2500, Math.min(5500, MAX_TOTAL_GEMINI_MS - (Date.now() - startTime)));
       let res = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
         {
@@ -101,7 +106,7 @@ async function callGemini(prompt: string, apiKey: string, temperature = 0.92): P
           {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            signal: AbortSignal.timeout(2800),
+            signal: AbortSignal.timeout(3500),
             body: JSON.stringify(payload),
           }
         );
@@ -114,7 +119,7 @@ async function callGemini(prompt: string, apiKey: string, temperature = 0.92): P
           {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            signal: AbortSignal.timeout(3000),
+            signal: AbortSignal.timeout(3500),
             body: JSON.stringify({
               contents: payload.contents,
               generationConfig: { temperature },
@@ -125,7 +130,9 @@ async function callGemini(prompt: string, apiKey: string, temperature = 0.92): P
 
       if (res.ok) {
         const data = await res.json();
-        const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
+        const parts: any[] = data?.candidates?.[0]?.content?.parts || [];
+        const nonThoughtParts = parts.filter((p) => !p?.thought && typeof p?.text === "string");
+        const text = (nonThoughtParts.length > 0 ? nonThoughtParts.map((p) => p.text).join("") : parts?.[0]?.text) || "{}";
         return text.replace(/```json\s*|```/gi, "").trim();
       } else {
         const errText = await res.text().catch(() => "");
@@ -207,7 +214,7 @@ async function callOpenAI(prompt: string, apiKey: string, temperature = 0.92): P
           "Content-Type": "application/json",
           Authorization: `Bearer ${apiKey}`,
         },
-        signal: AbortSignal.timeout(18000),
+        signal: AbortSignal.timeout(4000),
         body: JSON.stringify({
           model,
           temperature,
@@ -387,6 +394,8 @@ REGLAS ESTRICTAS DE VARIACIÓN:
       const aiPrompt = autoTranslate
         ? `Eres un redactor y especialista en marketing para Travelgrin.
 Genera un título comercial, atractivo y de alta conversión cumpliendo rigurosamente la instrucción del administrador.
+REGLA ESTRICTA DE LÍMITE DE PALABRAS Y EXTENSIÓN: Si el administrador solicita un límite de palabras (ej: "máximo 25 palabras", "un límite de 25 palabras", "hasta 20 palabras", "menos de 15 palabras", "tope de 25 palabras"): CUMPLE ESTRICTAMENTE Y NO SUPERES esa cantidad de palabras. Cuenta las palabras con exactitud antes de emitir la respuesta. Además, redacta un titular completo, llamativo y atractivo que aproveche bien la extensión solicitada (ej: si pide hasta 25 palabras, aprovecha una extensión sustancial de 15 a 25 palabras; no devuelvas un título telegráfico de solo 5 palabras).
+MÁXIMA LIBERTAD Y CERO PLANTILLAS: Cumple fielmente la directiva del administrador sin forzar plantillas predefinidas.
 INSTRUCCIÓN DEL ADMINISTRADOR (MÁXIMA PRIORIDAD): "${prompt}"
 ${negativeConstraintNotice}
 ${variationDirective}
@@ -403,9 +412,11 @@ Devuelve ÚNICAMENTE un objeto JSON con:
     "pt": "Título em português",
     "it": "Titolo in italiano"
   }
-}`
+} `
         : `Eres un redactor y especialista en marketing para Travelgrin.
 Genera un título comercial, atractivo y de alta conversión cumpliendo rigurosamente la instrucción del administrador en idioma ${sourceLang}.
+REGLA ESTRICTA DE LÍMITE DE PALABRAS Y EXTENSIÓN: Si el administrador solicita un límite de palabras (ej: "máximo 25 palabras", "un límite de 25 palabras", "hasta 20 palabras", "menos de 15 palabras", "tope de 25 palabras"): CUMPLE ESTRICTAMENTE Y NO SUPERES esa cantidad de palabras. Cuenta las palabras con exactitud antes de emitir la respuesta. Además, redacta un titular completo, llamativo y atractivo que aproveche bien la extensión solicitada (ej: si pide hasta 25 palabras, aprovecha una extensión sustancial de 15 a 25 palabras; no devuelvas un título telegráfico de solo 5 palabras).
+MÁXIMA LIBERTAD Y CERO PLANTILLAS: Cumple fielmente la directiva del administrador sin forzar plantillas predefinidas.
 INSTRUCCIÓN DEL ADMINISTRADOR (MÁXIMA PRIORIDAD): "${prompt}"
 ${negativeConstraintNotice}
 ${variationDirective}
@@ -420,19 +431,44 @@ Devuelve ÚNICAMENTE un objeto JSON rápido con:
 
       const parsed = await callAI(aiPrompt, "title");
       let titleRes = parsed.title || parsed.titleI18n?.[sourceLang] || parsed.titleI18n?.es || currentTitle || currentText;
+      const wantsMarketing = /(?:marketing|conversi[oó]n|llamativ|atenci[oó]n|bastante\s+largo|largo|impactante|vendedor)/i.test(prompt);
+      const isBare = titleRes.trim().toLowerCase() === entityLabel.toLowerCase();
+
       if (omitName) {
         titleRes = cleanTitleOmitEntity(titleRes, entityLabel, publisherName);
         if (!titleRes || titleRes.length < 8) {
-          titleRes = cleanTitleOmitEntity(currentText || currentTitle || "", entityLabel, publisherName) || "Propuestas y Servicios";
+          titleRes = synthesizeMarketingTitle(entityLabel, {
+            url: url || "",
+            publisherName: entityLabel,
+            headings: scrapedHeadings,
+            paragraphs: scrapedParagraphs,
+            mainText: scrapedTextContent,
+            city,
+            country,
+          }, prompt);
         }
+      } else if (!titleRes || (isBare && !wantsMarketing)) {
+        titleRes = synthesizeMarketingTitle(entityLabel, {
+          url: url || "",
+          publisherName: entityLabel,
+          headings: scrapedHeadings,
+          paragraphs: scrapedParagraphs,
+          mainText: scrapedTextContent,
+          city,
+          country,
+        }, prompt);
       }
+      titleRes = enforceTitleConstraints(titleRes, prompt);
       const translations = parsed.titleI18n || {
         [sourceLang]: titleRes,
         ...(sourceLang === "es" ? { es: titleRes } : {}),
       };
-      if (omitName && translations) {
+      if (translations) {
         for (const lang of Object.keys(translations)) {
-          translations[lang] = cleanTitleOmitEntity(translations[lang], entityLabel, publisherName);
+          if (omitName) {
+            translations[lang] = cleanTitleOmitEntity(translations[lang], entityLabel, publisherName);
+          }
+          translations[lang] = enforceTitleConstraints(translations[lang] || titleRes, prompt);
           if (!translations[lang] || translations[lang].length < 8) {
             translations[lang] = titleRes;
           }
@@ -459,8 +495,9 @@ ${contextFacts}
 
 REGLAS DE MÁXIMA PRIORIDAD:
 1. AUTORIDAD EDITORIAL SUPREMA: Cumple fielmente y al pie de la letra la instrucción del administrador:
-   - Si pide una cantidad exacta de párrafos (ej: "5 párrafos"), REDACTA EXACTAMENTE ESA CANTIDAD DE PÁRRAFOS en HTML <p>...</p>.
-   - Si pide subtítulos en negrita o letras negras y su explicación, cada párrafo debe comenzar con <p><strong>Título del Párrafo:</strong> Explicación persuasiva y detallada...</p>.
+   - Si pide una cantidad exacta de párrafos (ej: "2 párrafos", "5 párrafos"), REDACTA EXACTAMENTE ESA CANTIDAD DE PÁRRAFOS en HTML <p>...</p>.
+   - Si pide subtítulos o títulos con su explicación o pide colores (ej: "con los títulos en letras azules y su explicación", "letras amarillo", etc.), aplica el estilo inline exacto pedido: azul (#0066cc), rojo (#dc2626), amarillo (#ca8a04). Cada párrafo debe comenzar con <p><strong style="color: ...">Título del Párrafo:</strong> Explicación detallada...</p>. Si no pide colores pero pide subtítulos, usa <p><strong>Subtítulo:</strong> Explicación...</p>.
+   - REGLA ESTRICTA DE LÍMITE DE PALABRAS EN CADA PÁRRAFO: Si el administrador solicita un límite de palabras en cada párrafo (ej: "máximo 50 palabras en cada párrafo", "un límite de 50 palabras", "hasta 50 palabras"): CUMPLE ESTRICTAMENTE Y NO SUPERES esa cantidad en ningún párrafo. Además, DESARROLLA Y EXPLAYA el contenido con riqueza informativa y persuasión para acercarte a la extensión solicitada (entre 38 y 50 palabras por párrafo; NO escribas párrafos pobres o telegráficos de solo 15-20 palabras). Cuenta las palabras con exactitud antes de emitir la respuesta.
    - Si pide emojis o iconos, inclúyelos con total naturalidad en los subtítulos o texto según lo solicitado.
    - Si pide tono comercial, persuasivo o de conversión, aplícalo con fluidez.
 2. CERO PLANTILLAS RÍGIDAS: Prohibido usar plantillas fijas o hablar de clínicas/salud si la entidad es de otro rubro (ej: educación, hotelería, etc.). Redacción personalizada y basada estrictamente en la entidad real.
@@ -485,10 +522,11 @@ ${contextFacts}
 
 REGLAS DE MÁXIMA PRIORIDAD:
 1. AUTORIDAD EDITORIAL SUPREMA: Cumple fielmente y al pie de la letra la instrucción del administrador:
-   - Si pide una cantidad exacta de párrafos (ej: "5 párrafos"), REDACTA EXACTAMENTE ESA CANTIDAD DE PÁRRAFOS en HTML <p>...</p>.
-   - Si pide subtítulos en negrita o letras negras y su explicación, cada párrafo debe comenzar con <p><strong>Título del Párrafo:</strong> Explicación persuasiva y detallada...</p>.
+   - Si pide una cantidad exacta de párrafos (ej: "2 párrafos", "5 párrafos"), REDACTA EXACTAMENTE ESA CANTIDAD DE PÁRRAFOS en HTML <p>...</p>.
+   - Si pide subtítulos o títulos con su explicación o pide colores (ej: "con los títulos en letras azules y su explicación", "letras amarillo", etc.), aplica el estilo inline exacto pedido: azul (#0066cc), rojo (#dc2626), amarillo (#ca8a04). Cada párrafo debe comenzar con <p><strong style="color: ...">Título del Párrafo:</strong> Explicación persuasiva y detallada con excelente SEO...</p>. Si no pide colores pero pide subtítulos, usa <p><strong>Subtítulo:</strong> Explicación...</p>.
+   - REGLA ESTRICTA DE LÍMITE DE PALABRAS EN CADA PÁRRAFO: Si el administrador solicita un límite de palabras en cada párrafo (ej: "máximo 50 palabras en cada párrafo", "un límite de 50 palabras", "hasta 50 palabras"): CUMPLE ESTRICTAMENTE Y NO SUPERES esa cantidad en ningún párrafo. Además, DESARROLLA Y EXPLAYA el contenido con riqueza informativa y persuasión para acercarte a la extensión solicitada (entre 38 y 50 palabras por párrafo; NO escribas párrafos pobres o telegráficos de solo 15-20 palabras). Cuenta las palabras con exactitud antes de emitir la respuesta.
    - Si pide emojis o iconos, inclúyelos con total naturalidad en los subtítulos o texto según lo solicitado.
-   - Si pide tono comercial, persuasivo o de conversión, aplícalo con fluidez.
+   - Si pide tono comercial, persuasivo, SEO o de conversión, aplícalo con fluidez.
 2. CERO PLANTILLAS RÍGIDAS: Prohibido usar plantillas fijas o hablar de clínicas/salud si la entidad es de otro rubro. Redacción personalizada, humana y directa.
 3. Formato HTML limpio: Estructura en párrafos <p>...</p>.
 Devuelve ÚNICAMENTE un objeto JSON rápido con:
@@ -497,11 +535,23 @@ Devuelve ÚNICAMENTE un objeto JSON rápido con:
 }`;
 
       const parsed = await callAI(aiPrompt, "description");
-      const descRes = parsed.description || parsed.descriptionI18n?.[sourceLang] || parsed.descriptionI18n?.es || currentText;
+      let descRes = parsed.description || parsed.descriptionI18n?.[sourceLang] || parsed.descriptionI18n?.es || currentText;
+      if (prompt && descRes) {
+        descRes = enforceDescriptionParagraphCount(descRes, prompt);
+        descRes = enforceParagraphWordLimit(descRes, prompt);
+        descRes = applyPromptColorStyles(descRes, prompt);
+      }
       const translations = parsed.descriptionI18n || {
         [sourceLang]: descRes,
         ...(sourceLang === "es" ? { es: descRes } : {}),
       };
+      if (prompt && translations) {
+        for (const lang of Object.keys(translations)) {
+          translations[lang] = enforceDescriptionParagraphCount(translations[lang], prompt);
+          translations[lang] = enforceParagraphWordLimit(translations[lang], prompt);
+          translations[lang] = applyPromptColorStyles(translations[lang], prompt);
+        }
+      }
 
       return NextResponse.json({
         success: true,
@@ -609,6 +659,7 @@ Devuelve ÚNICAMENTE un objeto JSON rápido con:
         ? `Eres un redactor institucional de Travelgrin.
 Redacta 1 o 2 párrafos institucionales concisos sobre la entidad destacando su trayectoria, acreditación y presencia en ${city || country || "la región"}.
 INSTRUCCIÓN DEL ADMINISTRADOR: "${prompt}"
+REGLA DE ALEATORIEDAD: Redacta con un enfoque narrativo fresco y diferente (destacando a veces equipamiento/tecnología, a veces trayectoria y prestigio, a veces calidez humana y atención de su equipo multidisciplinario, o liderazgo regional). CERO PLANTILLAS RÍGIDAS.
 ${variationDirective}
 TEXTO ACTUAL: "${currentText}"
 DATOS DE LA ENTIDAD:
@@ -638,7 +689,10 @@ Devuelve UN JSON rápido con:
 }`;
 
       const parsed = await callAI(aiPrompt, "provider_info");
-      const infoRes = parsed.providerInfo || parsed.providerInfoI18n?.[sourceLang] || parsed.providerInfoI18n?.es || currentText;
+      let infoRes = parsed.providerInfo || parsed.providerInfoI18n?.[sourceLang] || parsed.providerInfoI18n?.es || currentText;
+      if (!infoRes || infoRes.includes("es un establecimiento y prestador de servicios") || infoRes.length < 20) {
+        infoRes = buildRichProviderInfo(entityName, city || "", country || "", undefined, mainDescription);
+      }
       const translations = parsed.providerInfoI18n || {
         [sourceLang]: infoRes,
         ...(sourceLang === "es" ? { es: infoRes } : {}),

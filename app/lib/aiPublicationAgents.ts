@@ -620,70 +620,59 @@ export function synthesizeMarketingTitle(
   const quotedMatch = p.match(/["'«“]([^"'»”]{5,120})["'»”]/);
   if (quotedMatch && quotedMatch[1] && !/^(?:sin[-_\s]*datos|no[-_\s]*disponible|n\/?a|untitled|sin[-_\s]*t[ií]tulo)$/i.test(quotedMatch[1].trim())) {
     const custom = cleanTitleString(quotedMatch[1]);
-    if (!custom || /^(?:sin[-_\s]*datos|no[-_\s]*disponible|n\/?a|untitled|sin[-_\s]*t[ií]tulo)$/i.test(custom)) {
-      // ignore
-    } else {
-    const res = omitName ? cleanTitleOmitEntity(custom, entityName, context.publisherName) : (custom.toLowerCase().includes(entityName.toLowerCase()) ? custom : `${entityName} | ${custom}`);
-    return enforceTitleConstraints(res, prompt);
+    if (custom && !/^(?:sin[-_\s]*datos|no[-_\s]*disponible|n\/?a|untitled|sin[-_\s]*t[ií]tulo)$/i.test(custom)) {
+      const res = omitName ? cleanTitleOmitEntity(custom, entityName, context.publisherName) : custom;
+      return enforceTitleConstraints(res, prompt);
     }
   }
 
-  // 2. Extract best heading or service from actual scraped website
+  // 2. Extract genuine headings, services, or sentences from the scraped website (zero hardcoded templates)
+  const rawTitleClean = cleanTitleString(context.rawPageTitle || "");
   const allHeadings = (context.headings || [])
     .map((h) => cleanTitleString(h))
-    .filter((h) => h.length > 8 && h.length < 90 && !/¿|\?|menu|login|buscar|inicio|cookies|sesi[oó]n|bienvenidos?|error|\b202[0-9]\b|\d+\s+d[ií]as|novedades|noticias|agenda|asueto|licitaci/i.test(h));
+    .filter((h) => h.length > 10 && h.length < 110 && h.toLowerCase() !== rawTitleClean.toLowerCase() && !/¿|\?|menu|login|buscar|inicio|cookies|sesi[oó]n|bienvenidos?|error|\b202[0-9]\b|\d+\s+d[ií]as|novedades|noticias|agenda|asueto|licitaci/i.test(h));
 
   const allServices = (context.servicesList || [])
     .map((s) => cleanTitleString(s))
-    .filter((s) => s.length > 5 && s.length < 80);
+    .filter((s) => s.length > 8 && s.length < 90);
 
-  let highlight = allHeadings.find((h) => !h.toLowerCase().includes(entityName.toLowerCase())) ||
-                  allServices.find((s) => !s.toLowerCase().includes(entityName.toLowerCase())) ||
-                  "";
+  let highlight =
+    allHeadings.find((h) => !h.toLowerCase().includes(entityName.toLowerCase()) && h.split(/\s+/).length >= 4) ||
+    allServices.find((s) => !s.toLowerCase().includes(entityName.toLowerCase()) && s.split(/\s+/).length >= 3) ||
+    "";
 
-  if (!highlight && context.metaDescription && context.metaDescription.length > 15) {
-    const metaSentences = context.metaDescription.split(/[.;]\s+/).map((s) => cleanTitleString(s)).filter((s) => s.length > 15 && s.length < 80);
+  if (!highlight && context.metaDescription && context.metaDescription.length > 20) {
+    const metaSentences = context.metaDescription
+      .split(/[.;!]\s+/)
+      .map((s) => cleanTitleString(s))
+      .filter((s) => s.length > 18 && s.length < 110);
     if (metaSentences.length > 0) {
       highlight = metaSentences[0];
     }
   }
 
-  const rawTitleClean = cleanTitleString(context.rawPageTitle || "");
-  let baseTitle = highlight || (rawTitleClean && !rawTitleClean.toLowerCase().includes(entityName.toLowerCase()) ? rawTitleClean : "");
-
-  if (!baseTitle && p) {
-    const fullCorpus = `${context.rawPageTitle || ""} ${context.headings?.join(" ") || ""} ${context.paragraphs?.join(" ") || ""} ${context.mainText || ""}`.toLowerCase();
-    const isExplicitEdu = /universidad|facultad|instituto|colegio|escuela|campus|\.edu/i.test(`${entityName} ${context.url || ""}`);
-    const isHospital = !isExplicitEdu && /hospital|sanatorio|cl[ií]nica|salud|m[eé]dico/i.test(`${entityName} ${context.url || ""} ${fullCorpus}`);
-    const isEdu = isExplicitEdu || (!isHospital && /universidad|facultad|carrera|estudiant|posgrado/i.test(`${entityName} ${context.url || ""} ${fullCorpus}`));
-    const isSports = /gimnasio|fitness|deporte|club/i.test(`${entityName} ${context.url || ""} ${fullCorpus}`);
-    const isLegal = /abogad|jur[ií]dico|legal|notari/i.test(`${entityName} ${context.url || ""} ${fullCorpus}`);
-    const isTourism = /hotel|hostel|turismo|alojam|posada/i.test(`${entityName} ${context.url || ""} ${fullCorpus}`);
-
-    if (isHospital) {
-      baseTitle = "Atención Médica de Excelencia, Especialidades y Cuidado de la Salud";
-    } else if (isEdu) {
-      baseTitle = "Formación Profesional de Excelencia, Carreras e Innovación Académica";
-    } else if (isSports) {
-      baseTitle = "Entrenamiento Integral, Salud y Acondicionamiento Físico";
-    } else if (isLegal) {
-      baseTitle = "Asesoramiento Legal Integral y Soluciones Profesionales";
-    } else if (isTourism) {
-      baseTitle = "Hospitalidad, Confort y Experiencias de Primer Nivel";
-    } else {
-      baseTitle = (allHeadings[0] || allServices[0] || entityName);
+  if (!highlight && Array.isArray(context.paragraphs) && context.paragraphs.length > 0) {
+    const paraSentences = context.paragraphs
+      .flatMap((para) => String(para || "").split(/[.;!]\s+/))
+      .map((s) => cleanTitleString(s))
+      .filter((s) => s.length > 20 && s.length < 110 && !/cookies|copyright|derechos/i.test(s));
+    if (paraSentences.length > 0) {
+      highlight = paraSentences[0];
     }
   }
 
+  const baseTitle = highlight || allHeadings[0] || allServices[0] || rawTitleClean || entityName;
+
   let finalRes = "";
   if (omitName) {
-    finalRes = baseTitle ? cleanTitleOmitEntity(baseTitle, entityName, context.publisherName) : (allHeadings[0] ? cleanTitleOmitEntity(allHeadings[0], entityName, context.publisherName) : entityName);
-  } else if (!baseTitle) {
-    finalRes = entityName;
+    finalRes = cleanTitleOmitEntity(baseTitle, entityName, context.publisherName) || baseTitle;
+  } else if (p) {
+    // When a custom prompt is active, prefer the natural headline without mechanical "Entity | Slogan" pipes
+    finalRes = baseTitle.replace(/\s*\|\s*/g, ": ");
   } else if (baseTitle.toLowerCase().includes(entityName.toLowerCase())) {
     finalRes = baseTitle;
   } else {
-    finalRes = `${entityName} | ${baseTitle}`;
+    finalRes = `${entityName}: ${baseTitle}`;
   }
 
   return enforceTitleConstraints(finalRes, prompt);
@@ -696,91 +685,69 @@ export function buildRichProviderInfo(
   extractedData?: any,
   mainDescription?: string
 ): string {
-  let cleanName = (publisherName || "")
+  const cleanName = (publisherName || "")
     .split(/\s*[:|–—\-]\s*/)[0]
     .replace(/(?:haz|crea|gener[aá]|pon|redacta|escribe|se\s+un|especialista|experto|marketing|conversi[oó]n|llamativ|impactante|vendedor)[\s\S]*/i, "")
     .trim() || publisherName;
   const locStr = [city, country].filter(Boolean).join(", ");
 
-  const plainDesc = (mainDescription || "")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  const textCorpus = `${plainDesc} ${extractedData?.textContent || ""}`.toLowerCase();
-  const headings = Array.isArray(extractedData?.headings)
-    ? extractedData.headings.filter((h: string) => h && h.length > 3 && h.length < 80 && !/menu|login|buscar|cookies|inicio/i.test(h))
-    : [];
+  // 1. Extract directly from the website's real metaDescription if informative and clean (zero templates)
+  const rawMeta = String(extractedData?.metaDescription || extractedData?.description || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+  if (rawMeta.length >= 35 && rawMeta.length <= 280 && !/cookies|javascript|sesi[oó]n|login|error\s+404/i.test(rawMeta)) {
+    return rawMeta;
+  }
 
-  const isHealth = /hospital|sanatorio|cl[ií]nica\s+m[eé]dica|centro\s+m[eé]dico|policl[ií]nic|guardia\s+m[eé]dica|urgencias?\s+m[eé]dicas?|atenci[oó]n\s+m[eé]dica|consultorios?\s+externos?/i.test(`${cleanName} ${textCorpus}`);
-  const isExplicitEdu = !isHealth && /universidad|facultad|instituto\s+universitario|campus/i.test(cleanName);
-  const isEdu = !isHealth && (isExplicitEdu || /universidad|facultad|instituto|colegio|educaci[oó]n|carrera|estudio|grado|posgrado|licenciatura/i.test(textCorpus));
-  const isTourism = !isEdu && !isHealth && /hotel|hostel|turismo|alojam|posada|cabaña|resort/i.test(textCorpus);
-  const isLegal = !isEdu && !isHealth && /traduct|abogad|legal|notari|escriban|jur[ií]dic/i.test(textCorpus);
+  // 2. Extract directly from the website's scraped paragraphs
+  const rawParagraphs: string[] = Array.isArray(extractedData?.paragraphs)
+    ? extractedData.paragraphs
+    : String(extractedData?.textContent || extractedData?.mainText || "")
+        .split(/\n\s*\n+/)
+        .map((p: string) => p.trim());
 
-  // Helper to pick randomly from varied narrative angles
-  const pickRandom = (arr: string[]): string => arr[Math.floor(Math.random() * arr.length)];
+  const cleanParagraphs = rawParagraphs
+    .map((p) => String(p || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim())
+    .filter((p) => p.length >= 45 && !/cookies|copyright|todos\s+los\s+derechos|pol[ií]tica\s+de\s+privacidad|iniciar\s+sesi[oó]n/i.test(p));
 
-  // 1. If website metaDescription or intro sentence describes the entity cleanly without templates
-  if (extractedData?.metaDescription && extractedData.metaDescription.length > 35 && extractedData.metaDescription.length < 260) {
-    const meta = extractedData.metaDescription.trim();
-    if (!/cookies|javascript|sesi[oó]n|portal|ingres[oa]/i.test(meta) && (!isEdu || !/m[eé]dic|paciente|cl[ií]nic/i.test(meta))) {
-      // 30% chance to use natural meta if good, otherwise vary with rich angles
-      if (Math.random() < 0.3) {
-        return meta;
-      }
+  if (cleanParagraphs.length > 0) {
+    const sentences = cleanParagraphs[0]
+      .split(/(?<=[.!?])\s+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 25);
+    if (sentences.length > 0) {
+      const summary = sentences.slice(0, 2).join(" ").slice(0, 260).trim();
+      if (summary.length >= 35) return summary;
     }
   }
 
-  // 2. Dynamic, non-template, randomized descriptions tailored to the entity's real activity
-  if (isEdu) {
-    const academicAreas = headings.length > 0 ? ` en áreas como ${headings.slice(0, 3).join(", ")}` : "";
-    const eduAngles = [
-      `${cleanName} es una institución de educación superior${locStr ? ` con sede en ${locStr}` : ""}, dedicada a la formación académica y profesional a través de carreras de grado, posgrados y programas de capacitación continua${academicAreas}.`,
-      `Reconocida por su excelencia pedagógica${locStr ? ` en ${locStr}` : ""}, ${cleanName} ofrece una sólida oferta formativa en modalidades presencial y virtual, preparando profesionales líderes con visión de futuro.`,
-      `${cleanName} se destaca como polo de conocimiento e innovación académica${locStr ? ` en ${locStr}` : ""}, impulsando la investigación, el pensamiento crítico y programas de estudio actualizados${academicAreas}.`,
-      `Comprometida con la formación integral y el desarrollo profesional de sus estudiantes, ${cleanName} brinda carreras universitarias y cursos especializados con altos estándares académicos y moderna infraestructura.`,
-    ];
-    return pickRandom(eduAngles);
+  // 3. Extract from the generated mainDescription (stripping HTML tags and emojis)
+  const plainDesc = (mainDescription || "")
+    .replace(/<strong[^>]*>.*?<\/strong>\s*:?\s*/gi, "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (plainDesc.length >= 35) {
+    const descSentences = plainDesc
+      .split(/(?<=[.!?])\s+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length >= 25 && !/^(?:¡|!|reserva\s+ahora|te\s+esperamos|cont[aá]ctanos)/i.test(s));
+    if (descSentences.length > 0) {
+      return descSentences.slice(0, 2).join(" ").slice(0, 260).trim();
+    }
   }
 
-  if (isHealth) {
-    const healthAreas = headings.length > 0 ? ` en áreas como ${headings.slice(0, 3).join(", ")}` : "";
-    const healthAngles = [
-      `${cleanName} es una prestigiosa institución médica${locStr ? ` de ${locStr}` : ""}, equipada con tecnología de avanzada y servicios asistenciales integrales de alta complejidad${healthAreas}.`,
-      `Con una sólida trayectoria en el cuidado de la salud${locStr ? ` en ${locStr}` : ""}, ${cleanName} brinda atención médica especializada, diagnóstico clínico confiable y guardia permanente comprometida con el bienestar de la comunidad.`,
-      `${cleanName} se distingue por la excelencia de su equipo profesional y la calidez en el trato humano, ofreciendo prestaciones médicas integrales, consultas diagnósticas y tratamientos de vanguardia${healthAreas}.`,
-      `Referente en atención sanitaria integral${locStr ? ` en ${locStr}` : ""}, ${cleanName} cuenta con un calificado cuerpo médico multidisciplinario dedicado al cuidado preventivo y terapéutico de pacientes.`,
-      `Como centro asistencial y médico moderno${locStr ? ` con sede en ${locStr}` : ""}, ${cleanName} combina equipamiento de última generación, atención ambulatoria y servicios de internación enfocados en el cuidado de la salud.`,
-    ];
-    return pickRandom(healthAngles);
+  const headings = Array.isArray(extractedData?.headings)
+    ? extractedData.headings
+        .map((h: string) => String(h || "").trim())
+        .filter((h: string) => h.length > 4 && h.length < 75 && !/menu|login|buscar|cookies|inicio/i.test(h))
+    : [];
+
+  if (headings.length > 0) {
+    return `${cleanName}${locStr ? ` (${locStr})` : ""}: ${headings.slice(0, 3).join(", ")}.`;
   }
 
-  if (isTourism) {
-    const tourismAngles = [
-      `${cleanName} es un referente en hospitalidad y turismo${locStr ? ` en ${locStr}` : ""}, orientado a brindar estadías confortables, calidez en el servicio y experiencias memorables.`,
-      `Ubicado estratégicamente${locStr ? ` en ${locStr}` : ""}, ${cleanName} ofrece modernas instalaciones, confort y atención personalizada pensada para el descanso y disfrute de sus visitantes.`,
-      `Con un estándar de excelencia en atención al huésped, ${cleanName} se distingue por sus cuidados ambientes y una propuesta de hospitalidad integral pensada para cada viajero.`,
-    ];
-    return pickRandom(tourismAngles);
-  }
-
-  if (isLegal) {
-    const legalAngles = [
-      `${cleanName} es un prestador de servicios profesionales y consultoría${locStr ? ` con sede en ${locStr}` : ""}, enfocado en brindar asesoramiento técnico, soporte integral y soluciones a medida con los más altos estándares de excelencia.`,
-      `Con amplia trayectoria y solvencia técnica${locStr ? ` en ${locStr}` : ""}, ${cleanName} asesora a personas y organizaciones con rigor profesional, confidencialidad y ética.`,
-      `${cleanName} ofrece servicios de consultoría especializada${locStr ? ` en ${locStr}` : ""}, brindando acompañamiento integral, gestión eficiente y respuestas estratégicas personalizadas.`,
-    ];
-    return pickRandom(legalAngles);
-  }
-
-  const generalAreas = headings.length > 0 ? ` destacándose en ${headings.slice(0, 3).join(", ")}` : "";
-  const generalAngles = [
-    `${cleanName} es una entidad de referencia${locStr ? ` con base en ${locStr}` : ""}, orientada a brindar prestaciones y soluciones profesionales${generalAreas} con sólida trayectoria y atención personalizada.`,
-    `Dedicada a ofrecer respuestas confiables y atención personalizada, ${cleanName} se posiciona como una organización destacada${locStr ? ` en ${locStr}` : ""}.`,
-    `Con un equipo enfocado en la satisfacción y la excelencia operativa, ${cleanName} desarrolla prestaciones de calidad adaptadas a las necesidades reales de su comunidad.`,
-    `${cleanName} se distingue por su constante compromiso con la calidad y la innovación${locStr ? ` en ${locStr}` : ""}, brindando servicios especializados con atención personalizada.`,
-  ];
-  return pickRandom(generalAngles);
+  return `${cleanName}${locStr ? `, ubicado en ${locStr}` : ""}.`;
 }
 
 export interface ExtraDescriptionBlock {
@@ -1022,7 +989,7 @@ function extractJson(text: string): any {
 }
 
 // ----------------------------------------------------------------------------
-let cachedWorkingGeminiModel: string | null = "gemini-2.0-flash";
+let cachedWorkingGeminiModel: string | null = null;
 
 // ----------------------------------------------------------------------------
 // Provider Dispatcher (Gemini -> OpenAI -> Controlled Error)
@@ -1061,6 +1028,7 @@ export async function executeModelCall(
     if (!geminiKey) throw new Error("GEMINI_API_KEY no disponible.");
 
     const callModel = async (model: string): Promise<string | null> => {
+      // Do not cap maxOutputTokens to low values on Gemini 2.5 thinking models, or JSON gets truncated mid-stream!
       const payload: any = {
         contents: [
           {
@@ -1070,7 +1038,6 @@ export async function executeModelCall(
         ],
         generationConfig: {
           temperature: 0.85,
-          maxOutputTokens,
           responseMimeType: "application/json",
         },
       };
@@ -1081,35 +1048,22 @@ export async function executeModelCall(
           {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            signal: AbortSignal.timeout(28000),
+            signal: AbortSignal.timeout(16000),
             body: JSON.stringify(payload),
           }
         );
 
-        if (res.status === 429) {
-          await new Promise((r) => setTimeout(r, 600));
-          res = await fetch(
-            `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`,
-            {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              signal: AbortSignal.timeout(25000),
-              body: JSON.stringify(payload),
-            }
-          );
-        }
-
         if (res.status === 400) {
           const fallbackPayload = {
             contents: payload.contents,
-            generationConfig: { temperature: 0.85, maxOutputTokens },
+            generationConfig: { temperature: 0.85 },
           };
           res = await fetch(
             `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`,
             {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              signal: AbortSignal.timeout(25000),
+              signal: AbortSignal.timeout(14000),
               body: JSON.stringify(fallbackPayload),
             }
           );
@@ -1117,7 +1071,9 @@ export async function executeModelCall(
 
         if (res.ok) {
           const json = await res.json();
-          const raw = json.candidates?.[0]?.content?.parts?.[0]?.text || "";
+          const parts = json.candidates?.[0]?.content?.parts || [];
+          const textPart = parts.find((p: any) => typeof p?.text === "string" && !p?.thought) || parts[parts.length - 1];
+          const raw = textPart?.text || "";
           if (raw) return raw.replace(/```json\s*|```/gi, "").trim();
         } else {
           const errDetail = await res.text().catch(() => "");
@@ -1129,7 +1085,7 @@ export async function executeModelCall(
       return null;
     };
 
-    // 1. Fast-path: Usar modelo en caché directamente en ~1s
+    // 1. Fast-path: Usar modelo en caché directamente
     if (cachedWorkingGeminiModel) {
       try {
         const result = await callModel(cachedWorkingGeminiModel);
@@ -1140,12 +1096,12 @@ export async function executeModelCall(
       }
     }
 
-    // 2. Probar candidatos estables (gemini-1.5-flash y gemini-2.0-flash primero)
+    // 2. Probar candidatos actuales de Gemini (gemini-2.5-flash y gemini-2.5-flash-lite primero)
     const candidateModels = [
+      "gemini-2.5-flash",
+      "gemini-2.5-flash-lite",
       "gemini-2.0-flash",
       "gemini-2.0-flash-lite",
-      "gemini-1.5-flash",
-      "gemini-1.5-flash-8b",
     ];
 
     let lastErr: any = null;
@@ -1169,14 +1125,19 @@ export async function executeModelCall(
     try {
       const listRes = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models?key=${geminiKey}`,
-        { signal: AbortSignal.timeout(6000) }
+        { signal: AbortSignal.timeout(4000) }
       );
       if (listRes.ok) {
         const listData = await listRes.json();
         const availableModels = (listData.models || [])
           .filter((m: any) => m.supportedGenerationMethods?.includes("generateContent"))
           .map((m: any) => m.name.replace(/^models\//, ""))
-          .filter((m: string) => m.includes("gemini"));
+          .filter(
+            (m: string) =>
+              m.includes("gemini") &&
+              !candidateModels.includes(m) &&
+              !/(?:tts|image|imagen|audio|embedding|veo|learnlm|robotics|computer-use)/i.test(m)
+          );
 
         for (const model of availableModels) {
           try {
@@ -2769,17 +2730,40 @@ export function buildTaxonomyCatalogPromptSection(taxonomies: any): string {
     }>;
   }> = Array.isArray(taxonomies.categoryTree) ? taxonomies.categoryTree : [];
 
-  const norm = (s: any) => String(s || "").trim().toLowerCase();
+  const norm = (s: any) => String(s || "").trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
   const actBlocks = blocks.filter((b) => norm(b.blockTaxonomy) === "actividad" || norm(b.blockName).includes("actividad") || norm(b.blockName).includes("sector"));
   const typeBlocks = blocks.filter((b) => {
     const bTax = norm(b.blockTaxonomy);
     const bName = norm(b.blockName);
-    if (bName.includes("soluci") || bName.includes("publicaci") || bName.includes("recurso")) return false;
+    if (bName.includes("soluci") || bName.includes("publicaci") || bName.includes("recurso") || bName === "mi perfil" || bName.includes("destinatario")) return false;
     if (["tipo", "tipos"].includes(bTax)) return true;
-    return /\b(?:tipo\s+de\s+(?:oferente|perfil|entidad|instituci[oó]n|proveedor)|perfil)\b/i.test(bName) || bName === "tipo" || bName === "tipos";
+    return /\b(?:quien\s+lo\s+ofrece|tipo\s+de\s+(?:oferente|entidad|institucion|proveedor))\b/i.test(bName) || bName === "tipo" || bName === "tipos";
   });
   const modBlocks = blocks.filter((b) => norm(b.blockTaxonomy) === "modalidad" || norm(b.blockName).includes("modalidad"));
-  const catBlocks = blocks.filter((b) => !actBlocks.includes(b) && !typeBlocks.includes(b) && !modBlocks.includes(b));
+  const prestacionBlocks = blocks.filter((b) => {
+    const bTax = norm(b.blockTaxonomy);
+    const bName = norm(b.blockName);
+    return ["prestacion", "prestaciones"].includes(bTax) || /recursos?\s+complementarios?|prestacion/i.test(bName);
+  });
+  const internalOrExcludedBlocks = blocks.filter((b) => {
+    const bTax = norm(b.blockTaxonomy);
+    const bName = norm(b.blockName);
+    return (
+      ["idiomas", "idioma", "price", "precio", "internal_status"].includes(bTax) ||
+      bName === "idioma" ||
+      bName === "idiomas" ||
+      bName === "precio" ||
+      bName.includes("tipo de publicaci")
+    );
+  });
+  const catBlocks = blocks.filter(
+    (b) =>
+      !actBlocks.includes(b) &&
+      !typeBlocks.includes(b) &&
+      !modBlocks.includes(b) &&
+      !prestacionBlocks.includes(b) &&
+      !internalOrExcludedBlocks.includes(b)
+  );
   const otherBlocks: typeof blocks = [];
 
   const allActOptions = new Set<string>();
@@ -2794,6 +2778,10 @@ export function buildTaxonomyCatalogPromptSection(taxonomies: any): string {
   modBlocks.forEach((b) => (b.parentCategories || []).forEach((c) => { if (c.name) allModOptions.add(c.name); }));
   (taxonomies.modalities || []).forEach((m: string) => { if (m) allModOptions.add(m); });
 
+  const allPrestacionOptions = new Set<string>();
+  prestacionBlocks.forEach((b) => (b.parentCategories || []).forEach((c) => { if (c.name) allPrestacionOptions.add(c.name); }));
+  (taxonomies.prestaciones || []).forEach((p: string) => { if (p) allPrestacionOptions.add(p); });
+
   const languages: string[] = Array.isArray(taxonomies.languages) && taxonomies.languages.length
     ? taxonomies.languages
     : ["Español", "Inglés", "Portugués", "Italiano", "Alemán", "Francés"];
@@ -2806,8 +2794,8 @@ export function buildTaxonomyCatalogPromptSection(taxonomies: any): string {
   lines.push("Cada categoría y subcategoría ha sido creada por el administrador. Todo es 100% dinámico.");
   lines.push("");
   lines.push("REGLA FUNDAMENTAL DE EXACTITUD ESTRICTA Y PERTINENCIA SEMÁNTICA (CERO ALUCINACIONES / CERO PLANTILLAS):");
-  lines.push("1. RECONOCIMIENTO PREVIO DEL SITIO: Determina primero la identidad, sector y núcleo real de servicios de la web analizada a partir del título, encabezados y contenido extraído (ej: si es un gimnasio o club deportivo, hospital o centro de salud, estudio de abogados, universidad, escuela, hotel, etc.).");
-  lines.push("2. PERTINENCIA ESTRICTA: Selecciona ÚNICAMENTE opciones del catálogo cuya temática y sector coincidan GENUINA Y DIRECTAMENTE con ese núcleo.");
+  lines.push("1. RECONOCIMIENTO PREVIO DEL SITIO: Determina primero la identidad, sector y núcleo real de servicios de la web analizada a partir del título, encabezados y contenido extraído (ej: si es un hotel o alojamiento turístico, gimnasio o club deportivo, hospital o centro de salud, estudio de abogados, universidad, escuela, empresa de coworking, etc.).");
+  lines.push("2. PERTINENCIA ESTRICTA Y COMPLETA: Selecciona TODAS las opciones del catálogo cuya temática, perfil destinatario, etapa del viaje, tipo de solución, requisitos, duración y prestaciones coincidan GENUINA Y DIRECTAMENTE con lo que la web ofrece.");
   lines.push("3. COMPRENSIÓN SEMÁNTICA CONTEXTUAL DE CANALES Y FUNCIONALIDADES (NO CONFUNDIR EL MEDIO CON LA ACTIVIDAD):");
   lines.push("   - Si la web menciona 'consulta online', 'portal online', 'portal del paciente', 'turnos online', 'plataforma web' o 'trámites digitales':");
   lines.push("     * En un hospital, clínica, sanatorio o centro médico: 'consulta online' o 'portal online' es telemedicina o gestión de turnos para pacientes. NO convierte la actividad en 'Tecnologías de la información y comunicación' ni en informática. Su actividad nuclear sigue siendo Salud / Atención médica, y su modalidad incluye 'Atención online' o 'Híbrido' si existe en el catálogo.");
@@ -2819,20 +2807,22 @@ export function buildTaxonomyCatalogPromptSection(taxonomies: any): string {
   lines.push("     * El hospital NO es una academia de cursos, ni un portal de convocatorias laborales, ni una agencia de empleo.");
   lines.push("     * ESTÁ TERMINANTEMENTE PROHIBIDO clasificarlo en categorías como 'Curso o formación', 'Convocatoria', 'Empleo' o 'Becas'.");
   lines.push("     * En 'providerActivities', su actividad nuclear es ÚNICAMENTE 'Salud y asistencia social' (o la actividad médica afín del catálogo). ESTÁ TERMINANTEMENTE PROHIBIDO agregar 'Educación y formación' a un hospital.");
-  lines.push("     * Si el catálogo del administrador no tiene una categoría de Salud/Atención médica, devuelve array vacío [] en 'categorySelections' y 'subcategorySelections'. NUNCA selecciones 'Curso o formación' ni 'Convocatoria'.");
   lines.push("   - EN UNA UNIVERSIDAD, INSTITUTO UNIVERSITARIO O COLEGIO (ej: Universidad Siglo 21, UBA, UNCUYO):");
   lines.push("     * Su actividad nuclear en 'providerActivities' es ÚNICAMENTE 'Educación y formación'.");
   lines.push("     * ESTÁ TERMINANTEMENTE PROHIBIDO agregar 'Salud y asistencia social' a una universidad simplemente porque ofrezca carreras o titulaciones en Medicina, Enfermería, Nutrición o Psicología.");
+  lines.push("   - EN UN HOTEL, HOSTEL, APART HOTEL O ALOJAMIENTO TURÍSTICO (ej: Hotel Mendoza, etc.):");
+  lines.push("     * Su actividad nuclear en 'providerActivities' es 'Hostelería, alojamiento y turismo'.");
+  lines.push("     * En 'prestaciones' (Recursos complementarios incluidos), DEBES incluir 'Alojamiento' (y 'Alimentación y supermercado' si ofrece restaurante/desayuno incluido relevante).");
+  lines.push("     * En 'categorySelections', evalúa todos los bloques transversales que apliquen al viajero/huésped: en 'Etapa de mi plan' ('Preparando el viaje', 'Recién llegado al destino'), en 'Mi perfil' ('Particular sin definir', 'Profesional', 'Estudiante' si aplica), en 'Tipo de solución' ('Servicio especializado'), en 'Requisitos para avanzar' ('Requiere pago o inversión'), y en 'Duración estimada' ('1 - 4 semanas' o 'Indistinto').");
   lines.push("5. MUTUA EXCLUSIVIDAD DE TIPO DE OFERENTE ('providerTypes'):");
   lines.push("   - Una entidad NUNCA puede ser 'Organismo público' e 'Institución privada' / 'Empresa' a la vez. Elige solo una según la naturaleza legal real.");
   lines.push("   - Si pertenece a una universidad pública nacional o ente estatal (ej: Hospital Universitario UNCUYO, UBA, etc.), su tipo es EXCLUSIVAMENTE 'Organismo público'. NUNCA incluyas 'Institución privada' ni 'Empresa'.");
   lines.push("   - Si es privada, es 'Institución privada' o 'Empresa', nunca 'Organismo público'.");
   lines.push("6. PROHIBIDO VINCULAR ACTIVIDADES O CATEGORÍAS POR FRASES ACCESORIAS O ESLÓGANES (EJEMPLO CRÍTICO: 'CUIDAMOS TU SALUD'):");
-  lines.push("   - Si una web es de deportes, gimnasio, club, oficinas/coworking (ej: Regus), educación, turismo o consultoría y dice frases como 'cuidamos tu salud', 'bienestar', 'asistencia personalizada', 'sede social', o menciona industrias de clientes como 'empresas de tecnología, agricultura y energía', ESTÁ TERMINANTEMENTE PROHIBIDO asignarle 'Salud y asistencia social', categorías de salud/medicina, o 'Agricultura, ganadería y pesca'.");
-  lines.push("   - Si una página de deportes o gimnasio menciona 'trámites' o 'gestiones' en su menú, ESTÁ TERMINANTEMENTE PROHIBIDO seleccionar 'Gestiones migratorias y Visas' o ramas legales.");
+  lines.push("   - Si una web es de deportes, gimnasio, club, oficinas/coworking (ej: Regus), educación, hotel/turismo o consultoría y dice frases como 'cuidamos tu salud', 'bienestar', 'spa', 'asistencia personalizada', 'sede social', o menciona industrias de clientes como 'empresas de tecnología, agricultura y energía', ESTÁ TERMINANTEMENTE PROHIBIDO asignarle 'Salud y asistencia social', categorías de salud/medicina, o 'Agricultura, ganadería y pesca'.");
+  lines.push("   - Si una página de deportes, hotel o gimnasio menciona 'trámites' o 'gestiones' en su menú, ESTÁ TERMINANTEMENTE PROHIBIDO seleccionar 'Gestiones migratorias y visas' o ramas legales.");
   lines.push("7. INDEPENDENCIA ABSOLUTA DE LA URL: La URL sirve únicamente para la descarga técnica del sitio. No clasifiques por la extensión o palabras del dominio (.edu, .gob, .org, etc.) si el contenido real del sitio es otro.");
-  lines.push("8. CATÁLOGO ESTRICTAMENTE CERRADO Y CERO INVENCIÓN: Trabaja SIEMPRE con las taxonomías, bloques, categorías, subcategorías e idiomas que el administrador creó en el catálogo oficial de abajo.");
-  lines.push("   - Si para algún bloque o sección (Actividad, Tipo, Modalidad o Categorías/Subcategorías) el catálogo del administrador NO tiene ninguna opción que aplique con 100% de certeza a la web analizada, DEBES DEVOLVER ARRAY VACÍO [] en esa sección (no importa que quede vacía). ESTÁ TERMINANTEMENTE PROHIBIDO inventar nombres, usar plantillas o forzar opciones que no tienen nada que ver.");
+  lines.push("8. CATÁLOGO ESTRICTAMENTE CERRADO Y CERO INVENCIÓN: Trabaja SIEMPRE con las taxonomías, bloques, categorías, subcategorías, prestaciones e idiomas que el administrador creó en el catálogo oficial de abajo.");
   lines.push("9. EVALUACIÓN COMPLETA MULTI-BLOQUE: Examina TODOS los bloques creados por el administrador y selecciona TODAS las opciones de distintos bloques que genuinamente correspondan a la web con total exactitud.");
   lines.push("");
 
@@ -2852,8 +2842,8 @@ export function buildTaxonomyCatalogPromptSection(taxonomies: any): string {
   }
   lines.push("");
 
-  lines.push("2. SECCIÓN TIPO DE OFERENTE / PERFIL ('providerTypes' - Array de strings):");
-  lines.push("Examina los bloques de tipo y selecciona el/los perfiles según las opciones creadas en el catálogo (ej: Organismo público para entes estatales/municipales, Institución privada/Empresa para privados):");
+  lines.push("2. SECCIÓN TIPO DE OFERENTE / QUIÉN LO OFRECE ('providerTypes' - Array de strings):");
+  lines.push("Examina los bloques de tipo y selecciona el perfil según las opciones creadas en el catálogo (ej: Organismo público para entes estatales/municipales, Institución privada para privados):");
   if (typeBlocks.length > 0) {
     typeBlocks.forEach((b) => {
       lines.push(`  Bloque: "${b.blockName}"`);
@@ -2885,16 +2875,15 @@ export function buildTaxonomyCatalogPromptSection(taxonomies: any): string {
   lines.push("");
 
   lines.push("4. SECCIÓN PROPUESTA O PUBLICACIÓN - CATEGORÍAS Y SUBCATEGORÍAS ('categorySelections' y 'subcategorySelections'):");
-  lines.push("El administrador ha creado MÚLTIPLES BLOQUES de categorías en el sistema (ejemplos: Perfil/Destinatario, Tipo de Propuesta, Requisitos, Duración, Categorías Temáticas, etc.).");
+  lines.push("El administrador ha creado MÚLTIPLES BLOQUES de categorías en el sistema (ejemplos: Categoría temática, Etapa de mi plan, Mi perfil, Tipo de solución, Requisitos para avanzar, Duración estimada).");
   lines.push("");
   lines.push("*** REGLA SUPREMA DE EVALUACIÓN MULTI-BLOQUE Y CERO ALUCINACIONES ***:");
   lines.push("1. El catálogo de categorías y subcategorías es ESTRICTAMENTE CERRADO y administrado por el usuario.");
   lines.push("2. DEBES EXAMINAR CADA UNO DE LOS BLOQUES listados abajo (recorre bloque por bloque):");
-  lines.push("   - Para CADA BLOQUE que aplique a la entidad analizada, selecciona en 'categorySelections' todas las opciones que concuerden con los servicios, destinatarios, requisitos o propuestas reales del sitio web.");
-  lines.push("   - NO te limites a un solo bloque ni a una sola categoría temática: si en el bloque 'Perfil' aplica 'Estudiante' o 'Profesional', inclúyelo; si en 'Tipo de propuesta' aplica 'Servicio especializado' o 'Curso o formación', inclúyelo; si en 'Requisitos' aplica 'Requiere documentación', inclúyelo; y si en el bloque temático aplica una categoría de rubro (ej: 'Gestiones migratorias y visas'), inclúyela.");
+  lines.push("   - Para CADA BLOQUE que aplique a la entidad analizada, selecciona en 'categorySelections' todas las opciones que concuerden con los servicios, destinatarios, etapa del plan, tipo de solución, requisitos o duración reales del sitio web.");
+  lines.push("   - NO dejes 'categorySelections' vacío: incluso si el bloque temático 'Categoría' no tiene el rubro específico (ej: para un hotel o comercio), SIEMPRE aplican los bloques transversales como 'Etapa de mi plan' (ej: 'Preparando el viaje', 'Recién llegado al destino'), 'Mi perfil' (ej: 'Particular sin definir', 'Profesional', 'Estudiante'), 'Tipo de solución' (ej: 'Servicio especializado', 'Programa', 'Curso o formación'), 'Requisitos para avanzar' (ej: 'Requiere pago o inversión', 'Requiere documentación', 'Sin requisitos previos') y 'Duración estimada' (ej: '1 - 4 semanas', 'Indistinto').");
   lines.push("   - Si una categoría seleccionada posee subcategorías y alguna describe con exactitud el servicio, agrégala en 'subcategorySelections'.");
   lines.push("   - ÚNICAMENTE selecciona opciones que existan explícitamente en el catálogo oficial de abajo. ESTÁ TERMINANTEMENTE PROHIBIDO inventar nombres.");
-  lines.push("   - CERO plantillas fijas: decide con base en lo que el sitio web realmente ofrece, requiere y comunica.");
   lines.push("");
   lines.push("Estructura de Bloques de Categorías disponibles:");
   if (catBlocks.length > 0) {
@@ -2922,7 +2911,16 @@ export function buildTaxonomyCatalogPromptSection(taxonomies: any): string {
   }
   lines.push("");
 
-  lines.push("5. SECCIÓN IDIOMAS ('languages' - Array de strings):");
+  lines.push("5. SECCIÓN PRESTACIONES / RECURSOS COMPLEMENTARIOS INCLUIDOS ('prestaciones' - Array de strings):");
+  lines.push("Examina las prestaciones del catálogo y selecciona TODAS las que la entidad ofrezca o incluya genuinamente en sus servicios (ej: 'Alojamiento' para hoteles/residencias/hospedajes, 'Cursos e idiomas' para universidades/academias/institutos, 'Visas' para estudios migratorios, 'Transporte y movilidad' si brinda traslados/transporte, 'Alimentación y supermercado' si ofrece gastronomía/comedor/desayuno relevante, etc.):");
+  if (allPrestacionOptions.size > 0) {
+    allPrestacionOptions.forEach((p) => lines.push(`  - "${p}"`));
+  } else {
+    lines.push('  (No hay prestaciones definidas en el catálogo)');
+  }
+  lines.push("");
+
+  lines.push("6. SECCIÓN IDIOMAS ('languages' - Array de strings):");
   lines.push("Selecciona ÚNICAMENTE del catálogo de abajo los idiomas reales en los que está escrita la web o en los que explícitamente declara brindar atención/servicios (PROHIBIDO inventar idiomas o agregar idiomas solo porque mencione países):");
   languages.forEach((l) => lines.push(`  - "${l}"`));
   lines.push("======================================================================");
@@ -2977,15 +2975,40 @@ export async function runUnifiedPublicationAgent(
     ? input.customBlocks.filter((b) => b && b.title && b.title.trim())
     : [];
 
-  const allParentCategoriesFromTree = (taxonomies?.categoryTree || []).flatMap((b: any) => (b.parentCategories || []).map((p: any) => p.name));
-  const catPool: string[] = Array.from(new Set([...(taxonomies?.categories || []), ...allParentCategoriesFromTree].filter(Boolean)));
+  const isNonCatBlock = (b: any) => {
+    const bt = String(b?.blockTaxonomy || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    const bn = String(b?.blockName || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    if (["actividad", "tipo", "tipos", "modalidad", "prestacion", "prestaciones", "idiomas", "idioma", "price", "precio", "internal_status"].includes(bt)) return true;
+    if (bn.includes("actividad") || bn.includes("modalidad") || bn.includes("quien lo ofrece") || bn.includes("recursos complementarios") || bn.includes("prestacion") || bn === "idioma" || bn === "idiomas" || bn === "precio" || bn.includes("tipo de publicaci")) return true;
+    return false;
+  };
+  const INTERNAL_STATUS_NAMES = new Set(["basica", "verificada", "partner", "recurso complementario", "precio a convenir"]);
+  const allParentCategoriesFromTree = (taxonomies?.categoryTree || [])
+    .filter((b: any) => !isNonCatBlock(b))
+    .flatMap((b: any) => (b.parentCategories || []).map((p: any) => p.name));
+  const catPool: string[] = Array.from(
+    new Set(
+      [...(taxonomies?.categories || []), ...allParentCategoriesFromTree]
+        .filter((c: any) => c && !INTERNAL_STATUS_NAMES.has(String(c).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim()))
+    )
+  );
 
-  const allSubcategoriesFromTree = (taxonomies?.categoryTree || []).flatMap((b: any) => (b.parentCategories || []).flatMap((p: any) => p.subcategories || []));
+  const allSubcategoriesFromTree = (taxonomies?.categoryTree || [])
+    .filter((b: any) => !isNonCatBlock(b))
+    .flatMap((b: any) => (b.parentCategories || []).flatMap((p: any) => p.subcategories || []));
   const subPool: string[] = Array.from(new Set([...(taxonomies?.subcategories || []), ...allSubcategoriesFromTree].filter(Boolean)));
 
   const activitiesPool: string[] = taxonomies?.activities || [];
   const typesPool: string[] = taxonomies?.types || [];
   const modalitiesPool: string[] = taxonomies?.modalities || [];
+  const prestacionesFromTree = (taxonomies?.categoryTree || [])
+    .filter((b: any) => {
+      const bt = String(b?.blockTaxonomy || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+      const bn = String(b?.blockName || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+      return ["prestacion", "prestaciones"].includes(bt) || bn.includes("recursos complementarios") || bn.includes("prestacion");
+    })
+    .flatMap((b: any) => (b.parentCategories || []).map((p: any) => p.name));
+  const prestacionesPool: string[] = Array.from(new Set([...(taxonomies?.prestaciones || []), ...prestacionesFromTree].filter(Boolean)));
   const languagesPool: string[] = taxonomies?.languages || ["Español", "Inglés", "Portugués", "Italiano", "Alemán", "Francés"];
 
   let customBlocksDirective = "";
@@ -3023,11 +3046,11 @@ HIERARQUÍA DE AUTORIDAD EDITORIAL (REGLAS SUPREMAS):
      * PREGUNTAS FRECUENTES Y CANTIDAD: Formula preguntas inteligentes y respuestas claras sobre los servicios del sitio en formato HTML. Respeta RIGUROSAMENTE la CANTIDAD de preguntas pedidas (ej: si pide "2 preguntas", genera EXACTAMENTE 2 preguntas y 2 respuestas, NI UNA MÁS NI UNA MENOS).
      * PROHIBIDO WIZARDS/BOTONES: ESTÁ ESTRICTAMENTE PROHIBIDO tomar botones o etiquetas de filtros/wizards de formularios de la web (como "¿Qué estás buscando?", "¿Cuál va a ser tu próximo paso?").
      * COLORES Y FORMATO: Si el administrador pide colores específicos (ej: "preguntas en rojo y su respuesta en negro" o "de azul el título"), APLICA EL ESTILO EN LÍNEA: <p><strong style="color: #dc2626;">¿Pregunta en rojo?</strong><br/><span style="color: #000000;">Respuesta en negro...</span></p>. Si pide emojis o íconos, inclúyelos libremente.
-   - INFORMACIÓN DEL OFERENTE ('providerInfo'): Resumen institucional conciso de 1 o 2 oraciones (máximo 40 palabras) pero MUY rico, concreto y personalizado. REGLA DE ALEATORIEDAD Y VARIEDAD: En cada scraping, redacta una descripción institucional única, fresca y con un enfoque narrativo diferente y aleatorio (a veces enfocado en la tecnología y equipamiento moderno, a veces en la trayectoria y prestigio, a veces en la calidez humana y atención de su equipo multidisciplinario, o en el liderazgo regional). TOTALMENTE PROHIBIDO usar plantillas clichés vacías como "es un establecimiento y prestador de servicios en...".
+   - INFORMACIÓN DEL OFERENTE ('providerInfo'): Resumen institucional conciso de 1 o 2 oraciones (máximo 40 palabras) pero MUY rico, concreto y personalizado, basado EXCLUSIVAMENTE en los servicios y características reales de la entidad. En cada scraping, redacta una descripción institucional única y fresca sin usar jamás plantillas genéricas como "es un establecimiento y prestador de servicios en..." ni mencionar términos de otros sectores (nunca menciones cuerpo médico o atención sanitaria si no es un centro de salud).
 2. CERO PLANTILLAS RÍGIDAS FIJAS: No uses esquemas estáticos repetitivos. Cada publicación debe redactarse a medida según la actividad real de la entidad y las instrucciones del administrador.
 3. Fidelidad factual, Sedes y Reputación Real en Google Maps:
    - Basa los textos en los servicios, ofertas, propuestas y datos reales de la web de "${entityName}".
-   - 'detectedFoundingYear': Año real y verdadero en que se fundó la institución o comenzó sus actividades históricas SOLO si se menciona explícitamente en el texto del sitio web analizado o si es un hecho institucional histórico comprobado (ej: "1987", "1969", "1903", "1995", "1821"). Si no existe un año real de fundación comprobado en la web, Wikipedia ni registro institucional verificado, DEBES DEVOLVER OBLIGATORIAMENTE "0". TOTALMENTE PROHIBIDO inventar años y TOTALMENTE PROHIBIDO tomar el año de copyright del pie de página de la web (como "2024", "2025" o "2026").
+   - 'detectedFoundingYear': Año real y verdadero en que se fundó la institución o comenzó sus actividades históricas SOLO si se menciona explícitamente en el texto del sitio web analizado o si es un hecho institucional histórico comprobado de esa misma institución (ej: "1987", "1969", "1903", "1995", "1821"). Si no existe un año real de fundación comprobado de la entidad en la web, DEBES DEVOLVER OBLIGATORIAMENTE "0". TOTALMENTE PROHIBIDO inventar años, TOTALMENTE PROHIBIDO usar años de fundación de ciudades o provincias, y TOTALMENTE PROHIBIDO tomar el año de copyright del pie de página de la web (como "2024", "2025" o "2026").
    - 'detectedRating': Calificación promedio numérica EXACTA de 1.0 a 5.0 que tiene el establecimiento en Google Maps de su SEDE PRINCIPAL (Casa Central / Sede Matriz). Si viene informada en los datos reales de referencia ("Calificación verificada"), DEVUÉLVELA EXACTAMENTE SIN CAMBIARLA (ej: "4.0"). Si no viene informada pero conoces la valoración verídica en Google Maps de la sede principal de esta institución, indícala con exactitud. Si la institución realmente no posee ficha o no tiene valoraciones en Google Maps, pon "0". NUNCA inventes puntuaciones arbitrarias.
    - 'detectedReviewCount': Cantidad EXACTA de reseñas / comentarios reales en Google Maps de esa sede principal. Si viene informada en los datos reales de referencia ("Reseñas verificadas"), DEVUÉLVELA EXACTAMENTE SIN CAMBIARLA (ej: "1401", "776"). Si no viene informada pero conoces la cantidad de opiniones en Google Maps de su sede principal, indícala. Si realmente no posee comentarios en Google Maps, pon "0". NUNCA inventes números redondos ficticios como 500 o 200.
    - 'detectedAddress': Dirección física EXACTA y completa de la SEDE PRINCIPAL actual según Google Maps (calle, número y ciudad, ej: "Rosario de Sta. Fe 231 Piso 5, Córdoba"). NUNCA tomes direcciones antiguas o sedes históricas anteriores mencionadas en noticias o publicaciones viejas si la institución se mudó o tiene informada una dirección actual en Google Maps / pie de página.
@@ -3044,13 +3067,14 @@ HIERARQUÍA DE AUTORIDAD EDITORIAL (REGLAS SUPREMAS):
      * 'address': Dirección física real y exacta de esa sede en Google Maps (calle y número real). Si no se conoce la calle exacta de esa sede pero se conoce la ciudad o campus, pon el nombre del campus o dirección aproximada; si está informada en las direcciones detectadas del scraping, úsala con precisión.
      * 'mapUrl': URL directa de Google Maps con la búsqueda precisa incluyendo el nombre de la institución, dirección física exacta, ciudad y país: "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(Nombre + ", " + (Dirección ? Dirección + ", " : "") + Ciudad + ", " + País).
 4. CLASIFICACIÓN TAXONÓMICA DINÁMICA Y FIDELIDAD AL CONTENIDO RASPADO (CERO PLANTILLAS):
-   - El administrador crea los bloques con taxonomías: actividad, modalidad, tipos, categoria, idiomas.
+   - El administrador crea los bloques con taxonomías: actividad, modalidad, tipos, categoria, prestacion, idiomas.
    - Basa la categorización en lo que la página web REALMENTE hace y ofrece según el scraping.
    - 'providerActivities': Selecciona en array las actividades nucleares centrales EXCLUSIVAMENTE de la sección ACTIVIDADES del catálogo de abajo que definan el sector económico real. Si ninguna actividad del catálogo aplica, devuelve array vacío []. NUNCA inventes nombres ni selecciones actividades no afines (como agricultura para deportes, etc.).
-   - 'providerTypes': Array de tipos EXCLUSIVAMENTE de la sección TIPO DE OFERENTE del catálogo de abajo que concuerden con la entidad (ej: "Organismo público" para entes municipales/estatales, "Empresa" o "Institución privada" para negocios privados, "ONG" para fundaciones). Si ninguno aplica, devuelve array vacío [].
+   - 'providerTypes': Array de tipos EXCLUSIVAMENTE de la sección TIPO DE OFERENTE del catálogo de abajo que concuerden con la entidad (ej: "Organismo público" para entes municipales/estatales, "Institución privada" para negocios privados, "ONG" para fundaciones). Si ninguno aplica, devuelve array vacío [].
    - 'providerModalities': Array de modalidades EXCLUSIVAMENTE de la sección MODALIDAD del catálogo según cómo preste sus servicios la web ("Atención presencial", "Atención online", etc.).
-   - 'categorySelections': Array con las categorías de los bloques de categoría del catálogo que correspondan a la web. ATENCIÓN: El catálogo cuenta con DIVERSOS BLOQUES DE CATEGORÍAS (ej: Temática, Mi perfil, Tipo de propuesta, Requisitos, Duración). DEBES EVALUAR CADA BLOQUE y seleccionar en 'categorySelections' la categoría adecuada para cada uno según lo que ofrece la entidad (ej: si ofrece cursos o servicios, selecciona la categoría temática aplicable, la opción de tipo de propuesta, los requisitos y el perfil destinatario). NO te limites a una sola categoría; selecciona la opción correcta de cada bloque sin inventar nombres que no estén en el catálogo. CERO ALUCINACIONES: solo selecciona opciones que concuerden con la realidad del sitio.
+   - 'categorySelections': Array con las categorías de los bloques de categoría del catálogo que correspondan a la web. ATENCIÓN: El catálogo cuenta con DIVERSOS BLOQUES DE CATEGORÍAS (ej: Categoría temática, Etapa de mi plan, Mi perfil, Tipo de solución, Requisitos para avanzar, Duración estimada). DEBES EVALUAR CADA BLOQUE y seleccionar en 'categorySelections' las categorías adecuadas para cada bloque según lo que ofrece la entidad. NO te limites a una sola categoría; selecciona las opciones correctas de cada bloque sin inventar nombres que no estén en el catálogo.
    - 'subcategorySelections': Array con las subcategorías específicas hijas del catálogo que apliquen (o array vacío [] si ninguna aplica).
+   - 'prestaciones': Array con las prestaciones / recursos complementarios incluidos de la sección PRESTACIONES del catálogo que la web ofrezca genuinamente (ej: "Alojamiento" para hoteles/hospedajes, "Cursos e idiomas" para instituciones educativas/idiomas, "Visas" para estudios migratorios, etc.).
    - 'languages': Array con los idiomas comprobados de atención en la web.
 5. REGLA DE IDIOMA Y TRADUCCIÓN (ESTRICTA):
    - Redacta TODOS los campos (título, descripción principal, bloques personalizados e información del proveedor) EXCLUSIVAMENTE en ESPAÑOL.
@@ -3088,8 +3112,9 @@ HIERARQUÍA DE AUTORIDAD EDITORIAL (REGLAS SUPREMAS):
   ],
   "category": "Nombre de la primera categoría principal seleccionada (o \"\" si ninguna aplica)",
   "subcategory": "Nombre de la subcategoría afín seleccionada (o \"\" si ninguna aplica)",
-  "categorySelections": ["Categoría del bloque Temática", "Opción del bloque Tipo de propuesta", "Opción del bloque Requisitos", "Opción del bloque Mi perfil"],
+  "categorySelections": ["Categoría del bloque Temática", "Opción del bloque Etapa de mi plan", "Opción del bloque Mi perfil", "Opción del bloque Tipo de solución", "Opción del bloque Requisitos para avanzar", "Opción del bloque Duración estimada"],
   "subcategorySelections": ["Subcategoría hija correspondiente si aplica (o [] si ninguna)"],
+  "prestaciones": ["Prestación o recurso complementario si aplica (ej: Alojamiento, Cursos e idiomas, Visas, etc.)"],
   "providerActivities": ["Actividad económica correspondiente (o [] si ninguna aplica)"],
   "providerTypes": ["Tipo de entidad correspondiente (o [] si ninguno aplica)"],
   "providerModalities": ["Atención presencial (o las modalidades que apliquen)"],
@@ -3159,15 +3184,16 @@ GENERA EL OBJETO JSON COMPLETO CUMPLIENDO ESTRICTAMENTE TODAS LAS DIRECTIVAS EDI
     const rawWebTitle = cleanTitleString(context.rawPageTitle || "");
     const isModelEcho = Boolean(
       titlePrompt &&
-      cleanTitle &&
-      rawWebTitle &&
-      (cleanTitle.toLowerCase() === rawWebTitle.toLowerCase() ||
-       cleanTitle.toLowerCase() === entityName.toLowerCase() ||
-       cleanTitle.toLowerCase() === cleanPublisher.toLowerCase())
+      (!cleanTitle ||
+       cleanTitle.includes("|") ||
+       (rawWebTitle &&
+        (cleanTitle.toLowerCase() === rawWebTitle.toLowerCase() ||
+         cleanTitle.toLowerCase() === entityName.toLowerCase() ||
+         cleanTitle.toLowerCase() === cleanPublisher.toLowerCase())))
     );
 
     if (isModelEcho) {
-      console.log(`[UnifiedPublicationAgent] El modelo unificado devolvió el título web crudo (${cleanTitle}). Invocando Agente de Título dedicado con prompt: "${titlePrompt}"`);
+      console.log(`[UnifiedPublicationAgent] El modelo unificado devolvió el título web crudo o vacío (${cleanTitle}). Invocando Agente de Título dedicado con prompt: "${titlePrompt}"`);
       try {
         const dedicatedTitleRes = await runTitleAgent(context, titlePrompt);
         if (dedicatedTitleRes?.success && dedicatedTitleRes.data?.title) {
@@ -3179,7 +3205,6 @@ GENERA EL OBJETO JSON COMPLETO CUMPLIENDO ESTRICTAMENTE TODAS LAS DIRECTIVAS EDI
     }
 
     if (titlePrompt) {
-      const wantsMarketing = /(?:marketing|conversi[oó]n|llamativ|atenci[oó]n|bastante\s+largo|largo|impactante|vendedor)/i.test(titlePrompt);
       const isBare = cleanTitle.trim().toLowerCase() === entityName.toLowerCase() || cleanTitle.trim().toLowerCase() === cleanPublisher.toLowerCase();
       if (omitUnifiedTitleName) {
         cleanTitle = cleanTitleOmitEntity(cleanTitle, entityName, cleanPublisher);
@@ -3330,6 +3355,12 @@ GENERA EL OBJETO JSON COMPLETO CUMPLIENDO ESTRICTAMENTE TODAS LAS DIRECTIVAS EDI
       : (parsed.subcategory ? [parsed.subcategory] : []);
     let matchedSubs = matchToCatalogPool(rawSubs, subPool);
 
+    const rawPrestaciones = [
+      ...(Array.isArray(parsed.prestaciones) ? parsed.prestaciones : (parsed.prestaciones ? [parsed.prestaciones] : [])),
+      ...rawCats,
+    ];
+    let finalMatchedPrestaciones = matchToCatalogPool(rawPrestaciones, prestacionesPool);
+
     const rawActs = Array.isArray(parsed.providerActivities) && parsed.providerActivities.length > 0
       ? parsed.providerActivities
       : (parsed.providerActivity ? [parsed.providerActivity] : []);
@@ -3365,12 +3396,33 @@ GENERA EL OBJETO JSON COMPLETO CUMPLIENDO ESTRICTAMENTE TODAS LAS DIRECTIVAS EDI
       .normalize("NFD")
       .replace(/[\u0300-\u036f]/g, "");
 
+    const isTourismOrLodging =
+      /\b(hotel|hostel|apart\s*hotel|posada|cabanas|alojamiento|hospedaje|resort|boutique\s+hotel|habitaciones|suites|huespedes|check-in|check-out)\b/i.test(identityHeaderNorm) ||
+      /\b(hotel|hostel|alojamiento|hospedaje|posada|resort)\b/i.test(context.url || "");
+
     const isCoworkingOrWorkspace =
       /\b(coworking|espacios?\s+de\s+trabajo|oficinas?\s+privadas?|oficina\s+virtual|salas?\s+de\s+reuniones|alquiler\s+de\s+oficinas|escritorio\s+dedicado|centro\s+de\s+negocios|regus|wework|hit\s+cowork|la\s+maquinita|area\s+tres)\b/i.test(fullTextNorm);
 
     const isSportsOrGym =
       /\b(gimnasio|gym|fitness|crossfit|calistenia|musculacion|entrenamiento\s+funcional|complejo\s+deportivo|polideportivo|club\s+deportivo|natatorio|pileta\s+climatizada|artes\s+marciales|boxeo|padel|paddle|tenis|futbol|hockey|rugby|basket|baloncesto|voleibol|atletismo|deporte|deportes|deportivo|deportiva|acondicionamiento\s+fisico)\b/i.test(fullTextNorm) ||
       /\b(gimnasio|gym|fitness|deporte|deportes|deportivo|polideportivo)\b/i.test(context.url || "");
+
+    if (isTourismOrLodging) {
+      const tourismAct = activitiesPool.find((a) => /hosteler|alojamiento|turism/i.test(a));
+      if (tourismAct && !finalMatchedActs.includes(tourismAct)) {
+        finalMatchedActs = [tourismAct, ...finalMatchedActs];
+      }
+      const alojPrest = prestacionesPool.find((p) => /alojamiento|hospedaje/i.test(p));
+      if (alojPrest && !finalMatchedPrestaciones.includes(alojPrest)) {
+        finalMatchedPrestaciones = [alojPrest, ...finalMatchedPrestaciones];
+      }
+      if (/\b(desayuno|restaurante|gastronomi|comedor|bar|buffet)\b/i.test(fullTextNorm)) {
+        const foodPrest = prestacionesPool.find((p) => /alimentaci|gastronom|supermercado/i.test(p));
+        if (foodPrest && !finalMatchedPrestaciones.includes(foodPrest)) {
+          finalMatchedPrestaciones.push(foodPrest);
+        }
+      }
+    }
 
     const agriMatches = fullTextNorm.match(/\b(agronom\w*|agropecu\w*|ganader\w*|cultivos?|cosechas?|semillas?|pesquer\w*|piscicultur\w*|vitivinicol\w*)\b/gi) || [];
     const isActuallyAgri =
@@ -3389,11 +3441,13 @@ GENERA EL OBJETO JSON COMPLETO CUMPLIENDO ESTRICTAMENTE TODAS LAS DIRECTIVAS EDI
     }
 
     const hasExplicitHealthIdentity =
-      /\b(hospital|clinica|sanatorio|policlinico|centro\s+medico|consultorios?\s+medicos?|instituto\s+medico|maternidad|obra\s+social|prepaga|medicina\s+prepaga|centro\s+de\s+salud|ministerio\s+de\s+salud|secretaria\s+de\s+salud|odontologia|centro\s+odontologico|farmacia|laboratorio\s+de\s+analisis|osep|ioma|pami|osde|swiss\s+medical|galeno|medife)\b/i.test(identityHeaderNorm) ||
-      /osep|hospital|clinica|sanatorio/i.test(context.url || "");
+      !isTourismOrLodging &&
+      (/\b(hospital|clinica|sanatorio|policlinico|centro\s+medico|consultorios?\s+medicos?|instituto\s+medico|maternidad|obra\s+social|prepaga|medicina\s+prepaga|centro\s+de\s+salud|ministerio\s+de\s+salud|secretaria\s+de\s+salud|odontologia|centro\s+odontologico|farmacia|laboratorio\s+de\s+analisis|osep|ioma|pami|osde|swiss\s+medical|galeno|medife)\b/i.test(identityHeaderNorm) ||
+      /osep|hospital|clinica|sanatorio/i.test(context.url || ""));
 
     const isEducationalEntity =
       !hasExplicitHealthIdentity &&
+      !isTourismOrLodging &&
       !isCoworkingOrWorkspace &&
       !isSportsOrGym &&
       (/\b(universidad|instituto superior|colegio|facultad|instituto universitario|escuela)\b/i.test(
@@ -3411,12 +3465,17 @@ GENERA EL OBJETO JSON COMPLETO CUMPLIENDO ESTRICTAMENTE TODAS LAS DIRECTIVAS EDI
       if (eduAct && finalMatchedActs.length === 0) {
         finalMatchedActs = [eduAct];
       }
+      const eduPrest = prestacionesPool.find((p) => /cursos?\s+e\s+idiomas|educaci|formaci/i.test(p));
+      if (eduPrest && !finalMatchedPrestaciones.includes(eduPrest)) {
+        finalMatchedPrestaciones.push(eduPrest);
+      }
     }
 
     const clinicalMatches = fullTextNorm.match(/\b(atencion\s+medica|guardia\s+medica|especialidades\s+medicas|turnos\s+medicos|historia\s+clinica|internacion|consultorios\s+externos|prestaciones\s+medicas|cartilla\s+medica|cuerpo\s+medico)\b/gi) || [];
     const isHealthEntity =
       hasExplicitHealthIdentity ||
       (!isEducationalEntity &&
+       !isTourismOrLodging &&
        !isSportsOrGym &&
        !isCoworkingOrWorkspace &&
        new Set(clinicalMatches.map((m) => m.toLowerCase())).size >= 2);
@@ -3481,8 +3540,8 @@ GENERA EL OBJETO JSON COMPLETO CUMPLIENDO ESTRICTAMENTE TODAS LAS DIRECTIVAS EDI
     }
 
     let finalMatchedModalities = [...matchedModalities];
-    if (isHealthEntity) {
-      const hasTelemedicine = /\b(telemedicina|teleconsulta|consulta\s+virtual|videoconsulta|atenci[oó]n\s+(?:m[eé]dica\s+)?virtual)\b/i.test(fullTextNorm);
+    if (isHealthEntity || isTourismOrLodging) {
+      const hasTelemedicine = isHealthEntity && /\b(telemedicina|teleconsulta|consulta\s+virtual|videoconsulta|atenci[oó]n\s+(?:m[eé]dica\s+)?virtual)\b/i.test(fullTextNorm);
       if (!hasTelemedicine) {
         finalMatchedModalities = finalMatchedModalities.filter((m) => !/online|virtual|remoto|distancia/i.test(m));
         if (finalMatchedModalities.length === 0 && modalitiesPool.length > 0) {
@@ -3504,7 +3563,7 @@ GENERA EL OBJETO JSON COMPLETO CUMPLIENDO ESTRICTAMENTE TODAS LAS DIRECTIVAS EDI
       providerActivities: finalMatchedActs,
       providerTypes: finalMatchedTypes,
       providerModalities: finalMatchedModalities,
-      prestaciones: Array.isArray(parsed.prestaciones) ? parsed.prestaciones : [],
+      prestaciones: finalMatchedPrestaciones,
       languages: finalMatchedLangs.length ? finalMatchedLangs : ["Español"],
     };
 
