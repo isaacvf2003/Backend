@@ -132,7 +132,11 @@ function toCurrencyCode(value: string | null | undefined): CurrencyCode | null {
   return SUPPORTED_CURRENCIES.has(code) ? code : null;
 }
 
-import { calculateSmartSearchScore, expandQueryWithAI } from "@/app/lib/aiSmartSearch";
+import {
+  calculateSmartSearchScore,
+  enrichPublicationsWithWebScraping,
+  expandQueryWithAI,
+} from "@/app/lib/aiSmartSearch";
 
 function i18nValues(value: any): string[] {
   if (!value || typeof value !== "object") return [];
@@ -807,6 +811,13 @@ export async function GET(req: Request) {
   });
 
   const total = filtered.length;
+  if (q && sort === "relevance" && filtered.length > 0) {
+    filtered.sort((a, b) => Number((b as any)._smartScore ?? 0) - Number((a as any)._smartScore ?? 0));
+    await enrichPublicationsWithWebScraping(filtered.slice(0, 6), 5, q, parsedIntent);
+    for (const item of filtered.slice(0, 6)) {
+      (item as any)._smartScore = calculateSmartSearchScore(item, q, parsedIntent, resolvedDestination);
+    }
+  }
   if (sort === "priceAsc") {
     filtered.sort((a, b) => {
       const pa = parseMoney((a as any).price);

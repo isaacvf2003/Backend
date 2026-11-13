@@ -1,0 +1,845 @@
+import dns from "node:dns/promises";
+import net from "node:net";
+
+export interface SanitizedSuggestionItem {
+  id: string;
+  title: string;
+  city: string | null;
+  country: string | null;
+  category: string | null;
+  primaryGroupKey: string | null;
+}
+
+export interface PublicationLocationInspection {
+  hasExplicitAddress: boolean;
+  hasHeadquartersList: boolean;
+  hasMapUrl: boolean;
+  hasAnyLocationDetail: boolean;
+  matchesRequestedCity: boolean;
+  addressesSummary: string[];
+}
+
+export interface OfficialWebScrapeResult {
+  ok: boolean;
+  url: string;
+  textSnippet: string;
+  extractedAddresses: string[];
+  subpageChecked?: string;
+  fetchedAt: number;
+}
+
+export type OfficialWebStatus = "verified" | "not_confirmed" | "no_website" | "unreachable";
+export type AddressVerificationStatus = "verified_in_pub" | "verified_in_web" | "missing" | "not_requested";
+
+export interface LivePreviewResultItem {
+  id: string;
+  title: string;
+  publisherName: string | null;
+  city: string | null;
+  country: string | null;
+  category: string | null;
+  primaryGroupKey: string | null;
+  hasWebsite: boolean;
+  officialWebStatus: OfficialWebStatus;
+  officialWebEvidence: string;
+  addressStatus: AddressVerificationStatus;
+  addressSummary: string[];
+  score: number;
+}
+
+const SCRAPE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const MAX_SCRAPE_CACHE_SIZE = 400;
+const MAX_HTML_BYTES = 150_000;
+const MAX_REDIRECTS = 2;
+
+const globalScrapeStore = globalThis as typeof globalThis & {
+  __travelgrinSafeScrapeCache?: Map<string, OfficialWebScrapeResult>;
+};
+
+function getSafeScrapeCache(): Map<string, OfficialWebScrapeResult> {
+  if (!globalScrapeStore.__travelgrinSafeScrapeCache) {
+    globalScrapeStore.__travelgrinSafeScrapeCache = new Map();
+  }
+  return globalScrapeStore.__travelgrinSafeScrapeCache;
+}
+
+function setBoundedCache(key: string, value: OfficialWebScrapeResult) {
+  const cache = getSafeScrapeCache();
+  if (cache.has(key)) cache.delete(key);
+  cache.set(key, value);
+  while (cache.size > MAX_SCRAPE_CACHE_SIZE) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey === undefined) break;
+    cache.delete(oldestKey);
+  }
+}
+
+export function escapeRegExpSafe(str: string): string {
+  return String(str ?? "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+export function normalizePlainText(input: unknown): string {
+  return String(input ?? "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function decodeBasicHtmlEntities(str: string): string {
+  return String(str ?? "")
+    .replace(/&#8211;|&ndash;/gi, "-")
+    .replace(/&#8212;|&mdash;/gi, "-")
+    .replace(/&#8216;|&#8217;|&lsquo;|&rsquo;|&#039;/gi, "'")
+    .replace(/&#8220;|&#8221;|&ldquo;|&rdquo;|&quot;/gi, '"')
+    .replace(/&amp;/gi, "&")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&#(\d+);/g, (_, dec) => {
+      const code = Number(dec);
+      return Number.isFinite(code) && code >= 32 && code < 127 ? String.fromCharCode(code) : " ";
+    });
+}
+
+export function sanitizeSuggestionText(raw: unknown, maxLength = 88): string {
+  const withoutTags = decodeBasicHtmlEntities(String(raw ?? ""))
+    .replace(/<[^>]*>/g, " ")
+    .replace(/[\u0000-\u001F\u007F]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (!withoutTags) return "";
+  if (withoutTags.length <= maxLength) return withoutTags;
+
+  const sliced = withoutTags.slice(0, maxLength);
+  const lastSpace = sliced.lastIndexOf(" ");
+  return (lastSpace > 24 ? sliced.slice(0, lastSpace) : sliced).trim();
+}
+
+export function pickLocalizedField(
+  i18nObj: unknown,
+  locale: string,
+  fallback: unknown
+): string {
+  if (i18nObj && typeof i18nObj === "object" && !Array.isArray(i18nObj)) {
+    const rec = i18nObj as Record<string, unknown>;
+    const preferred = rec[locale];
+    if (typeof preferred === "string" && preferred.trim()) return preferred;
+    const base = rec.es;
+    if (typeof base === "string" && base.trim()) return base;
+  }
+  return String(fallback ?? "");
+}
+
+function seededPrng(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function seededShuffle<T>(items: T[], seed: number): T[] {
+  const arr = [...items];
+  const rand = seededPrng(seed);
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+export function isInvalidOrPlaceholderPublication(pub: any): boolean {
+  const title = sanitizeSuggestionText(pub?.title, 120);
+  const normTitle = normalizePlainText(title);
+  if (!normTitle || normTitle.length < 4) return true;
+  if (
+    /^sin[\s_]*datos$/i.test(title) ||
+    normTitle === "sin datos" ||
+    normTitle.includes("sin datos") ||
+    normTitle.includes("estado sin datos")
+  ) {
+    return true;
+  }
+
+  const catNorm = normalizePlainText(pub?.category);
+  if (catNorm === "home how it works") return true;
+
+  if (pub?.expiration) {
+    const exp = new Date(pub.expiration);
+    if (!Number.isNaN(exp.getTime()) && exp.getTime() < Date.now()) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Builds sanitized, rotating suggestions based on real active publication titles.
+ * Never exposes private fields, prompts, or internal metadata.
+ */
+export function buildRotatingTitleSuggestions(
+  publications: any[],
+  options: {
+    locale?: string;
+    query?: string;
+    destinationCountry?: string;
+    rotateSeed?: number;
+    limit?: number;
+  } = {}
+): SanitizedSuggestionItem[] {
+  const locale = ["es", "en", "pt", "it"].includes(String(options.locale || ""))
+    ? String(options.locale)
+    : "es";
+  const query = sanitizeSuggestionText(options.query ?? "", 100);
+  const normQuery = normalizePlainText(query);
+  const queryTokens = normQuery.split(/\s+/).filter((t) => t.length >= 2);
+  const destNorm = normalizePlainText(options.destinationCountry);
+  const limit = Math.min(Math.max(Number(options.limit ?? 8), 1), 16);
+  const timeBucket = Math.floor(Date.now() / 20_000);
+  const seed = Number.isFinite(options.rotateSeed)
+    ? timeBucket + Math.trunc(Number(options.rotateSeed))
+    : timeBucket;
+
+  const seenNormalizedTitles = new Set<string>();
+  const pool: Array<SanitizedSuggestionItem & { matchScore: number; featured: boolean }> = [];
+
+  for (const pub of publications) {
+    if (!pub || (pub.status && pub.status !== "active")) continue;
+    if (isInvalidOrPlaceholderPublication(pub)) continue;
+
+    const rawTitle = pickLocalizedField(pub.titleI18n, locale, pub.title);
+    const cleanTitle = sanitizeSuggestionText(rawTitle, 82);
+    const normTitle = normalizePlainText(cleanTitle);
+    if (!cleanTitle || normTitle.length < 4 || seenNormalizedTitles.has(normTitle)) continue;
+
+    const cleanCountry = sanitizeSuggestionText(pub.country, 48) || null;
+    const cleanCity = sanitizeSuggestionText(pub.city, 48) || null;
+    const cleanCategory = sanitizeSuggestionText(
+      pickLocalizedField(pub.categoryI18n, locale, pub.category),
+      48
+    ) || null;
+
+    // Optional destination country soft filter / boost
+    const fields = (pub.fields && typeof pub.fields === "object" ? pub.fields : {}) as Record<string, any>;
+    const destCountries = Array.isArray(fields.destinationCountries)
+      ? fields.destinationCountries.map((c: unknown) => normalizePlainText(c))
+      : [];
+    const travelCountries = Array.isArray(fields.travelDestinations)
+      ? fields.travelDestinations.map((d: any) => normalizePlainText(d?.country))
+      : [];
+    const pubMatchesDest =
+      !destNorm ||
+      normalizePlainText(cleanCountry).includes(destNorm) ||
+      destCountries.some((c: string) => c.includes(destNorm)) ||
+      travelCountries.some((c: string) => c.includes(destNorm));
+
+    if (destNorm && !pubMatchesDest && !normQuery) {
+      continue;
+    }
+
+    let matchScore = 0;
+    if (normQuery) {
+      const searchSurface = normalizePlainText(
+        `${cleanTitle} ${cleanCity ?? ""} ${cleanCountry ?? ""} ${cleanCategory ?? ""} ${pub.publisherName ?? ""}`
+      );
+      if (normTitle.startsWith(normQuery)) matchScore += 500;
+      else if (normTitle.includes(normQuery)) matchScore += 300;
+      else if (searchSurface.includes(normQuery)) matchScore += 200;
+
+      let tokenHits = 0;
+      for (const tok of queryTokens) {
+        if (normTitle.includes(tok)) {
+          tokenHits += 1;
+          matchScore += 90;
+        } else if (searchSurface.includes(tok)) {
+          tokenHits += 1;
+          matchScore += 45;
+        }
+      }
+      if (queryTokens.length > 0 && tokenHits === 0) {
+        continue;
+      }
+    }
+
+    seenNormalizedTitles.add(normTitle);
+    pool.push({
+      id: String(pub.id ?? ""),
+      title: cleanTitle,
+      city: cleanCity,
+      country: cleanCountry,
+      category: cleanCategory,
+      primaryGroupKey: pub.primaryGroupKey ? String(pub.primaryGroupKey) : null,
+      matchScore: matchScore + (pubMatchesDest ? 25 : 0),
+      featured: Boolean(pub.featured),
+    });
+  }
+
+  if (pool.length === 0) return [];
+
+  if (normQuery) {
+    // Sort by relevance first, then rotate ties deterministically so matching titles feel alive
+    const shuffled = seededShuffle(pool, seed);
+    shuffled.sort((a, b) => b.matchScore - a.matchScore);
+    return shuffled.slice(0, limit).map(({ matchScore: _m, featured: _f, ...item }) => item);
+  }
+
+  // When no query is typed: group by category to ensure variety, shuffle within rotation window
+  const shuffledPool = seededShuffle(pool, seed);
+  const picked: SanitizedSuggestionItem[] = [];
+  const categoryUsage = new Map<string, number>();
+
+  for (const candidate of shuffledPool) {
+    const catKey = normalizePlainText(candidate.category || candidate.primaryGroupKey || "general");
+    const count = categoryUsage.get(catKey) ?? 0;
+    if (count >= 2 && shuffledPool.length > limit * 2) continue;
+    categoryUsage.set(catKey, count + 1);
+    picked.push({
+      id: candidate.id,
+      title: candidate.title,
+      city: candidate.city,
+      country: candidate.country,
+      category: candidate.category,
+      primaryGroupKey: candidate.primaryGroupKey,
+    });
+    if (picked.length >= limit) break;
+  }
+
+  if (picked.length < limit) {
+    const pickedIds = new Set(picked.map((x) => x.id));
+    for (const candidate of shuffledPool) {
+      if (pickedIds.has(candidate.id)) continue;
+      picked.push({
+        id: candidate.id,
+        title: candidate.title,
+        city: candidate.city,
+        country: candidate.country,
+        category: candidate.category,
+        primaryGroupKey: candidate.primaryGroupKey,
+      });
+      if (picked.length >= limit) break;
+    }
+  }
+
+  return picked;
+}
+
+/**
+ * Detects whether the visitor's search asks about physical headquarters, branches, or street address.
+ */
+export function detectAddressOrHqIntent(queryRaw: string): boolean {
+  const norm = normalizePlainText(queryRaw);
+  if (!norm) return false;
+  return /\b(sede|sedes|direccion|direcciones|ubicacion|ubicado|ubicada|sucursal|sucursales|donde queda|donde esta|domicilio|calle|avenida|campus|presencial|mapa|address|addresses|headquarter|headquarters|branch|branches|where is|location|indirizzo|sede legale|endereco|onde fica)\b/i.test(
+    norm
+  );
+}
+
+const STREET_ADDRESS_PATTERN =
+  /\b(?:av\.?|avenida|calle|bv\.?|boulevard|pasaje|pje\.?|ruta|diagonal|autopista|plaza|street|st\.|ave\.|road|rd\.|rua|via|corso)\s+[a-z0-9áéíóúñ\s.\-]{2,40}\s+\d{1,5}\b/gi;
+
+/**
+ * Mini-scrapes a Travelgrin publication's structured & unstructured fields to determine
+ * whether it actually contains headquarters (sedes) or street addresses.
+ */
+export function inspectPublicationLocationAndHq(
+  pub: any,
+  targetCities: string[] = []
+): PublicationLocationInspection {
+  const fields = (pub?.fields && typeof pub.fields === "object" ? pub.fields : {}) as Record<string, any>;
+  const summaries: string[] = [];
+  const seenSummary = new Set<string>();
+
+  const pushSummary = (raw: string) => {
+    const clean = sanitizeSuggestionText(raw, 90);
+    const key = normalizePlainText(clean);
+    if (!clean || !key || seenSummary.has(key)) return;
+    seenSummary.add(key);
+    summaries.push(clean);
+  };
+
+  let hasExplicitAddress = false;
+  let hasHeadquartersList = false;
+  let hasMapUrl = false;
+
+  const locJson = pub?.location && typeof pub.location === "object" ? (pub.location as Record<string, any>) : null;
+  if (locJson) {
+    const addr = String(locJson.address ?? locJson.street ?? locJson.formattedAddress ?? "").trim();
+    const map = String(locJson.mapUrl ?? locJson.googleMapsUrl ?? "").trim();
+    if (addr.length >= 5) {
+      hasExplicitAddress = true;
+      pushSummary([locJson.city || pub?.city, addr].filter(Boolean).join(" · "));
+    }
+    if (map && /^https?:\/\//i.test(map)) {
+      hasMapUrl = true;
+    }
+  }
+
+  const fieldAddress = String(fields.locationAddress ?? "").trim();
+  if (fieldAddress.length >= 5) {
+    hasExplicitAddress = true;
+    pushSummary([pub?.city, fieldAddress].filter(Boolean).join(" · "));
+  }
+
+  const hqLocations = Array.isArray(fields.headquarterLocations) ? fields.headquarterLocations : [];
+  if (hqLocations.length > 0) {
+    hasHeadquartersList = true;
+    for (const hq of hqLocations) {
+      const hqCity = String(hq?.city ?? "").trim();
+      const hqCountry = String(hq?.country ?? "").trim();
+      const hqAddr = String(hq?.address ?? "").trim();
+      const hqMap = String(hq?.mapUrl ?? "").trim();
+      if (hqAddr.length >= 5) hasExplicitAddress = true;
+      if (hqMap && /^https?:\/\//i.test(hqMap)) hasMapUrl = true;
+      const line = [hqCity || hqCountry, hqAddr].filter(Boolean).join(" · ");
+      if (line) pushSummary(line);
+    }
+  }
+
+  const hqInfo = sanitizeSuggestionText(fields.headquartersInfo, 120);
+  if (hqInfo.length >= 8) {
+    hasHeadquartersList = true;
+    pushSummary(hqInfo);
+  }
+
+  // Scan text blocks for explicit street addresses when not in structured fields
+  const extraText = Array.isArray(fields.extraDescriptions)
+    ? fields.extraDescriptions.map((e: any) => `${e?.title ?? ""} ${e?.body ?? ""} ${e?.contenido ?? ""}`).join(" ")
+    : "";
+  const combinedText = `${pub?.description ?? ""} ${extraText} ${fields.scrapedTextContent ?? ""}`;
+  const streetMatches = combinedText.match(STREET_ADDRESS_PATTERN) || [];
+  if (streetMatches.length > 0) {
+    hasExplicitAddress = true;
+    for (const match of streetMatches.slice(0, 2)) {
+      pushSummary([pub?.city, match].filter(Boolean).join(" · "));
+    }
+  }
+
+  const allLocationText = normalizePlainText(
+    [
+      pub?.city,
+      pub?.country,
+      pub?.headquarterCountry,
+      ...summaries,
+      ...hqLocations.flatMap((h: any) => [h?.city, h?.country, h?.address]),
+    ]
+      .filter(Boolean)
+      .join(" ")
+  );
+
+  const normalizedCities = targetCities.map((c) => normalizePlainText(c)).filter(Boolean);
+  const matchesRequestedCity =
+    normalizedCities.length === 0 || normalizedCities.some((c) => allLocationText.includes(c));
+
+  const hasAnyLocationDetail = hasExplicitAddress || hasHeadquartersList || hasMapUrl;
+
+  return {
+    hasExplicitAddress,
+    hasHeadquartersList,
+    hasMapUrl,
+    hasAnyLocationDetail,
+    matchesRequestedCity,
+    addressesSummary: summaries.slice(0, 3),
+  };
+}
+
+function ipv4ToInt(ip: string): number {
+  const parts = ip.split(".").map(Number);
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+    return -1;
+  }
+  return ((parts[0] << 24) | (parts[1] << 16) | (parts[2] << 8) | parts[3]) >>> 0;
+}
+
+function isPrivateOrReservedIpv4(ip: string): boolean {
+  const n = ipv4ToInt(ip);
+  if (n < 0) return true;
+  const ranges: Array<[number, number]> = [
+    [0x00000000, 0x00ffffff], // 0.0.0.0/8
+    [0x0a000000, 0x0affffff], // 10.0.0.0/8
+    [0x64400000, 0x647fffff], // 100.64.0.0/10 (CGNAT)
+    [0x7f000000, 0x7fffffff], // 127.0.0.0/8 (loopback)
+    [0xa9fe0000, 0xa9feffff], // 169.254.0.0/16 (link-local / cloud metadata)
+    [0xac100000, 0xac1fffff], // 172.16.0.0/12
+    [0xc0000000, 0xc00000ff], // 192.0.0.0/24
+    [0xc0000200, 0xc00002ff], // 192.0.2.0/24
+    [0xc0a80000, 0xc0a8ffff], // 192.168.0.0/16
+    [0xc6120000, 0xc613ffff], // 198.18.0.0/15
+    [0xe0000000, 0xffffffff], // multicast & reserved
+  ];
+  return ranges.some(([start, end]) => n >= start && n <= end);
+}
+
+export function isPrivateOrReservedIp(ipRaw: string): boolean {
+  const ip = String(ipRaw ?? "").trim().toLowerCase();
+  if (!ip) return true;
+  const family = net.isIP(ip);
+  if (family === 4) return isPrivateOrReservedIpv4(ip);
+  if (family === 6) {
+    if (ip === "::" || ip === "::1") return true;
+    if (ip.startsWith("fe80:") || ip.startsWith("fc") || ip.startsWith("fd") || ip.startsWith("ff")) {
+      return true;
+    }
+    if (ip.startsWith("::ffff:")) {
+      const mapped = ip.slice(7);
+      if (net.isIP(mapped) === 4) return isPrivateOrReservedIpv4(mapped);
+    }
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Validates external URL and performs DNS resolution to block SSRF attempts against internal/private networks.
+ */
+export async function validateSafeExternalUrl(rawUrl: string): Promise<URL | null> {
+  const trimmed = String(rawUrl ?? "").trim();
+  if (!trimmed || trimmed.length > 500) return null;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+  if (parsed.username || parsed.password) return null;
+  if (parsed.port && parsed.port !== "80" && parsed.port !== "443") return null;
+
+  const host = parsed.hostname.toLowerCase();
+  if (
+    !host ||
+    host === "localhost" ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal") ||
+    host.endsWith(".localhost") ||
+    host === "metadata.google.internal"
+  ) {
+    return null;
+  }
+
+  if (net.isIP(host)) {
+    return isPrivateOrReservedIp(host) ? null : parsed;
+  }
+
+  try {
+    const records = await Promise.race([
+      dns.lookup(host, { all: true }),
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("DNS timeout")), 900)),
+    ]);
+    if (!Array.isArray(records) || records.length === 0) return null;
+    for (const rec of records) {
+      if (isPrivateOrReservedIp(rec.address)) return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+async function readBoundedHtml(res: Response, maxBytes: number): Promise<string> {
+  const contentType = String(res.headers.get("content-type") ?? "").toLowerCase();
+  if (contentType && !contentType.includes("text/html") && !contentType.includes("application/xhtml+xml")) {
+    return "";
+  }
+  if (!res.body) {
+    const txt = await res.text();
+    return txt.slice(0, maxBytes);
+  }
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (total < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done || !value) break;
+      const remaining = maxBytes - total;
+      chunks.push(value.byteLength > remaining ? value.subarray(0, remaining) : value);
+      total += Math.min(value.byteLength, remaining);
+    }
+  } finally {
+    reader.cancel().catch(() => {});
+  }
+  const combined = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder("utf-8", { fatal: false }).decode(combined);
+}
+
+async function safeFetchHtml(urlRaw: string, timeoutMs = 1500): Promise<{ finalUrl: string; html: string } | null> {
+  let currentUrl = urlRaw;
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    const validated = await validateSafeExternalUrl(currentUrl);
+    if (!validated) return null;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(validated.toString(), {
+        method: "GET",
+        redirect: "manual",
+        headers: {
+          "User-Agent": "Mozilla/5.0 (compatible; TravelgrinSmartSearchBot/2.1)",
+          Accept: "text/html,application/xhtml+xml",
+        },
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers.get("location");
+        if (!location || hop === MAX_REDIRECTS) return null;
+        currentUrl = new URL(location, validated).toString();
+        continue;
+      }
+
+      if (!res.ok) return null;
+      const html = await readBoundedHtml(res, MAX_HTML_BYTES);
+      return { finalUrl: validated.toString(), html };
+    } catch {
+      clearTimeout(timer);
+      return null;
+    }
+  }
+  return null;
+}
+
+function extractHtmlSignals(html: string, baseUrl: string) {
+  const cleanHtml = html
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ");
+
+  const titleMatch = cleanHtml.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || "";
+  const metaDescMatch =
+    cleanHtml.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i)?.[1] ||
+    cleanHtml.match(/<meta[^>]+content=["']([^"']+)["'][^>]+name=["']description["']/i)?.[1] ||
+    "";
+  const headings = Array.from(cleanHtml.matchAll(/<h[1-3][^>]*>([\s\S]*?)<\/h[1-3]>/gi))
+    .slice(0, 15)
+    .map((m) => sanitizeSuggestionText(m[1], 140));
+  const paragraphs = Array.from(cleanHtml.matchAll(/<(?:p|li)[^>]*>([\s\S]*?)<\/(?:p|li)>/gi))
+    .slice(0, 30)
+    .map((m) => sanitizeSuggestionText(m[1], 220))
+    .filter((t) => t.length > 20);
+  const addressTags = Array.from(cleanHtml.matchAll(/<address[^>]*>([\s\S]*?)<\/address>/gi))
+    .slice(0, 5)
+    .map((m) => sanitizeSuggestionText(m[1], 140))
+    .filter((t) => t.length >= 6);
+
+  // Extract JSON-LD PostalAddress if present
+  const jsonLdAddresses: string[] = [];
+  const ldMatches = Array.from(
+    html.matchAll(/<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)
+  ).slice(0, 5);
+  for (const m of ldMatches) {
+    const rawJson = m[1];
+    const street = rawJson.match(/"streetAddress"\s*:\s*"([^"]{4,100})"/i)?.[1];
+    const locality = rawJson.match(/"addressLocality"\s*:\s*"([^"]{2,60})"/i)?.[1];
+    if (street) {
+      const cleanAddr = sanitizeSuggestionText([locality, street].filter(Boolean).join(" · "), 110);
+      if (cleanAddr) jsonLdAddresses.push(cleanAddr);
+    }
+  }
+
+  const inlineStreets = (cleanHtml.replace(/<[^>]+>/g, " ").match(STREET_ADDRESS_PATTERN) || [])
+    .slice(0, 3)
+    .map((s) => sanitizeSuggestionText(s, 90));
+
+  const extractedAddresses = Array.from(
+    new Set([...jsonLdAddresses, ...addressTags, ...inlineStreets].filter(Boolean))
+  ).slice(0, 4);
+
+  // Same-origin links for targeted subpage mini-scrape
+  const hqLinks: string[] = [];
+  const offeringLinks: string[] = [];
+  let baseOrigin = "";
+  try {
+    baseOrigin = new URL(baseUrl).origin;
+  } catch {
+    baseOrigin = "";
+  }
+
+  if (baseOrigin) {
+    const anchorMatches = Array.from(cleanHtml.matchAll(/<a[^>]+href=["']([^"'#]+)["'][^>]*>([\s\S]*?)<\/a>/gi)).slice(0, 80);
+    for (const m of anchorMatches) {
+      const href = String(m[1] ?? "").trim();
+      const label = normalizePlainText(sanitizeSuggestionText(m[2], 60));
+      if (!href || /^(mailto:|tel:|javascript:)/i.test(href)) continue;
+      try {
+        const resolved = new URL(href, baseUrl);
+        if (resolved.origin !== baseOrigin) continue;
+        if (resolved.pathname === new URL(baseUrl).pathname) continue;
+        const pathAndLabel = normalizePlainText(`${resolved.pathname} ${label}`);
+        if (/\b(sede|sedes|sucursal|sucursales|campus|contacto|ubicacion|donde estamos|location|address|contact)\b/i.test(pathAndLabel)) {
+          if (!hqLinks.includes(resolved.toString())) hqLinks.push(resolved.toString());
+        } else if (/\b(carrera|carreras|curso|cursos|programa|programas|servicio|servicios|oferta|facultad|academ|plan|planes|esim)\b/i.test(pathAndLabel)) {
+          if (!offeringLinks.includes(resolved.toString())) offeringLinks.push(resolved.toString());
+        }
+      } catch {
+        // ignore invalid href
+      }
+    }
+  }
+
+  const textSnippet = normalizePlainText(
+    [titleMatch, metaDescMatch, ...headings, ...paragraphs, ...extractedAddresses].join(" ")
+  ).slice(0, 3000);
+
+  return { textSnippet, extractedAddresses, hqLinks, offeringLinks };
+}
+
+/**
+ * SSRF-safe mini-scraper for an oferente's official website.
+ * Supports home + up to 1 targeted internal subpage (sedes/contacto or carreras/servicios) with 24h bounded cache.
+ */
+export async function safeScrapeOfficialWebsite(
+  urlRaw: string,
+  options: {
+    focusKeywords?: string[];
+    wantsAddressOrHq?: boolean;
+    timeoutMs?: number;
+  } = {}
+): Promise<OfficialWebScrapeResult> {
+  const url = String(urlRaw ?? "").trim();
+  const focusKeywords = (options.focusKeywords ?? []).map((k) => normalizePlainText(k)).filter((k) => k.length >= 3);
+  const wantsAddressOrHq = Boolean(options.wantsAddressOrHq);
+  const timeoutMs = options.timeoutMs ?? 1500;
+
+  if (!url || !/^https?:\/\//i.test(url)) {
+    return { ok: false, url, textSnippet: "", extractedAddresses: [], fetchedAt: Date.now() };
+  }
+
+  const cacheKey = `${url}|${wantsAddressOrHq ? "hq" : "gen"}|${focusKeywords.slice(0, 2).join(",")}`;
+  const cache = getSafeScrapeCache();
+  const cached = cache.get(cacheKey) || cache.get(url);
+  if (cached && Date.now() - cached.fetchedAt < SCRAPE_CACHE_TTL_MS) {
+    return cached;
+  }
+
+  const rootRes = await safeFetchHtml(url, timeoutMs);
+  if (!rootRes || !rootRes.html) {
+    const fail: OfficialWebScrapeResult = {
+      ok: false,
+      url,
+      textSnippet: "",
+      extractedAddresses: [],
+      fetchedAt: Date.now(),
+    };
+    setBoundedCache(url, fail);
+    return fail;
+  }
+
+  const rootSignals = extractHtmlSignals(rootRes.html, rootRes.finalUrl);
+  let combinedText = rootSignals.textSnippet;
+  let combinedAddresses = [...rootSignals.extractedAddresses];
+  let subpageChecked: string | undefined;
+
+  const rootHasAllFocus =
+    focusKeywords.length > 0 && focusKeywords.every((kw) => combinedText.includes(kw));
+  const needsSubpageForHq = wantsAddressOrHq && combinedAddresses.length === 0 && rootSignals.hqLinks.length > 0;
+  const needsSubpageForOffering = !rootHasAllFocus && rootSignals.offeringLinks.length > 0;
+
+  const targetSubpage = needsSubpageForHq
+    ? rootSignals.hqLinks[0]
+    : needsSubpageForOffering
+      ? rootSignals.offeringLinks[0]
+      : undefined;
+
+  if (targetSubpage) {
+    const subRes = await safeFetchHtml(targetSubpage, 1100);
+    if (subRes && subRes.html) {
+      const subSignals = extractHtmlSignals(subRes.html, subRes.finalUrl);
+      combinedText = `${combinedText} ${subSignals.textSnippet}`.slice(0, 4200);
+      combinedAddresses = Array.from(
+        new Set([...combinedAddresses, ...subSignals.extractedAddresses])
+      ).slice(0, 4);
+      subpageChecked = subRes.finalUrl;
+    }
+  }
+
+  const result: OfficialWebScrapeResult = {
+    ok: true,
+    url: rootRes.finalUrl,
+    textSnippet: combinedText,
+    extractedAddresses: combinedAddresses,
+    subpageChecked,
+    fetchedAt: Date.now(),
+  };
+
+  setBoundedCache(cacheKey, result);
+  if (!cache.has(url)) setBoundedCache(url, result);
+  return result;
+}
+
+/**
+ * Evaluates whether the official website confirms the user's query tokens (offering, career, or address/HQ).
+ */
+export function evaluateOfficialWebConfirmation(
+  scrape: OfficialWebScrapeResult,
+  queryTokens: string[],
+  requiredCareer: string | null | undefined,
+  wantsAddressOrHq: boolean
+): { status: OfficialWebStatus; evidence: string } {
+  if (!scrape.url || !/^https?:\/\//i.test(scrape.url)) {
+    return { status: "no_website", evidence: "" };
+  }
+  if (!scrape.ok || !scrape.textSnippet) {
+    return { status: "unreachable", evidence: "" };
+  }
+
+  const text = scrape.textSnippet;
+  const cleanTokens = queryTokens.map((t) => normalizePlainText(t)).filter((t) => t.length >= 3);
+
+  if (requiredCareer) {
+    const careerNorm = normalizePlainText(requiredCareer);
+    const hasCareer = new RegExp(`\\b${escapeRegExpSafe(careerNorm)}\\b`, "i").test(text);
+    const negativeCareerPattern = new RegExp(
+      `\\bno\\s+(?:ofrece|dicta|cuenta\\s+con|tiene)\\s+${escapeRegExpSafe(careerNorm)}\\b`,
+      "i"
+    );
+    if (hasCareer && !negativeCareerPattern.test(text)) {
+      return {
+        status: "verified",
+        evidence: `Confirmado "${requiredCareer}" en web oficial`,
+      };
+    }
+    return {
+      status: "not_confirmed",
+      evidence: `Sin mención confirmada de "${requiredCareer}" en web oficial`,
+    };
+  }
+
+  if (wantsAddressOrHq && scrape.extractedAddresses.length > 0) {
+    return {
+      status: "verified",
+      evidence: `Sede/dirección detectada en web oficial`,
+    };
+  }
+
+  const matchedTokens = cleanTokens.filter((t) =>
+    new RegExp(`\\b${escapeRegExpSafe(t)}`, "i").test(text)
+  );
+  const threshold = cleanTokens.length <= 1 ? 1 : Math.ceil(cleanTokens.length * 0.5);
+
+  if (matchedTokens.length >= threshold && matchedTokens.length > 0) {
+    return {
+      status: "verified",
+      evidence: `Oferta confirmada en web oficial (${matchedTokens.slice(0, 3).join(", ")})`,
+    };
+  }
+
+  return {
+    status: "not_confirmed",
+    evidence: "Web oficial accesible sin coincidencia directa",
+  };
+}
+

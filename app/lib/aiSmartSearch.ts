@@ -4,6 +4,18 @@
  * Academic Career Offering Verifier, Compound Queries Combiner, and Geographic Grounding.
  */
 
+import {
+  detectAddressOrHqIntent,
+  escapeRegExpSafe,
+  evaluateOfficialWebConfirmation,
+  inspectPublicationLocationAndHq,
+  pickLocalizedField,
+  safeScrapeOfficialWebsite,
+  sanitizeSuggestionText,
+  type AddressVerificationStatus,
+  type LivePreviewResultItem,
+} from "@/app/lib/smartSearchScraping";
+
 export interface ParsedSearchIntent {
   intent: "telephony" | "health" | "education" | "migration" | "housing" | "work" | "language" | "business" | "automotive" | "legal" | "entertainment" | "teaching" | "sports" | "documents" | "volunteering" | "general";
   secondaryIntents?: string[];
@@ -25,6 +37,8 @@ export interface ParsedSearchIntent {
   verifiedMatchingInstitutions?: string[];
   nonMatchingInstitutions?: string[];
 }
+
+export type ContextualSearchIntent = ParsedSearchIntent;
 
 // In-Memory LRU Cache for AI query interpretations (24-hour TTL)
 const AI_INTENT_CACHE = new Map<string, { intent: ParsedSearchIntent; timestamp: number }>();
@@ -1253,84 +1267,170 @@ export async function callUniversalSearchLLM(prompt: string, config?: AIProvider
 }
 
 /**
- * Lightweight Mini-Scraper with 24h In-Memory Cache for Publication Websites
- * Extracts title, meta description, headings, and key service paragraphs from an oferente's URL.
+ * SSRF-Safe Lightweight Mini-Scraper with 24h Bounded Cache for Publication Websites.
+ * Extracts title, meta description, headings, addresses, and up to 1 relevant subpage.
  */
-export async function scrapeWebsiteMiniContext(urlRaw: string, timeoutMs = 1500): Promise<string> {
-  const url = String(urlRaw ?? "").trim();
-  if (!url || !/^https?:\/\//i.test(url)) return "";
-
-  const cached = WEBSITE_SCRAPE_CACHE.get(url);
-  if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
-    return cached.snippet;
-  }
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetch(url, {
-      method: "GET",
-      headers: {
-        "User-Agent": "Mozilla/5.0 (compatible; TravelgrinSmartSearchBot/2.0)",
-        Accept: "text/html,application/xhtml+xml",
-      },
-      signal: controller.signal,
-    });
-    clearTimeout(timer);
-    if (!res.ok) {
-      WEBSITE_SCRAPE_CACHE.set(url, { snippet: "", timestamp: Date.now() });
-      return "";
-    }
-    const html = (await res.text()).slice(0, 120000);
-    const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || "";
-    const metaDescMatch =
-      html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i)?.[1] ||
-      html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+name=["']description["']/i)?.[1] ||
-      "";
-    const headings = Array.from(html.matchAll(/<h[1-3][^>]*>([\s\S]*?)<\/h[1-3]>/gi))
-      .slice(0, 15)
-      .map((m) => m[1].replace(/<[^>]+>/g, " "));
-    const paragraphs = Array.from(html.matchAll(/<(?:p|li)[^>]*>([\s\S]*?)<\/(?:p|li)>/gi))
-      .slice(0, 25)
-      .map((m) => m[1].replace(/<[^>]+>/g, " "))
-      .filter((t) => t.trim().length > 25);
-
-    const snippet = normalizeSearchText([titleMatch, metaDescMatch, ...headings, ...paragraphs].join(" ")).slice(0, 2500);
-    WEBSITE_SCRAPE_CACHE.set(url, { snippet, timestamp: Date.now() });
-    return snippet;
-  } catch {
-    clearTimeout(timer);
-    WEBSITE_SCRAPE_CACHE.set(url, { snippet: "", timestamp: Date.now() });
-    return "";
-  }
+export async function scrapeWebsiteMiniContext(
+  urlRaw: string,
+  timeoutMs = 1500,
+  options?: { focusKeywords?: string[]; wantsAddressOrHq?: boolean }
+): Promise<string> {
+  const res = await safeScrapeOfficialWebsite(urlRaw, {
+    timeoutMs,
+    focusKeywords: options?.focusKeywords,
+    wantsAddressOrHq: options?.wantsAddressOrHq,
+  });
+  return res.textSnippet;
 }
 
 /**
- * Enriches candidate publications with cached or live mini-scraped website context
+ * Enriches candidate publications with SSRF-safe cached or live mini-scraped official website context
+ * and evaluates whether the official site verifies the requested offering or headquarters/address.
  */
-export async function enrichPublicationsWithWebScraping(publications: any[], maxLiveFetches = 6): Promise<void> {
+export async function enrichPublicationsWithWebScraping(
+  publications: any[],
+  maxLiveFetches = 6,
+  queryRaw = "",
+  preParsedIntent?: ParsedSearchIntent | null
+): Promise<void> {
   if (!Array.isArray(publications) || publications.length === 0) return;
 
-  const toFetch: Array<{ pub: any; url: string }> = [];
-  for (const p of publications) {
-    const url = String(p?.website || p?.fields?.website || "").trim();
-    if (!url || !/^https?:\/\//i.test(url)) continue;
-    const cached = WEBSITE_SCRAPE_CACHE.get(url);
-    if (cached) {
-      if (cached.snippet) (p as any).__scrapedWebSnippet = cached.snippet;
-    } else if (toFetch.length < maxLiveFetches) {
-      toFetch.push({ pub: p, url });
+  const qClean = normalizeSearchText(queryRaw);
+  const intent = preParsedIntent || (qClean ? parseContextualIntent(queryRaw) : null);
+  const wantsAddressOrHq = detectAddressOrHqIntent(queryRaw);
+  const focusKeywords = Array.from(
+    new Set([
+      ...(intent?.requiredCareer ? [intent.requiredCareer] : []),
+      ...(intent?.targetKeywords ?? []),
+      ...qClean.split(/\s+/).filter((t) => t.length >= 3 && !CONVERSATIONAL_STOPWORDS.has(t)),
+    ])
+  ).slice(0, 6);
+
+  const candidates = publications
+    .filter((p) => {
+      const url = String(p?.website || p?.fields?.website || "").trim();
+      return Boolean(url && /^https?:\/\//i.test(url));
+    })
+    .slice(0, Math.max(maxLiveFetches * 2, 12));
+
+  await Promise.allSettled(
+    candidates.slice(0, maxLiveFetches).map(async (pub) => {
+      const url = String(pub?.website || pub?.fields?.website || "").trim();
+      const scrape = await safeScrapeOfficialWebsite(url, {
+        focusKeywords,
+        wantsAddressOrHq,
+        timeoutMs: 1400,
+      });
+      if (scrape.textSnippet) {
+        (pub as any).__scrapedWebSnippet = scrape.textSnippet;
+      }
+      if (scrape.extractedAddresses.length > 0) {
+        (pub as any).__scrapedWebAddresses = scrape.extractedAddresses;
+      }
+      if (qClean) {
+        const confirmation = evaluateOfficialWebConfirmation(
+          scrape,
+          focusKeywords,
+          intent?.requiredCareer,
+          wantsAddressOrHq
+        );
+        (pub as any).__officialWebStatus = confirmation.status;
+        (pub as any).__officialWebEvidence = confirmation.evidence;
+      }
+    })
+  );
+}
+
+/**
+ * Runs a fast live smart-search preview while the visitor types:
+ * 1) Mini-scrapes internal Travelgrin publications + checks HQ/addresses
+ * 2) Runs SSRF-safe mini-scraping on the official websites of top matching candidates
+ */
+export async function runLiveSmartSearchPreview(
+  publications: any[],
+  queryRaw: string,
+  options: {
+    locale?: string;
+    destinationCountry?: string;
+    limit?: number;
+  } = {}
+): Promise<{
+  wantsAddressOrHq: boolean;
+  items: LivePreviewResultItem[];
+}> {
+  const cleanQ = sanitizeSuggestionText(queryRaw, 120);
+  const wantsAddressOrHq = detectAddressOrHqIntent(cleanQ);
+  const locale = ["es", "en", "pt", "it"].includes(String(options.locale || ""))
+    ? String(options.locale)
+    : "es";
+  const limit = Math.min(Math.max(Number(options.limit ?? 5), 1), 8);
+
+  if (!cleanQ || normalizeSearchText(cleanQ).length < 2) {
+    return { wantsAddressOrHq, items: [] };
+  }
+
+  const intent = parseContextualIntent(cleanQ);
+  const targetCities = intent.targetCities ?? (intent.targetCity ? [intent.targetCity] : []);
+
+  const initialScored: Array<{ pub: any; score: number }> = [];
+  for (const pub of publications) {
+    if (!pub || (pub.status && pub.status !== "active")) continue;
+    if (normalizeSearchText(pub.category) === "home how it works") continue;
+    const score = calculateSmartSearchScore(pub, cleanQ, intent, options.destinationCountry);
+    if (score > 0) {
+      initialScored.push({ pub, score });
     }
   }
 
-  if (toFetch.length > 0) {
-    await Promise.allSettled(
-      toFetch.map(async ({ pub, url }) => {
-        const snippet = await scrapeWebsiteMiniContext(url, 1300);
-        if (snippet) (pub as any).__scrapedWebSnippet = snippet;
-      })
-    );
+  initialScored.sort((a, b) => b.score - a.score);
+  const topCandidates = initialScored.slice(0, 6).map((entry) => entry.pub);
+
+  if (topCandidates.length > 0) {
+    await enrichPublicationsWithWebScraping(topCandidates, 5, cleanQ, intent);
   }
+
+  const verifiedItems: LivePreviewResultItem[] = topCandidates.map((pub) => {
+    const finalScore = calculateSmartSearchScore(pub, cleanQ, intent, options.destinationCountry);
+    const locCheck = inspectPublicationLocationAndHq(pub, targetCities);
+    const webAddresses: string[] = Array.isArray((pub as any).__scrapedWebAddresses)
+      ? (pub as any).__scrapedWebAddresses
+      : [];
+    const combinedAddresses = Array.from(
+      new Set([...locCheck.addressesSummary, ...webAddresses])
+    ).slice(0, 2);
+
+    let addressStatus: AddressVerificationStatus = "not_requested";
+    if (wantsAddressOrHq) {
+      if (locCheck.hasAnyLocationDetail) addressStatus = "verified_in_pub";
+      else if (webAddresses.length > 0) addressStatus = "verified_in_web";
+      else addressStatus = "missing";
+    }
+
+    const rawUrl = String(pub?.website || pub?.fields?.website || "").trim();
+    const hasWebsite = Boolean(rawUrl && /^https?:\/\//i.test(rawUrl));
+
+    return {
+      id: String(pub.id ?? ""),
+      title: sanitizeSuggestionText(pickLocalizedField(pub.titleI18n, locale, pub.title), 88),
+      publisherName: sanitizeSuggestionText(pub.publisherName, 56) || null,
+      city: sanitizeSuggestionText(pub.city, 48) || null,
+      country: sanitizeSuggestionText(pub.country, 48) || null,
+      category: sanitizeSuggestionText(pickLocalizedField(pub.categoryI18n, locale, pub.category), 48) || null,
+      primaryGroupKey: pub.primaryGroupKey ? String(pub.primaryGroupKey) : null,
+      hasWebsite,
+      officialWebStatus: (pub as any).__officialWebStatus || (hasWebsite ? "unreachable" : "no_website"),
+      officialWebEvidence: String((pub as any).__officialWebEvidence || ""),
+      addressStatus,
+      addressSummary: combinedAddresses,
+      score: finalScore,
+    };
+  });
+
+  verifiedItems.sort((a, b) => b.score - a.score);
+  return {
+    wantsAddressOrHq,
+    items: verifiedItems.slice(0, limit),
+  };
 }
 
 /**
@@ -1481,12 +1581,15 @@ export function calculateSmartSearchScore(
   const travelDestinations = Array.isArray(fields.travelDestinations) ? fields.travelDestinations : [];
   const headquarterLocations = Array.isArray(fields.headquarterLocations) ? fields.headquarterLocations : [];
   const destinationCountries = Array.isArray(fields.destinationCountries) ? fields.destinationCountries : [];
+  const scrapedWebAddresses = Array.isArray((p as any).__scrapedWebAddresses) ? (p as any).__scrapedWebAddresses : [];
   const locationText = normalizeSearchText([
     p.country,
     p.city,
+    fields.locationAddress,
     ...destinationCountries,
     ...travelDestinations.flatMap((d: any) => [d?.country, d?.city]),
-    ...headquarterLocations.flatMap((d: any) => [d?.country, d?.city]),
+    ...headquarterLocations.flatMap((d: any) => [d?.country, d?.city, d?.address]),
+    ...scrapedWebAddresses,
   ].filter(Boolean).join(" "));
 
   // Extract 360° content blocks (strictly excluding internal scraper system prompts `e.prompt`)
@@ -1963,7 +2066,9 @@ export function calculateSmartSearchScore(
     let matchedInDesc = false;
 
     for (const v of variations) {
-      const vRegex = v.length <= 4 ? new RegExp(`\\b${v}\\b`, "i") : new RegExp(`\\b${v}`, "i");
+      const safeV = escapeRegExpSafe(v);
+      if (!safeV) continue;
+      const vRegex = v.length <= 4 ? new RegExp(`\\b${safeV}\\b`, "i") : new RegExp(`\\b${safeV}`, "i");
       if (!matchedInTitle && vRegex.test(titleText)) { matchedInTitle = true; tokenScore += 75; }
       if (!matchedInCat && vRegex.test(categoryText)) { matchedInCat = true; tokenScore += 50; }
       if (!matchedInTags && vRegex.test(tagsText)) { matchedInTags = true; tokenScore += 45; }
@@ -2006,6 +2111,28 @@ export function calculateSmartSearchScore(
     if (locationText.includes(intent.targetLocation)) {
       score += 200;
     }
+  }
+
+  // 12. Headquarters / Address Mini-Scrape Verification
+  if (detectAddressOrHqIntent(queryRaw)) {
+    const locCheck = inspectPublicationLocationAndHq(p, citiesList);
+    if (locCheck.hasAnyLocationDetail) {
+      score += 380;
+      if (citiesList.length > 0 && locCheck.matchesRequestedCity) {
+        score += 180;
+      }
+    } else if (scrapedWebAddresses.length > 0) {
+      score += 240;
+    } else {
+      score = Math.max(35, score - 120);
+    }
+  }
+
+  // 13. Official Website Mini-Scrape Confirmation Bonus / Penalty
+  if ((p as any).__officialWebStatus === "verified") {
+    score += 260;
+  } else if ((p as any).__officialWebStatus === "not_confirmed" && intent.requiredCareer) {
+    score = Math.max(35, score - 140);
   }
 
   if (activeIntents.length > 0 && !activeIntents.includes("general") && score < 80) {
