@@ -8,7 +8,7 @@ import {
 
 export const dynamic = "force-dynamic";
 
-const SUGGESTION_CACHE_TTL_MS = 45_000;
+const SUGGESTION_CACHE_TTL_MS = 180_000;
 const globalSuggestionStore = globalThis as typeof globalThis & {
   __travelgrinSuggestionsPubsCache?: { data: any[]; timestamp: number };
 };
@@ -50,13 +50,16 @@ export async function GET(req: Request) {
 
   try {
     const url = new URL(req.url);
-    const q = sanitizeSuggestionText(url.searchParams.get("q") ?? "", 100);
+    const q = sanitizeSuggestionText(url.searchParams.get("q") ?? "", 200);
     const locale = sanitizeSuggestionText(url.searchParams.get("locale") ?? "es", 5).toLowerCase();
     const destinationCountry = sanitizeSuggestionText(url.searchParams.get("destinationCountry") ?? "", 60);
     const rotateRaw = Number(url.searchParams.get("rotate") ?? "0");
     const rotateSeed = Number.isFinite(rotateRaw) ? Math.trunc(rotateRaw) : 0;
-    const limitRaw = Number(url.searchParams.get("limit") ?? "8");
-    const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(Math.trunc(limitRaw), 1), 12) : 8;
+    const defaultLimit = q ? 8 : 48;
+    const limitRaw = Number(url.searchParams.get("limit") ?? String(defaultLimit));
+    const limit = Number.isFinite(limitRaw)
+      ? Math.min(Math.max(Math.trunc(limitRaw), 1), 60)
+      : defaultLimit;
 
     const publications = await loadActivePublicationsForSuggestions();
     const items = buildRotatingTitleSuggestions(publications, {
@@ -67,6 +70,10 @@ export async function GET(req: Request) {
       limit,
     });
 
+    const cacheHeader = !q
+      ? "public, max-age=180, s-maxage=600, stale-while-revalidate=900"
+      : "no-store";
+
     return NextResponse.json(
       {
         ok: true,
@@ -75,7 +82,7 @@ export async function GET(req: Request) {
       },
       {
         headers: {
-          "Cache-Control": "no-store",
+          "Cache-Control": cacheHeader,
         },
       }
     );
