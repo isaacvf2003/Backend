@@ -1,5 +1,4 @@
-import dns from "node:dns/promises";
-import net from "node:net";
+export * from "./smartSearchClient";
 
 export interface SanitizedSuggestionItem {
   id: string;
@@ -743,10 +742,27 @@ function isPrivateOrReservedIpv4(ip: string): boolean {
   return ranges.some(([start, end]) => n >= start && n <= end);
 }
 
+function isIPAddress(str: string): number {
+  if (!str) return 0;
+  const v4Parts = str.split(".");
+  if (v4Parts.length === 4) {
+    const isV4 = v4Parts.every((p) => {
+      if (!/^\d{1,3}$/.test(p)) return false;
+      const n = Number(p);
+      return n >= 0 && n <= 255;
+    });
+    if (isV4) return 4;
+  }
+  if (str.includes(":") && !/[^0-9a-fA-F:]/.test(str)) {
+    return 6;
+  }
+  return 0;
+}
+
 export function isPrivateOrReservedIp(ipRaw: string): boolean {
   const ip = String(ipRaw ?? "").trim().toLowerCase();
   if (!ip) return true;
-  const family = net.isIP(ip);
+  const family = isIPAddress(ip);
   if (family === 4) return isPrivateOrReservedIpv4(ip);
   if (family === 6) {
     if (ip === "::" || ip === "::1") return true;
@@ -755,7 +771,7 @@ export function isPrivateOrReservedIp(ipRaw: string): boolean {
     }
     if (ip.startsWith("::ffff:")) {
       const mapped = ip.slice(7);
-      if (net.isIP(mapped) === 4) return isPrivateOrReservedIpv4(mapped);
+      if (isIPAddress(mapped) === 4) return isPrivateOrReservedIpv4(mapped);
     }
     return false;
   }
@@ -792,13 +808,14 @@ export async function validateSafeExternalUrl(rawUrl: string): Promise<URL | nul
     return null;
   }
 
-  if (net.isIP(host)) {
+  if (isIPAddress(host)) {
     return isPrivateOrReservedIp(host) ? null : parsed;
   }
 
   try {
+    const dnsPromises = await import("node:dns/promises");
     const records = await Promise.race([
-      dns.lookup(host, { all: true }),
+      dnsPromises.lookup(host, { all: true }),
       new Promise<never>((_, reject) => setTimeout(() => reject(new Error("DNS timeout")), 900)),
     ]);
     if (!Array.isArray(records) || records.length === 0) return null;
