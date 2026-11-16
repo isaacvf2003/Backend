@@ -244,7 +244,7 @@ export function toCasualConversationalSuggestion(
     if (loc === "en") return `Looking for legal assistance for asylum or refugee${place ? ` in ${place}` : ""}`;
     if (loc === "pt") return `Estou procurando assistência para asilo ou refúgio${place ? ` em ${place}` : ""}`;
     if (loc === "it") return `Sto cercando assistenza per asilo o rifugio${place ? ` a ${place}` : ""}`;
-    return `Estoy buscando asistencia para asilo o refugio${placeSuffix}`;
+    return `Estoy buscando ayuda legal para asilo o refugio${placeSuffix}`;
   }
 
   // 2. Family reunification / residency by family
@@ -252,7 +252,7 @@ export function toCasualConversationalSuggestion(
     if (loc === "en") return `How to get residency by family reunification${place ? ` in ${place}` : ""}`;
     if (loc === "pt") return `Como tirar residência por reunião familiar${place ? ` em ${place}` : ""}`;
     if (loc === "it") return `Come fare la residenza per ricongiungimento familiare${place ? ` in ${place}` : ""}`;
-    return `Cómo tramitar residencia por reunificación familiar${placeSuffix}`;
+    return `Cómo tramitar la residencia por reunificación familiar${placeSuffix}`;
   }
 
   // 3. Hiring staff / Employer of record / Local law without branch
@@ -292,17 +292,17 @@ export function toCasualConversationalSuggestion(
     if (loc === "en") return `How to get a visa or residency${place ? ` in ${place}` : ""}`;
     if (loc === "pt") return `Como tirar visto e residência${place ? ` em ${place}` : ""}`;
     if (loc === "it") return `Come fare il visto o la residenza${place ? ` a ${place}` : ""}`;
-    return `Quiero tramitar visa y residencia${placeSuffix}`;
+    return `Cómo tramitar la visa y residencia${placeSuffix}`;
   }
 
   // 8. Specific university / University Kennedy / UBA / etc.
   if (/\buniversidad\s+(kennedy|uba|palermo|belgrano|austral|itba|siglo\s*21|unc|uncuyo)\b/i.test(norm)) {
     const uniMatch = clean.match(/\b(universidad\s+(?:kennedy|uba|palermo|belgrano|austral|itba|siglo\s*21|unc|uncuyo))\b/i);
     const uniName = uniMatch ? uniMatch[1].trim() : "la universidad";
-    if (loc === "en") return `Looking to study degree programs at ${uniName}`;
+    if (loc === "en") return `Looking to study at ${uniName}`;
     if (loc === "pt") return `Quero estudar na ${uniName}`;
     if (loc === "it") return `Vorrei studiare alla ${uniName}`;
-    return `Quiero estudiar carreras en ${uniName}`;
+    return `Quiero estudiar en la ${uniName}`;
   }
 
   // 9. Summer courses / Language & Cultural immersion
@@ -310,7 +310,7 @@ export function toCasualConversationalSuggestion(
     if (loc === "en") return `I want to study Spanish and culture${city ? ` in ${city}` : placeSuffix}`;
     if (loc === "pt") return `Quero fazer curso de espanhol e cultura${city ? ` em ${city}` : placeSuffix}`;
     if (loc === "it") return `Vorrei studiare spagnolo e cultura${city ? ` a ${city}` : placeSuffix}`;
-    return `Quiero hacer un curso de español y cultura${city ? ` en ${city}` : placeSuffix}`;
+    return `Quiero hacer un curso de español y conocer la cultura${city ? ` en ${city}` : placeSuffix}`;
   }
 
   // 10. Internships / Professional Practice / Work Experience
@@ -323,21 +323,21 @@ export function toCasualConversationalSuggestion(
 
   // 11. Pymes / Entrepreneur network
   if (/(pymes|red\s+de\s+pymes|entidades\s+empresarias)/i.test(norm)) {
-    if (loc === "en") return "Looking to connect with SME networks in Argentina";
-    if (loc === "pt") return "Quero conectar com a rede de PMEs na Argentina";
-    if (loc === "it") return "Vorrei connettermi con la rete di PMI in Argentina";
-    return "Busco conectar con la red de pymes en Argentina";
+    if (loc === "en") return "Looking to connect with businesses and entrepreneurs in Argentina";
+    if (loc === "pt") return "Quero conectar com empresas e empreendedores na Argentina";
+    if (loc === "it") return "Vorrei connettermi con imprese e imprenditori in Argentina";
+    return "Busco conectar con pymes y emprendedores en Argentina";
   }
 
   // 12. Teaching / Volunteering / ONG
   if (/(ensena|docente|profesor|escuelas|ninos\s+vulnerables)/i.test(norm)) {
-    if (loc === "en") return `I want to volunteer as a teacher${place ? ` in ${place}` : ""}`;
-    if (loc === "pt") return `Quero ser voluntário para ensinar${place ? ` em ${place}` : ""}`;
-    if (loc === "it") return `Vorrei fare volontariato come insegnante${place ? ` a ${place}` : ""}`;
-    return `Quiero ser voluntario para enseñar${placeSuffix}`;
+    if (loc === "en") return `I want to volunteer or teach${place ? ` in ${place}` : ""}`;
+    if (loc === "pt") return `Quero fazer voluntariado ou ensinar${place ? ` em ${place}` : ""}`;
+    if (loc === "it") return `Vorrei fare volontariato o insegnare${place ? ` a ${place}` : ""}`;
+    return `Quiero hacer voluntariado o dar clases${placeSuffix}`;
   }
   if (/(voluntariado|voluntario|ong|conservacion|ecologia|planeta|fauna)/i.test(norm)) {
-    if (loc === "en") return `Looking for social or wildlife volunteering${place ? ` in ${place}` : ""}`;
+    if (loc === "en") return `Looking for social or environmental volunteering${place ? ` in ${place}` : ""}`;
     if (loc === "pt") return `Procuro voluntariado social ou ambiental${place ? ` em ${place}` : ""}`;
     if (loc === "it") return `Cerco volontariato sociale o ambientale${place ? ` a ${place}` : ""}`;
     return `Busco voluntariado social o ambiental${placeSuffix}`;
@@ -356,7 +356,7 @@ export function toCasualConversationalSuggestion(
     if (loc === "en") return `Looking for health coverage or medical assistance${city ? ` in ${city}` : placeSuffix}`;
     if (loc === "pt") return `Procuro assistência médica e plano de saúde${city ? ` em ${city}` : placeSuffix}`;
     if (loc === "it") return `Cerco copertura medica o assistenza sanitaria${city ? ` a ${city}` : placeSuffix}`;
-    return `Busco asistencia médica o cobertura de salud${city ? ` en ${city}` : placeSuffix}`;
+    return `Busco cobertura médica o seguro de salud${city ? ` en ${city}` : placeSuffix}`;
   }
 
   // 15. Housing / Alquiler / Residencia estudiantil
@@ -387,10 +387,10 @@ export function toCasualConversationalSuggestion(
     return `Quiero estudiar administración y marketing${city ? ` en ${city}` : placeSuffix}`;
   }
   if (/(estudi|carrera|universidad|facultad|instituto|posgrado|master)/i.test(norm)) {
-    if (loc === "en") return `Looking to study university degree programs${city ? ` in ${city}` : placeSuffix}`;
+    if (loc === "en") return `Looking to study at university${city ? ` in ${city}` : placeSuffix}`;
     if (loc === "pt") return `Quero estudar na universidade${city ? ` em ${city}` : placeSuffix}`;
     if (loc === "it") return `Vorrei studiare all'università${city ? ` a ${city}` : placeSuffix}`;
-    return `Quiero estudiar carreras universitarias${city ? ` en ${city}` : placeSuffix}`;
+    return `Quiero estudiar una carrera en la universidad${city ? ` en ${city}` : placeSuffix}`;
   }
 
   // 17. Generic cleaner: remove marketing clichés and convert to first-person
