@@ -179,11 +179,11 @@ export function toCasualConversationalSuggestion(
     return `Quiero estudiar en la ${uniName}`;
   }
 
-  // 9. Summer courses / Language & Cultural immersion
-  if (/(verano\s+cultural|linguistico|inmersion|espanol\s+en|cursos\s+flexibles)/i.test(norm)) {
-    if (loc === "en") return `I want to study Spanish and culture${city ? ` in ${city}` : placeSuffix}`;
-    if (loc === "pt") return `Quero fazer curso de espanhol e cultura${city ? ` em ${city}` : placeSuffix}`;
-    if (loc === "it") return `Vorrei studiare spagnolo e cultura${city ? ` a ${city}` : placeSuffix}`;
+  // 9. Summer courses / Language & Cultural immersion / Spanish
+  if (/(verano\s+cultural|linguistico|inmersion|espanol|spanish|idiomas?|cursos?\s+flexibles|aprender\s+espanol|clases\s+de\s+espanol)/i.test(norm)) {
+    if (loc === "en") return `Looking for Spanish and language courses${city ? ` in ${city}` : placeSuffix}`;
+    if (loc === "pt") return `Quero curso de espanhol e imersão cultural${city ? ` em ${city}` : placeSuffix}`;
+    if (loc === "it") return `Vorrei fare un corso di spagnolo e cultura${city ? ` a ${city}` : placeSuffix}`;
     return `Quiero hacer un curso de español y conocer la cultura${city ? ` en ${city}` : placeSuffix}`;
   }
 
@@ -209,14 +209,14 @@ export function toCasualConversationalSuggestion(
     return `Busco apoyo y mentorías para emprender${placeSuffix}`;
   }
 
-  // 12. Teaching / Volunteering / ONG
+  // 12. Teaching / Volunteering / ONG / Ecology / Conservation
   if (/(ensena|docente|profesor|escuelas|ninos\s+vulnerables)/i.test(norm)) {
     if (loc === "en") return `I want to volunteer or teach${place ? ` in ${place}` : ""}`;
     if (loc === "pt") return `Quero fazer voluntariado ou ensinar${place ? ` em ${place}` : ""}`;
     if (loc === "it") return `Vorrei fare volontariato o insegnare${place ? ` a ${place}` : ""}`;
     return `Quiero hacer voluntariado o dar clases${placeSuffix}`;
   }
-  if (/(voluntariado|voluntario|ong|conservacion|ecologia|planeta|fauna)/i.test(norm)) {
+  if (/(voluntariado|voluntario|voluntaria|ong|conservacion|ecologia|planeta|fauna|aves|medio\s+ambiente|compromiso)/i.test(norm)) {
     if (loc === "en") return `Looking for social or environmental volunteering${place ? ` in ${place}` : ""}`;
     if (loc === "pt") return `Procuro voluntariado social ou ambiental${place ? ` em ${place}` : ""}`;
     if (loc === "it") return `Cerco volontariato sociale o ambiental${place ? ` a ${place}` : ""}`;
@@ -281,10 +281,11 @@ export function toCasualConversationalSuggestion(
 
   // 17. Generic cleaner: remove marketing clichés and convert to first-person
   let stripped = clean
-    .replace(/^(impulsa|inicia|descubre|conoce|gana|gana experiencia con|vive|accede|sumate|aprende|realiza|recibe|premia|potencia|conecta|descubrí|impulsá|conocé|viví|aprendé|haz|hacé)\s+(tu|tus|la|el|una|un)?\s*/i, "")
+    .replace(/^(encuentra|encontra|descubre|descubrí|vive|viví|sumate|sumá|sumate a|sumate a la|sumá tu|suma tu|conoce|conocé|aprende|aprendé|haz|hacé|realiza|realizá|accede|accedé|disfruta|disfrutá|potencia|potenciá|inicia|iniciá|explora|explorá|premia|premiá|visibiliza|visibilizá|impulsa|impulsá|conecta|conectá|participa|participá|construye|construí|gana|gana experiencia con)\s+(tu|tus|la|el|una|un|al|a\s+la|de)?\s*/i, "")
     .replace(/^experiencias?\s+de\s+/i, "")
     .replace(/^servicio\s+integral\s+de\s+/i, "")
     .replace(/^todo\s+lo\s+que\s+necesitas\s+saber\s+sobre\s+/i, "")
+    .replace(/^(y|e|o|con|de|en|para)\s+/i, "")
     .trim();
 
   // Convert leading imperative verbs to infinitive
@@ -295,13 +296,23 @@ export function toCasualConversationalSuggestion(
     .replace(/^entrena\b/i, "entrenar")
     .replace(/^visibiliza\b/i, "visibilizar")
     .replace(/^premia\b/i, "premiar")
-    .replace(/^accede\b/i, "acceder");
+    .replace(/^accede\b/i, "acceder")
+    .replace(/^conecta\b/i, "conectar")
+    .replace(/^participa\b/i, "participar");
 
   stripped = cleanDanglingEnds(stripped);
   if (stripped.length > 55) {
     const cut = stripped.slice(0, 52);
     const lastSp = cut.lastIndexOf(" ");
     stripped = cleanDanglingEnds(lastSp > 20 ? cut.slice(0, lastSp) : cut);
+  }
+
+  // Handle specific starting words to ensure natural, cohesive phrasing
+  if (/^(espanol|spanish|idioma|idiomas)\b/i.test(stripped)) {
+    return `Quiero aprender español y conocer la cultura local${placeSuffix}`;
+  }
+  if (/^(encuentra|encontra|vive|viví|sumate|sumá|descubre)\b/i.test(stripped)) {
+    stripped = stripped.replace(/^(encuentra|encontra|vive|viví|sumate|sumá|descubre)\s+/i, "");
   }
 
   if (loc === "en") return `Looking for ${stripped.toLowerCase()}`;
@@ -339,78 +350,90 @@ export function detectCategoryAndSubcategoriesFromQuery(
   const matchedCategories = new Set<string>();
   const matchedSubcategories = new Set<string>();
 
-  // Domain intent configurations
+  // Domain intent configurations with guaranteed default category fallbacks
   const intentClusters: Array<{
     id: string;
     regex: RegExp;
     categoryKeywords: string[];
     subcategoryKeywords: string[];
+    defaultCategory: string;
   }> = [
     {
       id: "telephony",
       regex: /\b(esim|chip|sim|datos\s+moviles|celular|telefonia|linea\s+movil|conectividad|gigas|roaming|4g|5g|cobertura\s+movil|cobertura\s+de\s+celular)\b/i,
       categoryKeywords: ["telefonia e internet", "telefonia", "internet", "comunicacion"],
       subcategoryKeywords: ["esim", "chip", "datos", "telefonia movil", "conectividad", "linea movil"],
+      defaultCategory: "Telefonía e internet",
     },
     {
       id: "education",
       regex: /\b(estudiar|estudio|estudios|universidad|facultad|carrera|carreras|posgrado|licenciatura|medicina|abogacia|derecho|odontologia|enfermeria|psicologia|ingenieria|contador|instituto|colegio|aprender|clases|academico|master|maestria)\b/i,
-      categoryKeywords: ["educacion y centros de estudio", "educacion", "universidad y posgrado", "formacion"],
+      categoryKeywords: ["educacion y centros de estudio", "educacion y centros de estudios", "educacion", "universidad y posgrado", "formacion"],
       subcategoryKeywords: ["universidad", "carrera", "grado", "posgrado", "medicina", "abogacia", "estudio", "centros de estudio"],
+      defaultCategory: "Educación y Centros de Estudios",
     },
     {
       id: "health",
       regex: /\b(salud|medico|medica|hospital|clinica|sanatorio|obra\s+social|prepaga|doctor|atencion\s+medica|asistencia\s+medica|cobertura\s+medica|seguro\s+medico|seguro\s+de\s+salud)\b/i,
-      categoryKeywords: ["centros medicos, salud y bienestar", "salud y bienestar", "salud", "centros medicos"],
+      categoryKeywords: ["centros medicos, salud y bienestar", "salud y centros medicos", "salud y bienestar", "salud", "centros medicos"],
       subcategoryKeywords: ["obra social", "prepaga", "asistencia medica", "cobertura medica", "seguro de salud", "clinicas"],
+      defaultCategory: "Salud y Centros Médicos",
     },
     {
       id: "migration",
       regex: /\b(visa|visas|visado|radicacion|residencia|ciudadania|pasaporte|migratorio|migraciones|asilo|refugio|tramite\s+migratorio|consulado|embajada|apostilla|legalizar|abogado\s+migratorio)\b/i,
       categoryKeywords: ["gestiones migratorias y visas", "migraciones", "visas", "legal", "tramites"],
       subcategoryKeywords: ["visas", "radicacion", "residencia", "ciudadania", "tramites migratorios", "asilo", "refugio", "asesoria legal"],
+      defaultCategory: "Gestiones migratorias y Visas",
     },
     {
       id: "housing",
       regex: /\b(alojamiento|hospedaje|residencia\s+estudiantil|departamento|depto|habitacion|hotel|hoteles|hostel|alquiler|piso|vivienda|estadia)\b/i,
       categoryKeywords: ["alojamiento y vivienda", "alojamiento", "vivienda", "hospedaje"],
       subcategoryKeywords: ["departamento", "departamentos", "residencia estudiantil", "habitacion", "hotel", "hostel", "alquiler"],
+      defaultCategory: "Alojamiento y vivienda",
     },
     {
       id: "work",
       regex: /\b(trabajo|empleo|pasantia|pasantias|laboral|remunerado|sueldo|contratar|contrato\s+laboral|vacante|puesto\s+laboral)\b/i,
       categoryKeywords: ["empleos temporales", "trabajo y pasantias", "empleo", "trabajo", "laboral"],
       subcategoryKeywords: ["pasantias", "temporal", "trabajo", "vacante", "practicas profesionales"],
+      defaultCategory: "Empleos Temporales",
     },
     {
       id: "business",
       regex: /\b(negocio|negocios|emprend|empresa|empresas|inversion|sociedad|startup|coworking|pyme|pymes|emprendimiento)\b/i,
-      categoryKeywords: ["emprende y negocios", "negocios y emprendimientos", "negocios", "emprendimiento"],
+      categoryKeywords: ["emprende y negocios", "emprendimientos y negocios", "negocios y emprendimientos", "negocios", "emprendimiento"],
       subcategoryKeywords: ["emprendimiento", "negocios", "empresa", "inversion", "pyme"],
+      defaultCategory: "Emprendimientos y Negocios",
     },
     {
       id: "sports",
       regex: /\b(deporte|deportes|deportivo|futbol|futbolistica|tenis|entrena|entrenamiento|clubes|gimnasio|alto\s+rendimiento)\b/i,
-      categoryKeywords: ["deporte y entrenamiento", "deporte", "entrenamiento"],
+      categoryKeywords: ["deportes y entrenamientos", "deporte y entrenamiento", "deporte", "entrenamiento"],
       subcategoryKeywords: ["futbol", "entrenamiento", "deporte", "clubes"],
+      defaultCategory: "Deportes y Entrenamientos",
     },
     {
       id: "volunteering",
-      regex: /\b(voluntariado|voluntario|voluntaria|ong|centros\s+de\s+ayuda|ayuda\s+social|comunidad|escuelas|ensenar)\b/i,
-      categoryKeywords: ["voluntariados y centros de ayuda", "voluntariado", "centros de ayuda"],
-      subcategoryKeywords: ["voluntariado", "ong", "centros de ayuda", "escuelas"],
+      regex: /\b(voluntariado|voluntario|voluntaria|ong|centros\s+de\s+ayuda|ayuda\s+social|ambiental|medio\s+ambiente|comunidad|escuelas|ensenar|conservacion|aves|planeta|compromiso)\b/i,
+      categoryKeywords: ["voluntariados y centros de ayuda", "voluntariados", "voluntariado", "centros de ayuda"],
+      subcategoryKeywords: ["voluntariado", "ong", "centros de ayuda", "ambiental", "social"],
+      defaultCategory: "Voluntariados y Centros de Ayuda",
     },
     {
       id: "automotive",
       regex: /\b(auto|autos|coche|alquiler\s+de\s+auto|rent\s+a\s+car|vehiculo|transporte|flete|mudanza)\b/i,
       categoryKeywords: ["automotor", "transporte y movilidad", "transporte"],
       subcategoryKeywords: ["alquiler de autos", "rent a car", "vehiculos", "transporte"],
+      defaultCategory: "Automotor",
     },
     {
       id: "languages",
       regex: /\b(idioma|idiomas|ingles|italiano|portugues|aleman|frances|clases\s+de\s+ingles|curso\s+de\s+idiomas|aprender\s+espanol|aprender\s+ingles)\b/i,
-      categoryKeywords: ["educacion y centros de estudio", "idiomas", "educacion"],
+      categoryKeywords: ["educacion y centros de estudio", "educacion y centros de estudios", "idiomas", "educacion"],
       subcategoryKeywords: ["idiomas", "cursos de idiomas", "ingles", "clases de ingles"],
+      defaultCategory: "Educación y Centros de Estudios",
     },
   ];
 
@@ -423,13 +446,20 @@ export function detectCategoryAndSubcategoriesFromQuery(
   // 1. Check against semantic intent clusters
   for (const cluster of intentClusters) {
     if (cluster.regex.test(normQ)) {
+      let matchedRoot = false;
       // Find matching root category in provided taxonomy
       for (const kw of cluster.categoryKeywords) {
         const rootMatch = rootCategories.find((cat) => normalizePlainText(cat.description).includes(normalizePlainText(kw)));
         if (rootMatch) {
           matchedCategories.add(rootMatch.description);
+          matchedRoot = true;
           break;
         }
+      }
+
+      // If no root category matched in provided list, use defaultCategory
+      if (!matchedRoot && cluster.defaultCategory) {
+        matchedCategories.add(cluster.defaultCategory);
       }
 
       // Find matching subcategory in provided taxonomy
@@ -483,3 +513,4 @@ export function detectCategoryAndSubcategoriesFromQuery(
     matchedSubcategories: Array.from(matchedSubcategories),
   };
 }
+
