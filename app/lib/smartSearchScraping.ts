@@ -4,6 +4,7 @@ import net from "node:net";
 export interface SanitizedSuggestionItem {
   id: string;
   title: string;
+  originalTitle?: string;
   city: string | null;
   country: string | null;
   category: string | null;
@@ -179,6 +180,200 @@ export function isInvalidOrPlaceholderPublication(pub: any): boolean {
   return false;
 }
 
+function capitalizeFirst(text: string): string {
+  const trimmed = text.trim();
+  if (!trimmed) return "";
+  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
+}
+
+function cleanLocationFragment(loc?: string | null): string {
+  if (!loc) return "";
+  const cleaned = sanitizeSuggestionText(loc, 35);
+  return capitalizeFirst(cleaned);
+}
+
+/**
+ * Transforms rigid or formal corporate/marketing publication titles into natural,
+ * human casual search intents ("Quiero...", "Busco...", "Estoy buscando...", "Cómo tramitar...")
+ * based on the user's requested locale and destination context.
+ */
+export function toCasualConversationalSuggestion(
+  rawTitle: string,
+  locale = "es",
+  context?: {
+    city?: string | null;
+    country?: string | null;
+    category?: string | null;
+    primaryGroupKey?: string | null;
+  }
+): string {
+  const loc = ["es", "en", "pt", "it"].includes(locale) ? locale : "es";
+  const clean = sanitizeSuggestionText(rawTitle, 120);
+  if (!clean || clean.length < 3) return clean;
+
+  const norm = normalizePlainText(clean);
+
+  // If already phrased as a first-person user query, keep it clean
+  if (
+    /^(quiero|busco|estoy buscando|necesito|quisiera|como tramitar|como sacar|como hacer)\b/i.test(clean) ||
+    /^(i want|looking for|i need|how to)\b/i.test(clean) ||
+    /^(quero|estou procurando|preciso|como tirar)\b/i.test(clean) ||
+    /^(vorrei|cerco|ho bisogno|come fare)\b/i.test(clean)
+  ) {
+    return capitalizeFirst(clean);
+  }
+
+  const city = cleanLocationFragment(context?.city);
+  const country = cleanLocationFragment(context?.country);
+  const locationTag = city || country ? ` en ${city || country}` : "";
+  const locationTagEn = city || country ? ` in ${city || country}` : "";
+  const locationTagPt = city || country ? ` em ${city || country}` : "";
+  const locationTagIt = city || country ? ` a ${city || country}` : "";
+
+  // 1. Asylum / Refugee / Legal Protection
+  if (/(asilo|refugio|refugiad|solicitantes\s+de\s+asilo)/i.test(norm)) {
+    if (loc === "en") return `Looking for legal assistance for asylum or refugee${locationTagEn}`;
+    if (loc === "pt") return `Estou procurando assistência para asilo ou refúgio${locationTagPt}`;
+    if (loc === "it") return `Sto cercando assistenza per asilo o rifugio${locationTagIt}`;
+    return `Estoy buscando asistencia para asilo o refugio${locationTag}`;
+  }
+
+  // 2. Apostille / Legalization / Official Documents
+  if (/(apostill|legaliz|documentos\s+argentinos|validez\s+internacional)/i.test(norm)) {
+    if (loc === "en") return "How to apostille and legalize documents";
+    if (loc === "pt") return "Como apostilar e legalizar documentos";
+    if (loc === "it") return "Come apostillare e legalizzare documenti";
+    return "Cómo apostillar y legalizar mis documentos";
+  }
+
+  // 3. Telephony / eSIM / Mobile Data / Connectivity
+  if (/(esim|chip|datos\s+moviles|telefonia|sim\s*card|roaming|conectividad|gigas)/i.test(norm)) {
+    if (loc === "en") return `I need an eSIM or chip with mobile data${locationTagEn}`;
+    if (loc === "pt") return `Preciso de um chip ou eSIM com internet móvel${locationTagPt}`;
+    if (loc === "it") return `Ho bisogno di una SIM o eSIM con internet${locationTagIt}`;
+    return `Necesito un chip o eSIM con internet para viajar${locationTag}`;
+  }
+
+  // 4. Visas / Residency / Citizenship
+  if (/(ciudadania\s+italiana)/i.test(norm)) {
+    if (loc === "en") return "How to apply for Italian citizenship";
+    if (loc === "pt") return "Como tirar a cidadania italiana";
+    if (loc === "it") return "Come richiedere la cittadinanza italiana";
+    return "Cómo tramitar la ciudadanía italiana";
+  }
+  if (/(visa|visado|residencia|radicacion|permiso\s+de\s+trabajo|estar\s+legal)/i.test(norm)) {
+    if (loc === "en") return `How to get a visa or residency${locationTagEn}`;
+    if (loc === "pt") return `Como tirar visto e residência${locationTagPt}`;
+    if (loc === "it") return `Come fare il visto o la residenza${locationTagIt}`;
+    return `Quiero tramitar visa y residencia${locationTag}`;
+  }
+
+  // 5. Internships / Professional Practice / Jobs / Hiring
+  if (/(pasantia|practica\s+profesional|practicas\s+profesionales)/i.test(norm)) {
+    if (loc === "en") return `Looking for professional internships${locationTagEn}`;
+    if (loc === "pt") return `Procuro estágio profissional${locationTagPt}`;
+    if (loc === "it") return `Cerco stage o tirocinio professionale${locationTagIt}`;
+    return `Busco pasantías profesionales${locationTag}`;
+  }
+  if (/(contrata\s+personal|buscar\s+talento|reclutar)/i.test(norm)) {
+    if (loc === "en") return `Looking to hire staff${locationTagEn}`;
+    if (loc === "pt") return `Procuro contratar funcionários${locationTagPt}`;
+    if (loc === "it") return `Cerco di assumere personale${locationTagIt}`;
+    return `Busco contratar personal${locationTag}`;
+  }
+
+  // 6. Teaching / Volunteering / ONG
+  if (/(ensena|docente|profesor|escuelas|ninos\s+vulnerables)/i.test(norm)) {
+    if (loc === "en") return `I want to volunteer as a teacher${locationTagEn}`;
+    if (loc === "pt") return `Quero ser voluntário para ensinar${locationTagPt}`;
+    if (loc === "it") return `Vorrei fare volontariato come insegnante${locationTagIt}`;
+    return `Quiero ser voluntario para enseñar${locationTag}`;
+  }
+  if (/(voluntariado|voluntario|ong|conservacion|ecologia|planeta|fauna)/i.test(norm)) {
+    if (loc === "en") return `Looking for social or wildlife volunteering${locationTagEn}`;
+    if (loc === "pt") return `Procuro voluntariado social ou ambiental${locationTagPt}`;
+    if (loc === "it") return `Cerco volontariato sociale o ambientale${locationTagIt}`;
+    return `Busco voluntariado social o ambiental${locationTag}`;
+  }
+
+  // 7. Sports / Football / Tennis / Gym
+  if (/(futbol|futbolistica|tenis|clubes|entrena)/i.test(norm)) {
+    if (loc === "en") return `I want to play or train football${locationTagEn}`;
+    if (loc === "pt") return `Quero treinar ou jogar futebol${locationTagPt}`;
+    if (loc === "it") return `Vorrei giocare o allenarmi a calcio${locationTagIt}`;
+    return `Quiero entrenar o jugar fútbol${locationTag}`;
+  }
+
+  // 8. Health / Medical / Obra Social / Prepaga
+  if (/(salud|obra\s*social|prepaga|cobertura\s*medica|asistencia\s*medica|hospital|clinica)/i.test(norm)) {
+    if (loc === "en") return `Looking for health coverage or medical assistance${locationTagEn}`;
+    if (loc === "pt") return `Procuro assistência médica e plano de saúde${locationTagPt}`;
+    if (loc === "it") return `Cerco copertura medica o assistenza sanitaria${locationTagIt}`;
+    return `Busco asistencia médica o cobertura de salud${locationTag}`;
+  }
+
+  // 9. Housing / Alquiler / Residencia estudiantil
+  if (/(residencia\s+estudiantil)/i.test(norm)) {
+    if (loc === "en") return `Looking for student housing${locationTagEn}`;
+    if (loc === "pt") return `Procuro residência estudantil${locationTagPt}`;
+    if (loc === "it") return `Cerco residenza per studenti${locationTagIt}`;
+    return `Busco residencia estudiantil${locationTag}`;
+  }
+  if (/(alojamiento|hospedaje|alquiler|departamento|hotel|hostel)/i.test(norm)) {
+    if (loc === "en") return `Looking for apartment rental or lodging${locationTagEn}`;
+    if (loc === "pt") return `Procuro aluguel de apartamento ou hospedagem${locationTagPt}`;
+    if (loc === "it") return `Cerco affitto o alloggio${locationTagIt}`;
+    return `Busco alquiler de departamento o alojamiento${locationTag}`;
+  }
+
+  // 10. Education / Careers / Study
+  if (/(medicina)/i.test(norm)) {
+    if (loc === "en") return `I want to study medicine${locationTagEn}`;
+    if (loc === "pt") return `Quero estudar medicina${locationTagPt}`;
+    if (loc === "it") return `Vorrei studiare medicina${locationTagIt}`;
+    return `Quiero estudiar medicina${locationTag}`;
+  }
+  if (/(espanol|ingles|idiomas|italiano|portugues)/i.test(norm)) {
+    const langMatch = clean.match(/(espanol|español|ingles|inglés|italiano|portugues|portugués)/i);
+    const lang = langMatch ? langMatch[0].toLowerCase() : "idiomas";
+    if (loc === "en") return `I want to study ${lang}${locationTagEn}`;
+    if (loc === "pt") return `Quero estudar ${lang}${locationTagPt}`;
+    if (loc === "it") return `Vorrei studiare ${lang}${locationTagIt}`;
+    return `Quiero estudiar ${lang}${locationTag}`;
+  }
+  if (/(administracion|marketing|negocios)/i.test(norm)) {
+    if (loc === "en") return `I want to study business and marketing${locationTagEn}`;
+    if (loc === "pt") return `Quero estudar administração e marketing${locationTagPt}`;
+    if (loc === "it") return `Vorrei studiare amministrazione e marketing${locationTagIt}`;
+    return `Quiero estudiar administración y marketing${locationTag}`;
+  }
+  if (/(estudi|carrera|universidad|facultad|instituto|posgrado|master)/i.test(norm)) {
+    if (loc === "en") return `Looking to study university degree programs${locationTagEn}`;
+    if (loc === "pt") return `Quero estudar na universidade${locationTagPt}`;
+    if (loc === "it") return `Vorrei studiare all'università${locationTagIt}`;
+    return `Quiero estudiar en la universidad${locationTag}`;
+  }
+
+  // 11. Generic cleaner: remove marketing clichés from title
+  let stripped = clean
+    .replace(/^(impulsa|inicia|descubre|conoce|vive|accede|sumate|aprende|realiza|recibe|premia|potencia|conecta|descubrí|impulsá|conocé|viví|aprendé)\s+(tu|tus|la|el|una|un)?\s*/i, "")
+    .replace(/^experiencias?\s+de\s+/i, "")
+    .replace(/^servicio\s+integral\s+de\s+/i, "")
+    .replace(/^todo\s+lo\s+que\s+necesitas\s+saber\s+sobre\s+/i, "")
+    .trim();
+
+  if (stripped.length > 55) {
+    const cut = stripped.slice(0, 52);
+    const lastSp = cut.lastIndexOf(" ");
+    stripped = (lastSp > 20 ? cut.slice(0, lastSp) : cut).trim();
+  }
+
+  if (loc === "en") return `Looking for ${stripped.toLowerCase()}`;
+  if (loc === "pt") return `Procuro ${stripped.toLowerCase()}`;
+  if (loc === "it") return `Cerco ${stripped.toLowerCase()}`;
+  return capitalizeFirst(`Busco ${stripped.toLowerCase()}`);
+}
+
 /**
  * Builds sanitized, rotating suggestions based on real active publication titles.
  * Never exposes private fields, prompts, or internal metadata.
@@ -216,7 +411,7 @@ export function buildRotatingTitleSuggestions(
     const rawTitle = pickLocalizedField(pub.titleI18n, locale, pub.title);
     const cleanTitle = sanitizeSuggestionText(rawTitle, 82);
     const normTitle = normalizePlainText(cleanTitle);
-    if (!cleanTitle || normTitle.length < 4 || seenNormalizedTitles.has(normTitle)) continue;
+    if (!cleanTitle || normTitle.length < 4) continue;
 
     const cleanCountry = sanitizeSuggestionText(pub.country, 48) || null;
     const cleanCity = sanitizeSuggestionText(pub.city, 48) || null;
@@ -225,7 +420,15 @@ export function buildRotatingTitleSuggestions(
       48
     ) || null;
 
-    // Optional destination country soft filter / boost
+    const casualTitle = toCasualConversationalSuggestion(cleanTitle, locale, {
+      city: cleanCity,
+      country: cleanCountry,
+      category: cleanCategory,
+      primaryGroupKey: pub.primaryGroupKey ? String(pub.primaryGroupKey) : null,
+    });
+    const normCasual = normalizePlainText(casualTitle);
+    if (seenNormalizedTitles.has(normCasual)) continue;
+
     const fields = (pub.fields && typeof pub.fields === "object" ? pub.fields : {}) as Record<string, any>;
     const destCountries = Array.isArray(fields.destinationCountries)
       ? fields.destinationCountries.map((c: unknown) => normalizePlainText(c))
@@ -267,10 +470,11 @@ export function buildRotatingTitleSuggestions(
       }
     }
 
-    seenNormalizedTitles.add(normTitle);
+    seenNormalizedTitles.add(normCasual);
     pool.push({
       id: String(pub.id ?? ""),
-      title: cleanTitle,
+      title: casualTitle,
+      originalTitle: cleanTitle,
       city: cleanCity,
       country: cleanCountry,
       category: cleanCategory,
@@ -283,13 +487,11 @@ export function buildRotatingTitleSuggestions(
   if (pool.length === 0) return [];
 
   if (normQuery) {
-    // Sort by relevance first, then rotate ties deterministically so matching titles feel alive
     const shuffled = seededShuffle(pool, seed);
     shuffled.sort((a, b) => b.matchScore - a.matchScore);
     return shuffled.slice(0, limit).map(({ matchScore: _m, featured: _f, ...item }) => item);
   }
 
-  // When no query is typed: group by category to ensure variety, shuffle within rotation window
   const shuffledPool = seededShuffle(pool, seed);
   const picked: SanitizedSuggestionItem[] = [];
   const categoryUsage = new Map<string, number>();
@@ -302,6 +504,7 @@ export function buildRotatingTitleSuggestions(
     picked.push({
       id: candidate.id,
       title: candidate.title,
+      originalTitle: candidate.originalTitle,
       city: candidate.city,
       country: candidate.country,
       category: candidate.category,
@@ -317,6 +520,7 @@ export function buildRotatingTitleSuggestions(
       picked.push({
         id: candidate.id,
         title: candidate.title,
+        originalTitle: candidate.originalTitle,
         city: candidate.city,
         country: candidate.country,
         category: candidate.category,
@@ -407,7 +611,6 @@ export function inspectPublicationLocationAndHq(
     pushSummary(hqInfo);
   }
 
-  // Scan text blocks for explicit street addresses when not in structured fields
   const extraText = Array.isArray(fields.extraDescriptions)
     ? fields.extraDescriptions.map((e: any) => `${e?.title ?? ""} ${e?.body ?? ""} ${e?.contenido ?? ""}`).join(" ")
     : "";
@@ -460,17 +663,17 @@ function isPrivateOrReservedIpv4(ip: string): boolean {
   const n = ipv4ToInt(ip);
   if (n < 0) return true;
   const ranges: Array<[number, number]> = [
-    [0x00000000, 0x00ffffff], // 0.0.0.0/8
-    [0x0a000000, 0x0affffff], // 10.0.0.0/8
-    [0x64400000, 0x647fffff], // 100.64.0.0/10 (CGNAT)
-    [0x7f000000, 0x7fffffff], // 127.0.0.0/8 (loopback)
-    [0xa9fe0000, 0xa9feffff], // 169.254.0.0/16 (link-local / cloud metadata)
-    [0xac100000, 0xac1fffff], // 172.16.0.0/12
-    [0xc0000000, 0xc00000ff], // 192.0.0.0/24
-    [0xc0000200, 0xc00002ff], // 192.0.2.0/24
-    [0xc0a80000, 0xc0a8ffff], // 192.168.0.0/16
-    [0xc6120000, 0xc613ffff], // 198.18.0.0/15
-    [0xe0000000, 0xffffffff], // multicast & reserved
+    [0x00000000, 0x00ffffff],
+    [0x0a000000, 0x0affffff],
+    [0x64400000, 0x647fffff],
+    [0x7f000000, 0x7fffffff],
+    [0xa9fe0000, 0xa9feffff],
+    [0xac100000, 0xac1fffff],
+    [0xc0000000, 0xc00000ff],
+    [0xc0000200, 0xc00002ff],
+    [0xc0a80000, 0xc0a8ffff],
+    [0xc6120000, 0xc613ffff],
+    [0xe0000000, 0xffffffff],
   ];
   return ranges.some(([start, end]) => n >= start && n <= end);
 }
@@ -635,7 +838,6 @@ function extractHtmlSignals(html: string, baseUrl: string) {
     .map((m) => sanitizeSuggestionText(m[1], 140))
     .filter((t) => t.length >= 6);
 
-  // Extract JSON-LD PostalAddress if present
   const jsonLdAddresses: string[] = [];
   const ldMatches = Array.from(
     html.matchAll(/<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi)
@@ -658,7 +860,6 @@ function extractHtmlSignals(html: string, baseUrl: string) {
     new Set([...jsonLdAddresses, ...addressTags, ...inlineStreets].filter(Boolean))
   ).slice(0, 4);
 
-  // Same-origin links for targeted subpage mini-scrape
   const hqLinks: string[] = [];
   const offeringLinks: string[] = [];
   let baseOrigin = "";
