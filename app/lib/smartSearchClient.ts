@@ -309,3 +309,177 @@ export function toCasualConversationalSuggestion(
   if (loc === "it") return `Cerco ${stripped.toLowerCase()}`;
   return capitalizeFirst(`Busco ${stripped.toLowerCase()}`);
 }
+
+export interface DetectedCategoryResult {
+  matchedCategories: string[];
+  matchedSubcategories: string[];
+}
+
+interface CategoryItemLike {
+  id: string;
+  description: string;
+  parentId?: string | null;
+  blockId?: string | null;
+}
+
+/**
+ * Intelligently detects target categories and subcategories from a search query or intent phrase.
+ * Matches against semantic domain intent rules and directly against available taxonomy categories.
+ */
+export function detectCategoryAndSubcategoriesFromQuery(
+  rawQuery: string,
+  categories: CategoryItemLike[] = []
+): DetectedCategoryResult {
+  const clean = sanitizeSuggestionText(rawQuery, 150);
+  if (!clean || clean.length < 2) {
+    return { matchedCategories: [], matchedSubcategories: [] };
+  }
+
+  const normQ = normalizePlainText(clean);
+  const matchedCategories = new Set<string>();
+  const matchedSubcategories = new Set<string>();
+
+  // Domain intent configurations
+  const intentClusters: Array<{
+    id: string;
+    regex: RegExp;
+    categoryKeywords: string[];
+    subcategoryKeywords: string[];
+  }> = [
+    {
+      id: "telephony",
+      regex: /\b(esim|chip|sim|datos\s+moviles|celular|telefonia|linea\s+movil|conectividad|gigas|roaming|4g|5g|cobertura\s+movil|cobertura\s+de\s+celular)\b/i,
+      categoryKeywords: ["telefonia e internet", "telefonia", "internet", "comunicacion"],
+      subcategoryKeywords: ["esim", "chip", "datos", "telefonia movil", "conectividad", "linea movil"],
+    },
+    {
+      id: "education",
+      regex: /\b(estudiar|estudio|estudios|universidad|facultad|carrera|carreras|posgrado|licenciatura|medicina|abogacia|derecho|odontologia|enfermeria|psicologia|ingenieria|contador|instituto|colegio|aprender|clases|academico|master|maestria)\b/i,
+      categoryKeywords: ["educacion y centros de estudio", "educacion", "universidad y posgrado", "formacion"],
+      subcategoryKeywords: ["universidad", "carrera", "grado", "posgrado", "medicina", "abogacia", "estudio", "centros de estudio"],
+    },
+    {
+      id: "health",
+      regex: /\b(salud|medico|medica|hospital|clinica|sanatorio|obra\s+social|prepaga|doctor|atencion\s+medica|asistencia\s+medica|cobertura\s+medica|seguro\s+medico|seguro\s+de\s+salud)\b/i,
+      categoryKeywords: ["centros medicos, salud y bienestar", "salud y bienestar", "salud", "centros medicos"],
+      subcategoryKeywords: ["obra social", "prepaga", "asistencia medica", "cobertura medica", "seguro de salud", "clinicas"],
+    },
+    {
+      id: "migration",
+      regex: /\b(visa|visas|visado|radicacion|residencia|ciudadania|pasaporte|migratorio|migraciones|asilo|refugio|tramite\s+migratorio|consulado|embajada|apostilla|legalizar|abogado\s+migratorio)\b/i,
+      categoryKeywords: ["gestiones migratorias y visas", "migraciones", "visas", "legal", "tramites"],
+      subcategoryKeywords: ["visas", "radicacion", "residencia", "ciudadania", "tramites migratorios", "asilo", "refugio", "asesoria legal"],
+    },
+    {
+      id: "housing",
+      regex: /\b(alojamiento|hospedaje|residencia\s+estudiantil|departamento|depto|habitacion|hotel|hoteles|hostel|alquiler|piso|vivienda|estadia)\b/i,
+      categoryKeywords: ["alojamiento y vivienda", "alojamiento", "vivienda", "hospedaje"],
+      subcategoryKeywords: ["departamento", "departamentos", "residencia estudiantil", "habitacion", "hotel", "hostel", "alquiler"],
+    },
+    {
+      id: "work",
+      regex: /\b(trabajo|empleo|pasantia|pasantias|laboral|remunerado|sueldo|contratar|contrato\s+laboral|vacante|puesto\s+laboral)\b/i,
+      categoryKeywords: ["empleos temporales", "trabajo y pasantias", "empleo", "trabajo", "laboral"],
+      subcategoryKeywords: ["pasantias", "temporal", "trabajo", "vacante", "practicas profesionales"],
+    },
+    {
+      id: "business",
+      regex: /\b(negocio|negocios|emprend|empresa|empresas|inversion|sociedad|startup|coworking|pyme|pymes|emprendimiento)\b/i,
+      categoryKeywords: ["emprende y negocios", "negocios y emprendimientos", "negocios", "emprendimiento"],
+      subcategoryKeywords: ["emprendimiento", "negocios", "empresa", "inversion", "pyme"],
+    },
+    {
+      id: "sports",
+      regex: /\b(deporte|deportes|deportivo|futbol|futbolistica|tenis|entrena|entrenamiento|clubes|gimnasio|alto\s+rendimiento)\b/i,
+      categoryKeywords: ["deporte y entrenamiento", "deporte", "entrenamiento"],
+      subcategoryKeywords: ["futbol", "entrenamiento", "deporte", "clubes"],
+    },
+    {
+      id: "volunteering",
+      regex: /\b(voluntariado|voluntario|voluntaria|ong|centros\s+de\s+ayuda|ayuda\s+social|comunidad|escuelas|ensenar)\b/i,
+      categoryKeywords: ["voluntariados y centros de ayuda", "voluntariado", "centros de ayuda"],
+      subcategoryKeywords: ["voluntariado", "ong", "centros de ayuda", "escuelas"],
+    },
+    {
+      id: "automotive",
+      regex: /\b(auto|autos|coche|alquiler\s+de\s+auto|rent\s+a\s+car|vehiculo|transporte|flete|mudanza)\b/i,
+      categoryKeywords: ["automotor", "transporte y movilidad", "transporte"],
+      subcategoryKeywords: ["alquiler de autos", "rent a car", "vehiculos", "transporte"],
+    },
+    {
+      id: "languages",
+      regex: /\b(idioma|idiomas|ingles|italiano|portugues|aleman|frances|clases\s+de\s+ingles|curso\s+de\s+idiomas|aprender\s+espanol|aprender\s+ingles)\b/i,
+      categoryKeywords: ["educacion y centros de estudio", "idiomas", "educacion"],
+      subcategoryKeywords: ["idiomas", "cursos de idiomas", "ingles", "clases de ingles"],
+    },
+  ];
+
+  // Fast index categories
+  const categoriesList = Array.isArray(categories) ? categories : [];
+  const rootCategories = categoriesList.filter((c) => !c.parentId);
+  const childCategories = categoriesList.filter((c) => Boolean(c.parentId));
+  const categoryById = new Map(categoriesList.map((c) => [c.id, c]));
+
+  // 1. Check against semantic intent clusters
+  for (const cluster of intentClusters) {
+    if (cluster.regex.test(normQ)) {
+      // Find matching root category in provided taxonomy
+      for (const kw of cluster.categoryKeywords) {
+        const rootMatch = rootCategories.find((cat) => normalizePlainText(cat.description).includes(normalizePlainText(kw)));
+        if (rootMatch) {
+          matchedCategories.add(rootMatch.description);
+          break;
+        }
+      }
+
+      // Find matching subcategory in provided taxonomy
+      for (const subKw of cluster.subcategoryKeywords) {
+        const childMatch = childCategories.find((cat) => normalizePlainText(cat.description).includes(normalizePlainText(subKw)));
+        if (childMatch) {
+          matchedSubcategories.add(childMatch.description);
+          const parent = childMatch.parentId ? categoryById.get(childMatch.parentId) : null;
+          if (parent) {
+            matchedCategories.add(parent.description);
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  // 2. Direct lexical & token matching against categories database
+  for (const cat of categoriesList) {
+    const normDesc = normalizePlainText(cat.description);
+    if (!normDesc || normDesc.length < 3) continue;
+
+    // Direct whole description inclusion
+    if (normQ.includes(normDesc)) {
+      if (cat.parentId) {
+        matchedSubcategories.add(cat.description);
+        const parent = categoryById.get(cat.parentId);
+        if (parent) matchedCategories.add(parent.description);
+      } else {
+        matchedCategories.add(cat.description);
+      }
+      continue;
+    }
+
+    // Significant token matching (words of 5+ chars)
+    const significantTokens = normDesc.split(/\s+/).filter((word) => word.length >= 5);
+    const matchedTokenCount = significantTokens.filter((token) => normQ.includes(token)).length;
+    if (significantTokens.length > 0 && matchedTokenCount >= Math.min(2, significantTokens.length)) {
+      if (cat.parentId) {
+        matchedSubcategories.add(cat.description);
+        const parent = categoryById.get(cat.parentId);
+        if (parent) matchedCategories.add(parent.description);
+      } else {
+        matchedCategories.add(cat.description);
+      }
+    }
+  }
+
+  return {
+    matchedCategories: Array.from(matchedCategories),
+    matchedSubcategories: Array.from(matchedSubcategories),
+  };
+}
