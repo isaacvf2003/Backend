@@ -186,10 +186,21 @@ function capitalizeFirst(text: string): string {
   return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
 }
 
-function cleanLocationFragment(loc?: string | null): string {
-  if (!loc) return "";
-  const cleaned = sanitizeSuggestionText(loc, 35);
-  return capitalizeFirst(cleaned);
+function extractKnownCity(text: string, fallbackCity?: string | null): string {
+  const norm = normalizePlainText(text);
+  if (/\bbuenos\s*aires\b|\bcaba\b/.test(norm)) return "Buenos Aires";
+  if (/\bcordoba\b/.test(norm)) return "Córdoba";
+  if (/\bmendoza\b/.test(norm)) return "Mendoza";
+  if (/\brosario\b/.test(norm)) return "Rosario";
+  if (/\bsalta\b/.test(norm)) return "Salta";
+  if (/\bbariloche\b/.test(norm)) return "Bariloche";
+  if (/\bla\s*plata\b/.test(norm)) return "La Plata";
+  if (/\bmar\s*del\s*plata\b/.test(norm)) return "Mar del Plata";
+  return fallbackCity ? capitalizeFirst(fallbackCity) : "";
+}
+
+function cleanDanglingEnds(text: string): string {
+  return text.replace(/\s+(con|de|en|para|y|el|la|los|las|un|una|del|al|o|sin)$/i, "").trim();
 }
 
 /**
@@ -223,22 +234,36 @@ export function toCasualConversationalSuggestion(
     return capitalizeFirst(clean);
   }
 
-  const city = cleanLocationFragment(context?.city);
-  const country = cleanLocationFragment(context?.country);
-  const locationTag = city || country ? ` en ${city || country}` : "";
-  const locationTagEn = city || country ? ` in ${city || country}` : "";
-  const locationTagPt = city || country ? ` em ${city || country}` : "";
-  const locationTagIt = city || country ? ` a ${city || country}` : "";
+  const city = extractKnownCity(clean, context?.city);
+  const country = context?.country ? capitalizeFirst(context.country) : "Argentina";
+  const place = city || country;
+  const placeSuffix = place ? ` en ${place}` : "";
 
   // 1. Asylum / Refugee / Legal Protection
   if (/(asilo|refugio|refugiad|solicitantes\s+de\s+asilo)/i.test(norm)) {
-    if (loc === "en") return `Looking for legal assistance for asylum or refugee${locationTagEn}`;
-    if (loc === "pt") return `Estou procurando assistência para asilo ou refúgio${locationTagPt}`;
-    if (loc === "it") return `Sto cercando assistenza per asilo o rifugio${locationTagIt}`;
-    return `Estoy buscando asistencia para asilo o refugio${locationTag}`;
+    if (loc === "en") return `Looking for legal assistance for asylum or refugee${place ? ` in ${place}` : ""}`;
+    if (loc === "pt") return `Estou procurando assistência para asilo ou refúgio${place ? ` em ${place}` : ""}`;
+    if (loc === "it") return `Sto cercando assistenza per asilo o rifugio${place ? ` a ${place}` : ""}`;
+    return `Estoy buscando asistencia para asilo o refugio${placeSuffix}`;
   }
 
-  // 2. Apostille / Legalization / Official Documents
+  // 2. Family reunification / residency by family
+  if (/(reunificacion\s+familiar|familiar\s+argentino)/i.test(norm)) {
+    if (loc === "en") return `How to get residency by family reunification${place ? ` in ${place}` : ""}`;
+    if (loc === "pt") return `Como tirar residência por reunião familiar${place ? ` em ${place}` : ""}`;
+    if (loc === "it") return `Come fare la residenza per ricongiungimento familiare${place ? ` in ${place}` : ""}`;
+    return `Cómo tramitar residencia por reunificación familiar${placeSuffix}`;
+  }
+
+  // 3. Hiring staff / Employer of record / Local law without branch
+  if (/(contrata\s+empleados|contrata\s+personal|sin\s+necesidad\s+de\s+filial|cumpliendo\s+la\s+ley\s+local)/i.test(norm)) {
+    if (loc === "en") return "How to hire staff in Argentina without a local branch";
+    if (loc === "pt") return "Como contratar funcionários na Argentina sem filial";
+    if (loc === "it") return "Come assumere personale in Argentina senza filiale";
+    return "Cómo contratar empleados en Argentina sin filial";
+  }
+
+  // 4. Apostille / Legalization / Official Documents
   if (/(apostill|legaliz|documentos\s+argentinos|validez\s+internacional)/i.test(norm)) {
     if (loc === "en") return "How to apostille and legalize documents";
     if (loc === "pt") return "Como apostilar e legalizar documentos";
@@ -246,126 +271,148 @@ export function toCasualConversationalSuggestion(
     return "Cómo apostillar y legalizar mis documentos";
   }
 
-  // 3. Telephony / eSIM / Mobile Data / Connectivity
+  // 5. Telephony / eSIM / Mobile Data / Connectivity
   if (/(esim|chip|datos\s+moviles|telefonia|sim\s*card|roaming|conectividad|gigas)/i.test(norm)) {
-    if (loc === "en") return `I need an eSIM or chip with mobile data${locationTagEn}`;
-    if (loc === "pt") return `Preciso de um chip ou eSIM com internet móvel${locationTagPt}`;
-    if (loc === "it") return `Ho bisogno di una SIM o eSIM con internet${locationTagIt}`;
-    return `Necesito un chip o eSIM con internet para viajar${locationTag}`;
+    if (loc === "en") return `I need an eSIM or chip with mobile data${place ? ` in ${place}` : ""}`;
+    if (loc === "pt") return `Preciso de um chip ou eSIM com internet móvel${place ? ` em ${place}` : ""}`;
+    if (loc === "it") return `Ho bisogno di una SIM o eSIM con internet${place ? ` a ${place}` : ""}`;
+    return `Necesito un chip o eSIM con internet para viajar${placeSuffix}`;
   }
 
-  // 4. Visas / Residency / Citizenship
+  // 6. Italian or foreign citizenship
   if (/(ciudadania\s+italiana)/i.test(norm)) {
     if (loc === "en") return "How to apply for Italian citizenship";
     if (loc === "pt") return "Como tirar a cidadania italiana";
     if (loc === "it") return "Come richiedere la cittadinanza italiana";
     return "Cómo tramitar la ciudadanía italiana";
   }
+
+  // 7. Visas / General residency
   if (/(visa|visado|residencia|radicacion|permiso\s+de\s+trabajo|estar\s+legal)/i.test(norm)) {
-    if (loc === "en") return `How to get a visa or residency${locationTagEn}`;
-    if (loc === "pt") return `Como tirar visto e residência${locationTagPt}`;
-    if (loc === "it") return `Come fare il visto o la residenza${locationTagIt}`;
-    return `Quiero tramitar visa y residencia${locationTag}`;
+    if (loc === "en") return `How to get a visa or residency${place ? ` in ${place}` : ""}`;
+    if (loc === "pt") return `Como tirar visto e residência${place ? ` em ${place}` : ""}`;
+    if (loc === "it") return `Come fare il visto o la residenza${place ? ` a ${place}` : ""}`;
+    return `Quiero tramitar visa y residencia${placeSuffix}`;
   }
 
-  // 5. Internships / Professional Practice / Jobs / Hiring
-  if (/(pasantia|practica\s+profesional|practicas\s+profesionales)/i.test(norm)) {
-    if (loc === "en") return `Looking for professional internships${locationTagEn}`;
-    if (loc === "pt") return `Procuro estágio profissional${locationTagPt}`;
-    if (loc === "it") return `Cerco stage o tirocinio professionale${locationTagIt}`;
-    return `Busco pasantías profesionales${locationTag}`;
-  }
-  if (/(contrata\s+personal|buscar\s+talento|reclutar)/i.test(norm)) {
-    if (loc === "en") return `Looking to hire staff${locationTagEn}`;
-    if (loc === "pt") return `Procuro contratar funcionários${locationTagPt}`;
-    if (loc === "it") return `Cerco di assumere personale${locationTagIt}`;
-    return `Busco contratar personal${locationTag}`;
+  // 8. Specific university / University Kennedy / UBA / etc.
+  if (/\buniversidad\s+(kennedy|uba|palermo|belgrano|austral|itba|siglo\s*21|unc|uncuyo)\b/i.test(norm)) {
+    const uniMatch = clean.match(/\b(universidad\s+(?:kennedy|uba|palermo|belgrano|austral|itba|siglo\s*21|unc|uncuyo))\b/i);
+    const uniName = uniMatch ? uniMatch[1].trim() : "la universidad";
+    if (loc === "en") return `Looking to study degree programs at ${uniName}`;
+    if (loc === "pt") return `Quero estudar na ${uniName}`;
+    if (loc === "it") return `Vorrei studiare alla ${uniName}`;
+    return `Quiero estudiar carreras en ${uniName}`;
   }
 
-  // 6. Teaching / Volunteering / ONG
+  // 9. Summer courses / Language & Cultural immersion
+  if (/(verano\s+cultural|linguistico|inmersion|espanol\s+en|cursos\s+flexibles)/i.test(norm)) {
+    if (loc === "en") return `I want to study Spanish and culture${city ? ` in ${city}` : placeSuffix}`;
+    if (loc === "pt") return `Quero fazer curso de espanhol e cultura${city ? ` em ${city}` : placeSuffix}`;
+    if (loc === "it") return `Vorrei studiare spagnolo e cultura${city ? ` a ${city}` : placeSuffix}`;
+    return `Quiero hacer un curso de español y cultura${city ? ` en ${city}` : placeSuffix}`;
+  }
+
+  // 10. Internships / Professional Practice / Work Experience
+  if (/(pasantia|practica\s+profesional|practicas\s+profesionales|experiencia\s+internacional)/i.test(norm)) {
+    if (loc === "en") return `Looking for professional internships${city ? ` in ${city}` : placeSuffix}`;
+    if (loc === "pt") return `Procuro estágio profissional${city ? ` em ${city}` : placeSuffix}`;
+    if (loc === "it") return `Cerco stage o tirocinio professionale${city ? ` a ${city}` : placeSuffix}`;
+    return `Busco pasantías profesionales${city ? ` en ${city}` : placeSuffix}`;
+  }
+
+  // 11. Pymes / Entrepreneur network
+  if (/(pymes|red\s+de\s+pymes|entidades\s+empresarias)/i.test(norm)) {
+    if (loc === "en") return "Looking to connect with SME networks in Argentina";
+    if (loc === "pt") return "Quero conectar com a rede de PMEs na Argentina";
+    if (loc === "it") return "Vorrei connettermi con la rete di PMI in Argentina";
+    return "Busco conectar con la red de pymes en Argentina";
+  }
+
+  // 12. Teaching / Volunteering / ONG
   if (/(ensena|docente|profesor|escuelas|ninos\s+vulnerables)/i.test(norm)) {
-    if (loc === "en") return `I want to volunteer as a teacher${locationTagEn}`;
-    if (loc === "pt") return `Quero ser voluntário para ensinar${locationTagPt}`;
-    if (loc === "it") return `Vorrei fare volontariato come insegnante${locationTagIt}`;
-    return `Quiero ser voluntario para enseñar${locationTag}`;
+    if (loc === "en") return `I want to volunteer as a teacher${place ? ` in ${place}` : ""}`;
+    if (loc === "pt") return `Quero ser voluntário para ensinar${place ? ` em ${place}` : ""}`;
+    if (loc === "it") return `Vorrei fare volontariato come insegnante${place ? ` a ${place}` : ""}`;
+    return `Quiero ser voluntario para enseñar${placeSuffix}`;
   }
   if (/(voluntariado|voluntario|ong|conservacion|ecologia|planeta|fauna)/i.test(norm)) {
-    if (loc === "en") return `Looking for social or wildlife volunteering${locationTagEn}`;
-    if (loc === "pt") return `Procuro voluntariado social ou ambiental${locationTagPt}`;
-    if (loc === "it") return `Cerco volontariato sociale o ambientale${locationTagIt}`;
-    return `Busco voluntariado social o ambiental${locationTag}`;
+    if (loc === "en") return `Looking for social or wildlife volunteering${place ? ` in ${place}` : ""}`;
+    if (loc === "pt") return `Procuro voluntariado social ou ambiental${place ? ` em ${place}` : ""}`;
+    if (loc === "it") return `Cerco volontariato sociale o ambientale${place ? ` a ${place}` : ""}`;
+    return `Busco voluntariado social o ambiental${placeSuffix}`;
   }
 
-  // 7. Sports / Football / Tennis / Gym
+  // 13. Sports / Football / Tennis / Gym
   if (/(futbol|futbolistica|tenis|clubes|entrena)/i.test(norm)) {
-    if (loc === "en") return `I want to play or train football${locationTagEn}`;
-    if (loc === "pt") return `Quero treinar ou jogar futebol${locationTagPt}`;
-    if (loc === "it") return `Vorrei giocare o allenarmi a calcio${locationTagIt}`;
-    return `Quiero entrenar o jugar fútbol${locationTag}`;
+    if (loc === "en") return `I want to play or train football${city ? ` in ${city}` : placeSuffix}`;
+    if (loc === "pt") return `Quero treinar ou jogar futebol${city ? ` em ${city}` : placeSuffix}`;
+    if (loc === "it") return `Vorrei giocare o allenarmi a calcio${city ? ` a ${city}` : placeSuffix}`;
+    return `Quiero entrenar o jugar fútbol${city ? ` en ${city}` : placeSuffix}`;
   }
 
-  // 8. Health / Medical / Obra Social / Prepaga
+  // 14. Health / Medical / Obra Social / Prepaga
   if (/(salud|obra\s*social|prepaga|cobertura\s*medica|asistencia\s*medica|hospital|clinica)/i.test(norm)) {
-    if (loc === "en") return `Looking for health coverage or medical assistance${locationTagEn}`;
-    if (loc === "pt") return `Procuro assistência médica e plano de saúde${locationTagPt}`;
-    if (loc === "it") return `Cerco copertura medica o assistenza sanitaria${locationTagIt}`;
-    return `Busco asistencia médica o cobertura de salud${locationTag}`;
+    if (loc === "en") return `Looking for health coverage or medical assistance${city ? ` in ${city}` : placeSuffix}`;
+    if (loc === "pt") return `Procuro assistência médica e plano de saúde${city ? ` em ${city}` : placeSuffix}`;
+    if (loc === "it") return `Cerco copertura medica o assistenza sanitaria${city ? ` a ${city}` : placeSuffix}`;
+    return `Busco asistencia médica o cobertura de salud${city ? ` en ${city}` : placeSuffix}`;
   }
 
-  // 9. Housing / Alquiler / Residencia estudiantil
+  // 15. Housing / Alquiler / Residencia estudiantil
   if (/(residencia\s+estudiantil)/i.test(norm)) {
-    if (loc === "en") return `Looking for student housing${locationTagEn}`;
-    if (loc === "pt") return `Procuro residência estudantil${locationTagPt}`;
-    if (loc === "it") return `Cerco residenza per studenti${locationTagIt}`;
-    return `Busco residencia estudiantil${locationTag}`;
+    if (loc === "en") return `Looking for student housing${city ? ` in ${city}` : placeSuffix}`;
+    if (loc === "pt") return `Procuro residência estudantil${city ? ` em ${city}` : placeSuffix}`;
+    if (loc === "it") return `Cerco residenza per studenti${city ? ` a ${city}` : placeSuffix}`;
+    return `Busco residencia estudiantil${city ? ` en ${city}` : placeSuffix}`;
   }
   if (/(alojamiento|hospedaje|alquiler|departamento|hotel|hostel)/i.test(norm)) {
-    if (loc === "en") return `Looking for apartment rental or lodging${locationTagEn}`;
-    if (loc === "pt") return `Procuro aluguel de apartamento ou hospedagem${locationTagPt}`;
-    if (loc === "it") return `Cerco affitto o alloggio${locationTagIt}`;
-    return `Busco alquiler de departamento o alojamiento${locationTag}`;
+    if (loc === "en") return `Looking for apartment rental or lodging${city ? ` in ${city}` : placeSuffix}`;
+    if (loc === "pt") return `Procuro aluguel de apartamento ou hospedagem${city ? ` em ${city}` : placeSuffix}`;
+    if (loc === "it") return `Cerco affitto o alloggio${city ? ` a ${city}` : placeSuffix}`;
+    return `Busco alquiler de departamento o alojamiento${city ? ` en ${city}` : placeSuffix}`;
   }
 
-  // 10. Education / Careers / Study
+  // 16. Education / Careers / Study
   if (/(medicina)/i.test(norm)) {
-    if (loc === "en") return `I want to study medicine${locationTagEn}`;
-    if (loc === "pt") return `Quero estudar medicina${locationTagPt}`;
-    if (loc === "it") return `Vorrei studiare medicina${locationTagIt}`;
-    return `Quiero estudiar medicina${locationTag}`;
-  }
-  if (/(espanol|ingles|idiomas|italiano|portugues)/i.test(norm)) {
-    const langMatch = clean.match(/(espanol|español|ingles|inglés|italiano|portugues|portugués)/i);
-    const lang = langMatch ? langMatch[0].toLowerCase() : "idiomas";
-    if (loc === "en") return `I want to study ${lang}${locationTagEn}`;
-    if (loc === "pt") return `Quero estudar ${lang}${locationTagPt}`;
-    if (loc === "it") return `Vorrei studiare ${lang}${locationTagIt}`;
-    return `Quiero estudiar ${lang}${locationTag}`;
+    if (loc === "en") return `I want to study medicine${city ? ` in ${city}` : placeSuffix}`;
+    if (loc === "pt") return `Quero estudar medicina${city ? ` em ${city}` : placeSuffix}`;
+    if (loc === "it") return `Vorrei studiare medicina${city ? ` a ${city}` : placeSuffix}`;
+    return `Quiero estudiar medicina${city ? ` en ${city}` : placeSuffix}`;
   }
   if (/(administracion|marketing|negocios)/i.test(norm)) {
-    if (loc === "en") return `I want to study business and marketing${locationTagEn}`;
-    if (loc === "pt") return `Quero estudar administração e marketing${locationTagPt}`;
-    if (loc === "it") return `Vorrei studiare amministrazione e marketing${locationTagIt}`;
-    return `Quiero estudiar administración y marketing${locationTag}`;
+    if (loc === "en") return `I want to study business and marketing${city ? ` in ${city}` : placeSuffix}`;
+    if (loc === "pt") return `Quero estudar administração e marketing${city ? ` em ${city}` : placeSuffix}`;
+    if (loc === "it") return `Vorrei studiare amministrazione e marketing${city ? ` a ${city}` : placeSuffix}`;
+    return `Quiero estudiar administración y marketing${city ? ` en ${city}` : placeSuffix}`;
   }
   if (/(estudi|carrera|universidad|facultad|instituto|posgrado|master)/i.test(norm)) {
-    if (loc === "en") return `Looking to study university degree programs${locationTagEn}`;
-    if (loc === "pt") return `Quero estudar na universidade${locationTagPt}`;
-    if (loc === "it") return `Vorrei studiare all'università${locationTagIt}`;
-    return `Quiero estudiar en la universidad${locationTag}`;
+    if (loc === "en") return `Looking to study university degree programs${city ? ` in ${city}` : placeSuffix}`;
+    if (loc === "pt") return `Quero estudar na universidade${city ? ` em ${city}` : placeSuffix}`;
+    if (loc === "it") return `Vorrei studiare all'università${city ? ` a ${city}` : placeSuffix}`;
+    return `Quiero estudiar carreras universitarias${city ? ` en ${city}` : placeSuffix}`;
   }
 
-  // 11. Generic cleaner: remove marketing clichés from title
+  // 17. Generic cleaner: remove marketing clichés and convert to first-person
   let stripped = clean
-    .replace(/^(impulsa|inicia|descubre|conoce|vive|accede|sumate|aprende|realiza|recibe|premia|potencia|conecta|descubrí|impulsá|conocé|viví|aprendé)\s+(tu|tus|la|el|una|un)?\s*/i, "")
+    .replace(/^(impulsa|inicia|descubre|conoce|gana|gana experiencia con|vive|accede|sumate|aprende|realiza|recibe|premia|potencia|conecta|descubrí|impulsá|conocé|viví|aprendé|haz|hacé)\s+(tu|tus|la|el|una|un)?\s*/i, "")
     .replace(/^experiencias?\s+de\s+/i, "")
     .replace(/^servicio\s+integral\s+de\s+/i, "")
     .replace(/^todo\s+lo\s+que\s+necesitas\s+saber\s+sobre\s+/i, "")
     .trim();
 
+  // Convert leading imperative verb to infinitive
+  stripped = stripped
+    .replace(/^contrata\b/i, "contratar")
+    .replace(/^aprende\b/i, "aprender")
+    .replace(/^estudia\b/i, "estudiar")
+    .replace(/^entrena\b/i, "entrenar");
+
+  stripped = cleanDanglingEnds(stripped);
   if (stripped.length > 55) {
     const cut = stripped.slice(0, 52);
     const lastSp = cut.lastIndexOf(" ");
-    stripped = (lastSp > 20 ? cut.slice(0, lastSp) : cut).trim();
+    stripped = cleanDanglingEnds(lastSp > 20 ? cut.slice(0, lastSp) : cut);
   }
 
   if (loc === "en") return `Looking for ${stripped.toLowerCase()}`;
@@ -396,7 +443,8 @@ export function buildRotatingTitleSuggestions(
   const queryTokens = normQuery.split(/\s+/).filter((t) => t.length >= 2);
   const destNorm = normalizePlainText(options.destinationCountry);
   const limit = Math.min(Math.max(Number(options.limit ?? 8), 1), 16);
-  const timeBucket = Math.floor(Date.now() / 20_000);
+  // 24-hour rotation: rotates once every 24 hours
+  const timeBucket = Math.floor(Date.now() / 86_400_000);
   const seed = Number.isFinite(options.rotateSeed)
     ? timeBucket + Math.trunc(Number(options.rotateSeed))
     : timeBucket;
