@@ -200,7 +200,9 @@ function extractKnownCity(text: string, fallbackCity?: string | null): string {
 }
 
 function cleanDanglingEnds(text: string): string {
-  return text.replace(/\s+(con|de|en|para|y|el|la|los|las|un|una|del|al|o|sin)$/i, "").trim();
+  let res = text.replace(/[-–—|:,;]+$/, "").trim();
+  res = res.replace(/\s+(con|de|en|para|y|el|la|los|las|un|una|del|al|o|sin|por)$/i, "").trim();
+  return res;
 }
 
 /**
@@ -321,12 +323,18 @@ export function toCasualConversationalSuggestion(
     return `Busco pasantías profesionales${city ? ` en ${city}` : placeSuffix}`;
   }
 
-  // 11. Pymes / Entrepreneur network
+  // 11. Pymes / Entrepreneurship / Startups / Mentors / Funding
   if (/(pymes|red\s+de\s+pymes|entidades\s+empresarias)/i.test(norm)) {
     if (loc === "en") return "Looking to connect with businesses and entrepreneurs in Argentina";
     if (loc === "pt") return "Quero conectar com empresas e empreendedores na Argentina";
     if (loc === "it") return "Vorrei connettermi con imprese e imprenditori in Argentina";
     return "Busco conectar con pymes y emprendedores en Argentina";
+  }
+  if (/(emprendimiento|visibiliza|premia\s+tu|mentores|red\s+de\s+apoyo|emprender|incubadora|aceleradora)/i.test(norm)) {
+    if (loc === "en") return `Looking for mentorship and support for startups${placeSuffix}`;
+    if (loc === "pt") return `Procuro apoio e mentoria para empreender${placeSuffix}`;
+    if (loc === "it") return `Cerco supporto e tutoraggio per imprenditori${placeSuffix}`;
+    return `Busco apoyo y mentorías para emprender${placeSuffix}`;
   }
 
   // 12. Teaching / Volunteering / ONG
@@ -343,7 +351,13 @@ export function toCasualConversationalSuggestion(
     return `Busco voluntariado social o ambiental${placeSuffix}`;
   }
 
-  // 13. Sports / Football / Tennis / Gym
+  // 13. Sports / Football / Tennis / Gym / Alto rendimiento
+  if (/(alto\s*rendimiento|rendimiento\s*deportivo|formacion\s*academica)/i.test(norm)) {
+    if (loc === "en") return `Looking for sports and academic development${city ? ` in ${city}` : placeSuffix}`;
+    if (loc === "pt") return `Procuro formação esportiva e acadêmica${city ? ` em ${city}` : placeSuffix}`;
+    if (loc === "it") return `Cerco formazione sportiva e accademica${city ? ` a ${city}` : placeSuffix}`;
+    return `Busco formación deportiva y académica${city ? ` en ${city}` : placeSuffix}`;
+  }
   if (/(futbol|futbolistica|tenis|clubes|entrena)/i.test(norm)) {
     if (loc === "en") return `I want to play or train football${city ? ` in ${city}` : placeSuffix}`;
     if (loc === "pt") return `Quero treinar ou jogar futebol${city ? ` em ${city}` : placeSuffix}`;
@@ -386,7 +400,7 @@ export function toCasualConversationalSuggestion(
     if (loc === "it") return `Vorrei studiare amministrazione e marketing${city ? ` a ${city}` : placeSuffix}`;
     return `Quiero estudiar administración y marketing${city ? ` en ${city}` : placeSuffix}`;
   }
-  if (/(estudi|carrera|universidad|facultad|instituto|posgrado|master)/i.test(norm)) {
+  if (/(futuro\s+profesional|educacion\s+innovadora|estudi|carrera|universidad|facultad|instituto|posgrado|master)/i.test(norm)) {
     if (loc === "en") return `Looking to study at university${city ? ` in ${city}` : placeSuffix}`;
     if (loc === "pt") return `Quero estudar na universidade${city ? ` em ${city}` : placeSuffix}`;
     if (loc === "it") return `Vorrei studiare all'università${city ? ` a ${city}` : placeSuffix}`;
@@ -401,12 +415,15 @@ export function toCasualConversationalSuggestion(
     .replace(/^todo\s+lo\s+que\s+necesitas\s+saber\s+sobre\s+/i, "")
     .trim();
 
-  // Convert leading imperative verb to infinitive
+  // Convert leading imperative verbs to infinitive
   stripped = stripped
     .replace(/^contrata\b/i, "contratar")
     .replace(/^aprende\b/i, "aprender")
     .replace(/^estudia\b/i, "estudiar")
-    .replace(/^entrena\b/i, "entrenar");
+    .replace(/^entrena\b/i, "entrenar")
+    .replace(/^visibiliza\b/i, "visibilizar")
+    .replace(/^premia\b/i, "premiar")
+    .replace(/^accede\b/i, "acceder");
 
   stripped = cleanDanglingEnds(stripped);
   if (stripped.length > 55) {
