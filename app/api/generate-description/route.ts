@@ -1,10 +1,112 @@
 // app/api/generate-description/route.ts
 import { getAdminFromCookie } from "@/app/api/_lib/auth";
 import { authenticateAutomationRequest, extractBearerToken } from "@/app/api/_lib/automationAuth";
-import { rateLimitShared, rateLimitSharedGlobal } from "@/app/api/_lib/security";
+import { rateLimitShared, rateLimitSharedGlobal, safeFetchExternalUrl } from "@/app/api/_lib/security";
+
+export const maxDuration = 45;
 
 const OBVIOUS_BOT_UA =
   /bot|spider|crawler|curl|wget|python|aiohttp|httpclient|node-fetch|axios|postmanruntime|insomnia/i;
+
+export type AssistantFieldKey =
+  | "publicationTitle"
+  | "description"
+  | "included"
+  | "notIncluded"
+  | "providerDescription"
+  | "durationSchedule"
+  | "highlightBenefit"
+  | "howToStartSteps"
+  | "faqs";
+
+export type AssistantSuggestion = {
+  field: AssistantFieldKey;
+  label: string;
+  reason?: string;
+  value: string | string[] | Array<{ question: string; answer: string }>;
+};
+
+type FormContextInput = {
+  publicationTitle?: string;
+  profileName?: string;
+  typeProfile?: string;
+  selectedCategory?: string;
+  actingAs?: string;
+  destinationCountry?: string;
+  city?: string;
+  languages?: string[];
+  description?: string;
+  included?: string;
+  notIncluded?: string;
+  providerDescription?: string;
+  durationSchedule?: string;
+  highlightBenefit?: string;
+  howToStartSteps?: string[];
+  faqs?: Array<{ question: string; answer: string }>;
+  website?: string;
+  filterLabels?: string[];
+  priceSummary?: string;
+  step?: "basic" | "featured" | "preview";
+};
+
+const FIELD_LABELS: Record<string, Record<AssistantFieldKey, string>> = {
+  es: {
+    publicationTitle: "Título de la publicación",
+    description: "Descripción principal",
+    included: "Qué incluye",
+    notIncluded: "Qué no incluye / A tener en cuenta",
+    providerDescription: "Sobre el oferente",
+    durationSchedule: "Duración y fechas",
+    highlightBenefit: "Beneficio diferencial",
+    howToStartSteps: "Cómo empezar (pasos)",
+    faqs: "Preguntas frecuentes (FAQs)",
+  },
+  en: {
+    publicationTitle: "Publication title",
+    description: "Main description",
+    included: "What is included",
+    notIncluded: "Not included / Important notes",
+    providerDescription: "About the provider",
+    durationSchedule: "Duration & start dates",
+    highlightBenefit: "Key highlight / benefit",
+    howToStartSteps: "How to get started (steps)",
+    faqs: "Frequently asked questions (FAQs)",
+  },
+  pt: {
+    publicationTitle: "Título da publicação",
+    description: "Descrição principal",
+    included: "O que inclui",
+    notIncluded: "O que não inclui / Avisos",
+    providerDescription: "Sobre o ofertante",
+    durationSchedule: "Duração e datas",
+    highlightBenefit: "Benefício diferencial",
+    howToStartSteps: "Como começar (passos)",
+    faqs: "Perguntas frequentes (FAQs)",
+  },
+  it: {
+    publicationTitle: "Titolo della pubblicazione",
+    description: "Descrizione principale",
+    included: "Cosa include",
+    notIncluded: "Cosa non include / Note",
+    providerDescription: "Chi siamo",
+    durationSchedule: "Durata e date",
+    highlightBenefit: "Vantaggio principale",
+    howToStartSteps: "Come iniziare (passaggi)",
+    faqs: "Domande frequenti (FAQ)",
+  },
+};
+
+const ALLOWED_FIELDS = new Set<AssistantFieldKey>([
+  "publicationTitle",
+  "description",
+  "included",
+  "notIncluded",
+  "providerDescription",
+  "durationSchedule",
+  "highlightBenefit",
+  "howToStartSteps",
+  "faqs",
+]);
 
 function normalizeOrigin(value: string | null) {
   if (!value) return "";
@@ -39,142 +141,389 @@ function isAllowedBrowserOrigin(req: Request): boolean {
 
   const allowedOrigins = new Set([sameHostOrigin, ...configured].filter(Boolean));
   const isLocalhost = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(requestOrigin);
-  return allowedOrigins.has(requestOrigin) || isLocalhost;
+  const isVercelPreview = /^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(requestOrigin);
+  return allowedOrigins.has(requestOrigin) || isLocalhost || isVercelPreview;
 }
 
-function cleanText(value: unknown, maxLen = 500) {
+function cleanText(value: unknown, maxLen = 600) {
   return (value || "").toString().trim().slice(0, maxLen);
 }
 
-function truncateDescription(description: string, max = 500) {
-  const clean = cleanText(description).replace(/\s+/g, " ");
-
-  if (clean.length <= max) {
-    return clean;
-  }
-
-  const cutPoint = clean.lastIndexOf(".", max - 3);
-  if (cutPoint > 250) {
-    return clean.substring(0, cutPoint + 1);
-  }
-
-  return `${clean.substring(0, max - 3)}...`;
+function cleanLocale(value: unknown): "es" | "en" | "pt" | "it" {
+  const raw = cleanText(value, 10).toLowerCase();
+  if (raw.startsWith("en")) return "en";
+  if (raw.startsWith("pt")) return "pt";
+  if (raw.startsWith("it")) return "it";
+  return "es";
 }
 
-function localizedFieldCopy(language: string, fieldTarget: string) {
-  const locale = cleanText(language).toLowerCase();
-  const target = cleanText(fieldTarget).toLowerCase();
+function stripHtmlToText(html: string, maxLen = 3500): string {
+  return html
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<noscript[\s\S]*?<\/noscript>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&amp;/gi, "&")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, maxLen);
+}
 
-  if (locale === "en") {
-    if (target === "included") {
-      return {
-        opening: ({ profile, role, category, destination }: Record<string, string>) =>
-          `We are ${profile} and we work ${role} in ${category}${destination ? ` for travelers heading to ${destination}` : ""}.`,
-        closing:
-          "We explain clearly what is included, how the service works, and what kind of support travelers can expect.",
-      };
+async function fetchSafeWebsiteExcerpt(rawUrl: string): Promise<string> {
+  const trimmed = cleanText(rawUrl, 500);
+  if (!trimmed) return "";
+  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const res = await safeFetchExternalUrl(candidate, {
+      method: "GET",
+      headers: {
+        "User-Agent": "TravelGrinAssistant/1.0 (+https://travelgrin.com)",
+        Accept: "text/html,application/xhtml+xml,text/plain;q=0.8",
+      },
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!res.ok) return "";
+    const contentType = (res.headers.get("content-type") || "").toLowerCase();
+    if (!contentType.includes("text/html") && !contentType.includes("text/plain")) return "";
+    const rawHtml = await res.text();
+    const titleMatch = rawHtml.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    const metaDescMatch = rawHtml.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i);
+    const pageTitle = titleMatch ? cleanText(titleMatch[1].replace(/\s+/g, " "), 180) : "";
+    const metaDesc = metaDescMatch ? cleanText(metaDescMatch[1].replace(/\s+/g, " "), 320) : "";
+    const bodyText = stripHtmlToText(rawHtml, 2800);
+    return [
+      pageTitle ? `Título web: ${pageTitle}` : "",
+      metaDesc ? `Meta descripción: ${metaDesc}` : "",
+      bodyText ? `Contenido web: ${bodyText}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n")
+      .slice(0, 3400);
+  } catch {
+    return "";
+  }
+}
+
+function extractJsonObject(raw: string): Record<string, unknown> | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
+  const candidate = fenced?.[1]?.trim() || trimmed;
+  try {
+    const parsed = JSON.parse(candidate);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
+  } catch {
+    const start = candidate.indexOf("{");
+    const end = candidate.lastIndexOf("}");
+    if (start !== -1 && end > start) {
+      try {
+        const parsed = JSON.parse(candidate.slice(start, end + 1));
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
+      } catch {}
     }
-    return {
-      opening: ({ profile, role, category, destination }: Record<string, string>) =>
-        `We are ${profile || "a provider"} and we work ${role} in ${category}${destination ? ` for travelers heading to ${destination}` : ""}.`,
-      closing:
-        "We provide clear information and responsible guidance to build trust with international travelers.",
-    };
   }
+  return null;
+}
 
-  if (locale === "pt") {
-    if (target === "included") {
-      return {
-        opening: ({ profile, role, category, destination }: Record<string, string>) =>
-          `Somos ${profile} e atuamos ${role} em ${category}${destination ? ` para viajantes com destino a ${destination}` : ""}.`,
-        closing:
-          "Explicamos com clareza o que esta incluido, como funciona o servico e que tipo de acompanhamento o viajante pode esperar.",
-      };
+async function callOpenAiAssistant(systemPrompt: string, userPrompt: string): Promise<string | null> {
+  const apiKey = cleanText(process.env.OPENAI_API_KEY, 300);
+  if (!apiKey) return null;
+  try {
+    const res = await fetch("https://api.openai.com/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
+      signal: AbortSignal.timeout(14000),
+      body: JSON.stringify({
+        model: "gpt-4o-mini",
+        temperature: 0.7,
+        response_format: { type: "json_object" },
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: userPrompt },
+        ],
+      }),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const content = data?.choices?.[0]?.message?.content;
+    return typeof content === "string" && content.trim() ? content : null;
+  } catch {
+    return null;
+  }
+}
+
+async function callGeminiAssistant(systemPrompt: string, userPrompt: string): Promise<string | null> {
+  const apiKey = cleanText(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY, 300);
+  if (!apiKey) return null;
+  const models = ["gemini-2.0-flash", "gemini-2.5-flash", "gemini-1.5-flash"];
+  for (const model of models) {
+    try {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: AbortSignal.timeout(11000),
+          body: JSON.stringify({
+            contents: [{ role: "user", parts: [{ text: `${systemPrompt}\n\n${userPrompt}` }] }],
+            generationConfig: {
+              temperature: 0.7,
+              responseMimeType: "application/json",
+            },
+          }),
+        },
+      );
+      if (!res.ok) continue;
+      const data = await res.json();
+      const parts: Array<{ text?: string; thought?: boolean }> = data?.candidates?.[0]?.content?.parts || [];
+      const nonThought = parts.filter((p) => !p?.thought && typeof p?.text === "string").map((p) => p.text).join("");
+      const text = (nonThought || parts?.[0]?.text || "").trim();
+      if (text) return text;
+    } catch {
+      continue;
     }
-    return {
-      opening: ({ profile, role, category, destination }: Record<string, string>) =>
-        `Somos ${profile || "um oferente"} e atuamos ${role} em ${category}${destination ? ` para viajantes com destino a ${destination}` : ""}.`,
-      closing:
-        "Oferecemos informacoes claras e acompanhamento responsavel para gerar confianca em viajantes internacionais.",
-    };
   }
+  return null;
+}
 
-  if (locale === "it") {
-    if (target === "included") {
-      return {
-        opening: ({ profile, role, category, destination }: Record<string, string>) =>
-          `Siamo ${profile} e operiamo ${role} in ${category}${destination ? ` per viaggiatori diretti a ${destination}` : ""}.`,
-        closing:
-          "Spieghiamo con chiarezza cosa e incluso, come funziona il servizio e quale supporto puo aspettarsi il viaggiatore.",
-      };
+function sanitizeSuggestions(rawSuggestions: unknown, locale: "es" | "en" | "pt" | "it"): AssistantSuggestion[] {
+  if (!Array.isArray(rawSuggestions)) return [];
+  const labels = FIELD_LABELS[locale] || FIELD_LABELS.es;
+  const result: AssistantSuggestion[] = [];
+  const seen = new Set<string>();
+
+  for (const entry of rawSuggestions) {
+    if (!entry || typeof entry !== "object") continue;
+    const obj = entry as Record<string, unknown>;
+    const field = cleanText(obj.field, 40) as AssistantFieldKey;
+    if (!ALLOWED_FIELDS.has(field) || seen.has(field)) continue;
+
+    if (field === "howToStartSteps") {
+      const steps = Array.isArray(obj.value)
+        ? obj.value.map((s) => cleanText(s, 220)).filter(Boolean).slice(0, 3)
+        : typeof obj.value === "string"
+          ? obj.value.split(/\n+/).map((s) => cleanText(s.replace(/^\d+[\.\)\-\s]+/, ""), 220)).filter(Boolean).slice(0, 3)
+          : [];
+      if (!steps.length) continue;
+      seen.add(field);
+      result.push({
+        field,
+        label: labels[field],
+        reason: cleanText(obj.reason, 220) || undefined,
+        value: steps,
+      });
+      continue;
     }
-    return {
-      opening: ({ profile, role, category, destination }: Record<string, string>) =>
-        `Siamo ${profile || "un offerente"} e operiamo ${role} in ${category}${destination ? ` per viaggiatori diretti a ${destination}` : ""}.`,
-      closing:
-        "Forniamo informazioni chiare e un accompagnamento responsabile per generare fiducia nei viaggiatori internazionali.",
-    };
+
+    if (field === "faqs") {
+      const faqs = Array.isArray(obj.value)
+        ? obj.value
+            .filter((item) => item && typeof item === "object")
+            .map((item: any) => ({
+              question: cleanText(item.question ?? item.q, 180),
+              answer: cleanText(item.answer ?? item.a, 450),
+            }))
+            .filter((item) => item.question && item.answer)
+            .slice(0, 5)
+        : [];
+      if (!faqs.length) continue;
+      seen.add(field);
+      result.push({
+        field,
+        label: labels[field],
+        reason: cleanText(obj.reason, 220) || undefined,
+        value: faqs,
+      });
+      continue;
+    }
+
+    const maxLen =
+      field === "publicationTitle"
+        ? 110
+        : field === "durationSchedule" || field === "highlightBenefit"
+          ? 200
+          : field === "providerDescription"
+            ? 600
+            : 500;
+    const textVal = cleanText(obj.value, maxLen);
+    if (!textVal) continue;
+    seen.add(field);
+    result.push({
+      field,
+      label: labels[field],
+      reason: cleanText(obj.reason, 220) || undefined,
+      value: textVal,
+    });
   }
 
-  if (target === "included") {
-    return {
-      opening: ({ profile, role, category, destination }: Record<string, string>) =>
-        `Somos ${profile} y actuamos ${role} en ${category}${destination ? ` para viajeros que van a ${destination}` : ""}.`,
-      closing:
-        "Explicamos con claridad que esta incluido, como funciona el servicio y que tipo de acompanamiento puede esperar el viajero.",
-    };
-  }
+  return result;
+}
 
-  return {
-    opening: ({ profile, role, category, destination }: Record<string, string>) =>
-      `Somos ${profile || "un oferente"} y actuamos ${role} en ${category}${destination ? ` para viajeros que van a ${destination}` : ""}.`,
-    closing:
-      "Brindamos informacion clara y acompanamiento responsable para generar confianza en viajeros internacionales.",
+function buildSmartFallback(params: {
+  mode: string;
+  targetField: string;
+  userMessage: string;
+  ctx: FormContextInput;
+  locale: "es" | "en" | "pt" | "it";
+  websiteExcerpt: string;
+}): { reply: string; suggestions: AssistantSuggestion[] } {
+  const { mode, targetField, userMessage, ctx, locale, websiteExcerpt } = params;
+  const labels = FIELD_LABELS[locale] || FIELD_LABELS.es;
+  const brand = cleanText(ctx.profileName, 80) || "Nuestro equipo";
+  const category = cleanText(ctx.selectedCategory, 100) || "experiencias internacionales";
+  const dest = cleanText(ctx.destinationCountry, 80) || "tu próximo destino";
+  const cityPart = cleanText(ctx.city, 60) ? `, ${cleanText(ctx.city, 60)}` : "";
+  const title = cleanText(ctx.publicationTitle, 100) || `${category} en ${dest}`;
+  const baseDesc = cleanText(ctx.description, 450);
+  const hint = cleanText(userMessage, 320);
+
+  const makeField = (field: AssistantFieldKey): AssistantSuggestion => {
+    switch (field) {
+      case "publicationTitle":
+        return {
+          field,
+          label: labels[field],
+          reason: "Título claro con propuesta de valor y destino para captar más clics.",
+          value: cleanText(
+            hint && hint.length >= 12 && hint.length <= 95
+              ? hint
+              : `${category} en ${dest}${cityPart} con acompañamiento personalizado`,
+            100,
+          ),
+        };
+      case "description": {
+        const extra = hint ? ` ${hint}` : "";
+        const webHint = websiteExcerpt ? " Contamos con información oficial verificada y atención dedicada." : "";
+        return {
+          field,
+          label: labels[field],
+          reason: "Redacción más clara, orientada a beneficios para viajeros con propósito.",
+          value: cleanText(
+            `${baseDesc || `En ${brand} te acompañamos en ${category} en ${dest}${cityPart}.`}${extra}${webHint} Brindamos asesoramiento claro desde el primer contacto para que planifiques tu viaje con seguridad.`,
+            500,
+          ),
+        };
+      }
+      case "included":
+        return {
+          field,
+          label: labels[field],
+          reason: "Detalla entregables concretos para generar mayor confianza.",
+          value: cleanText(
+            hint
+              ? `• ${hint}\n• Acompañamiento personalizado antes y durante tu estadía en ${dest}.\n• Atención en ${ctx.languages?.length ? ctx.languages.join(", ") : "tu idioma"} y seguimiento paso a paso.`
+              : `• Asesoramiento inicial y evaluación de tu perfil.\n• Gestión y acompañamiento en ${category} en ${dest}${cityPart}.\n• Soporte continuo y guía práctica para tu llegada.`,
+            500,
+          ),
+        };
+      case "notIncluded":
+        return {
+          field,
+          label: labels[field],
+          reason: "Aclara expectativas desde el inicio y evita consultas repetitivas.",
+          value: cleanText(
+            hint || `• Pasajes aéreos internacionales y seguro médico de viaje (salvo contratación aparte).\n• Tasas oficiales o documentación personal a cargo del viajero.`,
+            500,
+          ),
+        };
+      case "providerDescription":
+        return {
+          field,
+          label: labels[field],
+          reason: "Presentación profesional que refuerza la credibilidad de tu marca.",
+          value: cleanText(
+            `${brand} se especializa en ${category} para viajeros con destino a ${dest}${cityPart}. ${hint || "Acompañamos a cada persona de forma transparente y personalizada para que aproveche al máximo su experiencia internacional."}`,
+            580,
+          ),
+        };
+      case "durationSchedule":
+        return {
+          field,
+          label: labels[field],
+          reason: "Responde rápido cuándo se puede iniciar y cuánto dura.",
+          value: cleanText(hint || "Inicios flexibles todo el año · Duración adaptable según tu plan de viaje", 180),
+        };
+      case "highlightBenefit":
+        return {
+          field,
+          label: labels[field],
+          reason: "Destaca una ventaja rápida que te diferencia de otras opciones.",
+          value: cleanText(hint || "Primera consulta orientativa sin cargo y seguimiento personalizado", 180),
+        };
+      case "howToStartSteps":
+        return {
+          field,
+          label: labels[field],
+          reason: "Explica el proceso en 3 pasos simples para aumentar consultas.",
+          value: [
+            `Escribinos contándonos tu objetivo y fecha estimada de viaje a ${dest}.`,
+            "Revisamos tu perfil, requisitos y te enviamos una propuesta clara a medida.",
+            "Confirmás tu lugar y te acompañamos en cada paso hasta comenzar.",
+          ],
+        };
+      case "faqs":
+        return {
+          field,
+          label: labels[field],
+          reason: "Resuelve las dudas más comunes y mejora las respuestas del buscador IA.",
+          value: [
+            {
+              question: `¿Quiénes pueden acceder a ${title}?`,
+              answer: `Está pensado para viajeros interesados en ${category} en ${dest}. Al consultarnos validamos tu perfil y pasaporte.`,
+            },
+            {
+              question: "¿Con cuánta anticipación conviene consultar?",
+              answer: "Recomendamos iniciar las consultas entre 1 y 3 meses antes de tu fecha estimada de viaje para asegurar disponibilidad.",
+            },
+            {
+              question: "¿Cómo es el acompañamiento una vez que confirmo?",
+              answer: `Te acompañamos paso a paso por nuestros canales de contacto en ${ctx.languages?.length ? ctx.languages.join(", ") : "español"} antes y durante tu experiencia.`,
+            },
+          ],
+        };
+    }
   };
-}
 
-function buildDescription({
-  typeProfile,
-  selectedCategory,
-  actingAs,
-  userMessage,
-  currentDescription,
-  language,
-  fieldTarget,
-  destinationCountry,
-  baseDescription,
-}: {
-  typeProfile?: string;
-  selectedCategory?: string;
-  actingAs?: string;
-  userMessage?: string;
-  currentDescription?: string;
-  language?: string;
-  fieldTarget?: string;
-  destinationCountry?: string;
-  baseDescription?: string;
-}) {
-  const profile = cleanText(typeProfile) || "oferente";
-  const category = cleanText(selectedCategory) || "servicios para viajeros con proposito";
-  const role = cleanText(actingAs) || "de forma directa";
-  const baseText = cleanText(userMessage);
-  const existing = cleanText(currentDescription);
-  const sourceDescription = cleanText(baseDescription);
-  const destination = cleanText(destinationCountry);
-  const target = cleanText(fieldTarget) || "description";
-  const copy = localizedFieldCopy(cleanText(language), target);
+  if (mode === "review_all" || mode === "from_website" || targetField === "all") {
+    const missingOrWeak: AssistantFieldKey[] = [];
+    if (!ctx.publicationTitle || ctx.publicationTitle.trim().length < 18) missingOrWeak.push("publicationTitle");
+    if (!ctx.description || ctx.description.trim().length < 90) missingOrWeak.push("description");
+    if (ctx.step !== "basic") {
+      if (!ctx.included || ctx.included.trim().length < 40) missingOrWeak.push("included");
+      if (!ctx.providerDescription || ctx.providerDescription.trim().length < 40) missingOrWeak.push("providerDescription");
+      if (!ctx.highlightBenefit) missingOrWeak.push("highlightBenefit");
+      if (!ctx.howToStartSteps || ctx.howToStartSteps.length === 0) missingOrWeak.push("howToStartSteps");
+      if (!ctx.faqs || ctx.faqs.length === 0) missingOrWeak.push("faqs");
+    }
+    const picked = (missingOrWeak.length ? missingOrWeak : (ctx.step === "basic" ? ["publicationTitle", "description"] : ["publicationTitle", "description", "included", "faqs"])) as AssistantFieldKey[];
+    const suggestions = picked.slice(0, 5).map(makeField);
+    return {
+      reply:
+        mode === "from_website"
+          ? "Revisé tu información y tu web. Te preparé estas propuestas listas para aplicar solo en los campos que vos apruebes:"
+          : "Revisé toda tu publicación y armé propuestas para completar y potenciar los puntos clave. Aceptá solo las que te gusten:",
+      suggestions,
+    };
+  }
 
-  const opening = copy.opening({ profile, role, category, destination });
-  const seedText = existing || (target === "included" ? sourceDescription : "");
-  const body = seedText ? `${seedText} ${baseText}` : baseText;
-  const closing = copy.closing;
-
-  return truncateDescription(`${opening} ${body} ${closing}`);
+  const resolvedField = ALLOWED_FIELDS.has(targetField as AssistantFieldKey)
+    ? (targetField as AssistantFieldKey)
+    : "description";
+  return {
+    reply: `Te preparé una propuesta optimizada para "${labels[resolvedField]}". Si te gusta, tocá "Aplicar cambio" para actualizarlo al instante.`,
+    suggestions: [makeField(resolvedField)],
+  };
 }
 
 export async function POST(request: Request) {
   try {
-    // 1. If a Bearer token is supplied, validate it strictly through automation auth
+    // 1. Bearer automation auth
     const bearer = extractBearerToken(request);
     let isAuthorizedAdmin = false;
     if (bearer) {
@@ -183,86 +532,168 @@ export async function POST(request: Request) {
       if (automation.kind === "authorized") isAuthorizedAdmin = true;
     }
 
-    // 2. Check admin cookie session
+    // 2. Admin cookie session
     if (!isAuthorizedAdmin) {
       const admin = await getAdminFromCookie(request);
       if (admin) isAuthorizedAdmin = true;
     }
 
-    // 3. Public visitors are ONLY allowed from the in-app ModalOferente assistant, with strict origin, header & rate limits
+    // 3. Public ModalOferente visitors: strict origin, header & shared rate limits
     if (!isAuthorizedAdmin) {
       const ua = request.headers.get("user-agent") || "";
       const assistantContext = (request.headers.get("x-tg-assistant-context") || "").trim().toLowerCase();
       if (!isAllowedBrowserOrigin(request) || assistantContext !== "modal-oferente" || !ua || OBVIOUS_BOT_UA.test(ua)) {
-        return Response.json(
-          { error: "Unauthorized" },
-          { status: 401 }
-        );
+        return Response.json({ error: "Unauthorized" }, { status: 401 });
       }
 
-      const ipLimited = await rateLimitShared(request, "generate_description_public", 6, 5 * 60_000);
+      const ipLimited = await rateLimitShared(request, "generate_description_public", 15, 5 * 60_000);
       if (ipLimited) return ipLimited;
 
-      const globalLimited = await rateLimitSharedGlobal("generate_description_global", 120, 60 * 60_000);
+      const globalLimited = await rateLimitSharedGlobal("generate_description_global", 240, 60 * 60_000);
       if (globalLimited) return globalLimited;
     }
 
     const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
-    const typeProfile = cleanText(body.typeProfile, 120);
-    const selectedCategory = cleanText(body.selectedCategory, 160);
-    const actingAs = cleanText(body.actingAs, 80);
-    const userMessage = cleanText(body.userMessage, 1500);
-    const currentDescription = cleanText(body.currentDescription, 1500);
-    const language = cleanText(body.language, 10);
-    const fieldTarget = cleanText(body.fieldTarget, 40);
-    const destinationCountry = cleanText(body.destinationCountry, 100);
-    const baseDescription = cleanText(body.baseDescription, 1500);
+    const locale = cleanLocale(body.language ?? body.locale);
+    const mode = cleanText(body.mode, 30) || "improve_field";
+    const targetField = cleanText(body.targetField ?? body.fieldTarget, 40) || "description";
+    const userMessage = cleanText(body.userMessage, 1200);
 
-    if (!userMessage || userMessage.length < 10) {
-      return Response.json(
-        { error: "Service information is required (minimum 10 characters)." },
-        { status: 400 }
+    const rawCtx = (body.formContext && typeof body.formContext === "object" ? body.formContext : {}) as Record<string, unknown>;
+    const ctx: FormContextInput = {
+      publicationTitle: cleanText(rawCtx.publicationTitle ?? body.publicationTitle, 140),
+      profileName: cleanText(rawCtx.profileName ?? body.profileName, 120),
+      typeProfile: cleanText(rawCtx.typeProfile ?? body.typeProfile, 120),
+      selectedCategory: cleanText(rawCtx.selectedCategory ?? body.selectedCategory, 180),
+      actingAs: cleanText(rawCtx.actingAs ?? body.actingAs, 80),
+      destinationCountry: cleanText(rawCtx.destinationCountry ?? body.destinationCountry, 100),
+      city: cleanText(rawCtx.city, 100),
+      languages: Array.isArray(rawCtx.languages) ? rawCtx.languages.map((v) => cleanText(v, 40)).filter(Boolean).slice(0, 10) : [],
+      description: cleanText(rawCtx.description ?? body.currentDescription ?? body.baseDescription, 600),
+      included: cleanText(rawCtx.included, 600),
+      notIncluded: cleanText(rawCtx.notIncluded, 600),
+      providerDescription: cleanText(rawCtx.providerDescription, 700),
+      durationSchedule: cleanText(rawCtx.durationSchedule, 220),
+      highlightBenefit: cleanText(rawCtx.highlightBenefit, 220),
+      howToStartSteps: Array.isArray(rawCtx.howToStartSteps)
+        ? rawCtx.howToStartSteps.map((v) => cleanText(v, 220)).filter(Boolean).slice(0, 3)
+        : [],
+      faqs: Array.isArray(rawCtx.faqs)
+        ? rawCtx.faqs
+            .filter((v) => v && typeof v === "object")
+            .map((v: any) => ({ question: cleanText(v.question, 180), answer: cleanText(v.answer, 450) }))
+            .filter((v) => v.question || v.answer)
+            .slice(0, 5)
+        : [],
+      website: cleanText(rawCtx.website ?? body.website, 400),
+      filterLabels: Array.isArray(rawCtx.filterLabels)
+        ? rawCtx.filterLabels.map((v) => cleanText(v, 60)).filter(Boolean).slice(0, 20)
+        : [],
+      priceSummary: cleanText(rawCtx.priceSummary, 120),
+      step: rawCtx.step === "featured" || rawCtx.step === "preview" ? rawCtx.step : "basic",
+    };
+
+    const websiteExcerpt = mode === "from_website" && ctx.website
+      ? await fetchSafeWebsiteExcerpt(ctx.website)
+      : "";
+
+    const langName = locale === "en" ? "English" : locale === "pt" ? "Portuguese" : locale === "it" ? "Italian" : "Spanish (Rioplatense/neutral clear Spanish)";
+    const allowedFieldsForStep: AssistantFieldKey[] =
+      ctx.step === "basic"
+        ? ["publicationTitle", "description"]
+        : [
+            "publicationTitle",
+            "description",
+            "included",
+            "notIncluded",
+            "providerDescription",
+            "durationSchedule",
+            "highlightBenefit",
+            "howToStartSteps",
+            "faqs",
+          ];
+
+    const systemPrompt = [
+      `You are TravelGrin's expert publication assistant helping a service provider write an attractive, honest, clear listing in ${langName}.`,
+      `Return ONLY valid JSON with this exact shape:`,
+      `{"reply":"short helpful message in ${langName}","suggestions":[{"field":"<field>","reason":"short reason in ${langName}","value":<string | string[] | [{question,answer}]>}]}`,
+      `Allowed field names for this step: ${allowedFieldsForStep.join(", ")}.`,
+      `Rules:`,
+      `- NEVER invent fake certifications, fake prices, or fake legal guarantees not implied by the provider's info.`,
+      `- Respect max lengths: publicationTitle <= 95 chars, description <= 480 chars, included <= 480 chars, notIncluded <= 480 chars, providerDescription <= 580 chars, durationSchedule <= 180 chars, highlightBenefit <= 180 chars.`,
+      `- For "howToStartSteps", value MUST be an array of exactly 3 short clear strings.`,
+      `- For "faqs", value MUST be an array of 3 to 4 objects {"question":"...","answer":"..."}.`,
+      `- If mode is "improve_field", return 1 suggestion for the requested targetField.`,
+      `- If mode is "review_all" or "from_website", return 2 to 5 high-impact suggestions for missing or improvable fields.`,
+      `- If mode is "chat", follow the provider's instruction and return suggestions ONLY for the field(s) the provider asked to create or change (1 to 4 suggestions). If they only asked a question without requesting edits, suggestions can be [].`,
+    ].join("\n");
+
+    const userPrompt = JSON.stringify(
+      {
+        mode,
+        targetField,
+        userInstruction: userMessage || "(no extra instruction; use current form context)",
+        currentForm: ctx,
+        ...(websiteExcerpt ? { websiteExcerpt } : {}),
+      },
+      null,
+      2,
+    );
+
+    let generatedWith: "openai" | "gemini" | "smart-fallback" = "smart-fallback";
+    let parsedAi: Record<string, unknown> | null = null;
+
+    const openAiRaw = await callOpenAiAssistant(systemPrompt, userPrompt);
+    if (openAiRaw) {
+      parsedAi = extractJsonObject(openAiRaw);
+      if (parsedAi) generatedWith = "openai";
+    }
+    if (!parsedAi) {
+      const geminiRaw = await callGeminiAssistant(systemPrompt, userPrompt);
+      if (geminiRaw) {
+        parsedAi = extractJsonObject(geminiRaw);
+        if (parsedAi) generatedWith = "gemini";
+      }
+    }
+
+    let reply = "";
+    let suggestions: AssistantSuggestion[] = [];
+
+    if (parsedAi) {
+      reply = cleanText(parsedAi.reply, 600);
+      suggestions = sanitizeSuggestions(parsedAi.suggestions, locale).filter((s) =>
+        allowedFieldsForStep.includes(s.field),
       );
     }
 
-    const requiresTypeProfile = Boolean(fieldTarget && fieldTarget.toLowerCase() !== "description");
-    if (!isAuthorizedAdmin && (!selectedCategory || (requiresTypeProfile && !typeProfile))) {
-      return Response.json(
-        { error: "Complete required form fields before using the assistant." },
-        { status: 400 }
-      );
+    if (!parsedAi || (!reply && !suggestions.length)) {
+      const fb = buildSmartFallback({ mode, targetField, userMessage, ctx, locale, websiteExcerpt });
+      reply = fb.reply;
+      suggestions = fb.suggestions.filter((s) => allowedFieldsForStep.includes(s.field));
+      generatedWith = "smart-fallback";
     }
 
-    const description = buildDescription({
-      typeProfile,
-      selectedCategory,
-      actingAs,
-      userMessage,
-      currentDescription,
-      language,
-      fieldTarget,
-      destinationCountry,
-      baseDescription,
-    });
+    const primaryTextSuggestion = suggestions.find((s) => typeof s.value === "string");
+    const compatDescription = primaryTextSuggestion ? String(primaryTextSuggestion.value) : "";
 
     return Response.json({
-      description,
-      characterCount: description.length,
-      generatedWith: "local-template",
+      ok: true,
+      reply,
+      suggestions,
+      description: compatDescription,
+      characterCount: compatDescription.length,
+      generatedWith,
+      usedWebsite: Boolean(websiteExcerpt),
     });
   } catch (error) {
-    console.error("Error generating description:", error);
-
+    console.error("Error in generate-description assistant:", error);
     return Response.json(
-      { error: "Could not generate the description. Please try again." },
-      { status: 500 }
+      { ok: false, error: "No se pudo generar la sugerencia. Intentá nuevamente." },
+      { status: 500 },
     );
   }
 }
 
 export async function GET() {
-  return Response.json(
-    { error: "Method not allowed. Use POST." },
-    { status: 405 }
-  );
+  return Response.json({ error: "Method not allowed. Use POST." }, { status: 405 });
 }
