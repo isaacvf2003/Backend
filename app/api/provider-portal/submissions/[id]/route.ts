@@ -419,6 +419,7 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
 
     const nextExtra = {
       ...currentExtra,
+      publicationTitle: body.publicationTitle ?? currentExtra.publicationTitle ?? "",
       name: body.name ?? currentExtra.name ?? "",
       phone: body.phone ?? currentExtra.phone ?? "",
       city: body.city ?? currentExtra.city ?? "",
@@ -450,6 +451,37 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
       priceByCurrency,
       priceNegotiable: body.priceNegotiable === undefined ? toBoolean(currentExtra.priceNegotiable) : toBoolean(body.priceNegotiable),
       pricePeriod: body.pricePeriod ?? currentExtra.pricePeriod ?? "month",
+      filterOptionIds: Array.isArray(body.filterOptionIds)
+        ? toStringArray(body.filterOptionIds)
+        : Array.isArray(currentExtra.filterOptionIds)
+          ? currentExtra.filterOptionIds
+          : [],
+      filterOptionLabels:
+        body.filterOptionLabels && typeof body.filterOptionLabels === "object" && !Array.isArray(body.filterOptionLabels)
+          ? body.filterOptionLabels
+          : currentExtra.filterOptionLabels && typeof currentExtra.filterOptionLabels === "object"
+            ? currentExtra.filterOptionLabels
+            : {},
+      applicationDeadline: body.applicationDeadline !== undefined ? normalizeText(body.applicationDeadline) : normalizeText(currentExtra.applicationDeadline),
+      providerDescription: body.providerDescription !== undefined
+        ? normalizeText(body.providerDescription)
+        : normalizeText(currentExtra.providerDescription ?? currentExtra.providerInfo),
+      durationSchedule: body.durationSchedule !== undefined ? normalizeText(body.durationSchedule) : normalizeText(currentExtra.durationSchedule),
+      highlightBenefit: body.highlightBenefit !== undefined ? normalizeText(body.highlightBenefit) : normalizeText(currentExtra.highlightBenefit),
+      howToStartSteps: Array.isArray(body.howToStartSteps)
+        ? toStringArray(body.howToStartSteps)
+        : Array.isArray(currentExtra.howToStartSteps)
+          ? currentExtra.howToStartSteps
+          : [],
+      faqs: Array.isArray(body.faqs)
+        ? body.faqs
+            .filter((entry: unknown) => entry && typeof entry === "object")
+            .map((entry: any) => ({ question: normalizeText(entry.question), answer: normalizeText(entry.answer) }))
+            .filter((entry: { question: string; answer: string }) => entry.question || entry.answer)
+            .slice(0, 8)
+        : Array.isArray(currentExtra.faqs)
+          ? currentExtra.faqs
+          : [],
       promoCode: body.promoCode ?? currentExtra.promoCode ?? "",
       category,
       typeProfile,

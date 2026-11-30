@@ -804,6 +804,26 @@ export async function POST(request: Request) {
       currency: body.currency ?? "",
       priceByCurrency: body.priceByCurrency ?? [],
       priceNegotiable: body.priceNegotiable === true,
+      pricePeriod: text(body.pricePeriod, 40) || "month",
+      filterOptionIds: arrayOfText(body.filterOptionIds, 60, 120),
+      filterOptionLabels:
+        body.filterOptionLabels && typeof body.filterOptionLabels === "object" && !Array.isArray(body.filterOptionLabels)
+          ? body.filterOptionLabels
+          : {},
+      applicationDeadline: text(body.applicationDeadline, 40),
+      providerDescription: text(body.providerDescription ?? body.providerInfo, 1500),
+      durationSchedule: text(body.durationSchedule, 300),
+      highlightBenefit: text(body.highlightBenefit, 300),
+      howToStartSteps: arrayOfText(body.howToStartSteps, 6, 300),
+      faqs: arrayOfObjects(body.faqs, 8)
+        .map((entry) => {
+          const item = entry as Record<string, unknown>;
+          return {
+            question: text(item.question, 220),
+            answer: text(item.answer, 600),
+          };
+        })
+        .filter((item) => item.question || item.answer),
       promoCode: requestedPromoCode,
       promoMeta,
       category: body.category ?? [],
