@@ -292,6 +292,43 @@ async function callGeminiAssistant(systemPrompt: string, userPrompt: string): Pr
   return null;
 }
 
+const FIELD_ALIASES: Record<string, AssistantFieldKey> = {
+  publicationtitle: "publicationTitle",
+  title: "publicationTitle",
+  titulo: "publicationTitle",
+  description: "description",
+  descripcion: "description",
+  contanos: "description",
+  included: "included",
+  incluye: "included",
+  notincluded: "notIncluded",
+  not_included: "notIncluded",
+  noincluye: "notIncluded",
+  providerdescription: "providerDescription",
+  providerinfo: "providerDescription",
+  about: "providerDescription",
+  sobre: "providerDescription",
+  durationschedule: "durationSchedule",
+  duration: "durationSchedule",
+  duracion: "durationSchedule",
+  highlightbenefit: "highlightBenefit",
+  benefit: "highlightBenefit",
+  beneficio: "highlightBenefit",
+  howtostartsteps: "howToStartSteps",
+  steps: "howToStartSteps",
+  pasos: "howToStartSteps",
+  faqs: "faqs",
+  faq: "faqs",
+  preguntas: "faqs",
+};
+
+function resolveAssistantField(raw: unknown): AssistantFieldKey | null {
+  const rawStr = cleanText(raw, 40);
+  if (ALLOWED_FIELDS.has(rawStr as AssistantFieldKey)) return rawStr as AssistantFieldKey;
+  const key = rawStr.toLowerCase().replace(/[\s\-_]+/g, "");
+  return FIELD_ALIASES[key] ?? null;
+}
+
 function sanitizeSuggestions(rawSuggestions: unknown, locale: "es" | "en" | "pt" | "it"): AssistantSuggestion[] {
   if (!Array.isArray(rawSuggestions)) return [];
   const labels = FIELD_LABELS[locale] || FIELD_LABELS.es;
@@ -301,8 +338,8 @@ function sanitizeSuggestions(rawSuggestions: unknown, locale: "es" | "en" | "pt"
   for (const entry of rawSuggestions) {
     if (!entry || typeof entry !== "object") continue;
     const obj = entry as Record<string, unknown>;
-    const field = cleanText(obj.field, 40) as AssistantFieldKey;
-    if (!ALLOWED_FIELDS.has(field) || seen.has(field)) continue;
+    const field = resolveAssistantField(obj.field);
+    if (!field || seen.has(field)) continue;
 
     if (field === "howToStartSteps") {
       const steps = Array.isArray(obj.value)
@@ -666,11 +703,13 @@ export async function POST(request: Request) {
       );
     }
 
-    if (!parsedAi || (!reply && !suggestions.length)) {
+    if (!parsedAi || (!reply && !suggestions.length) || (mode !== "chat" && suggestions.length === 0)) {
       const fb = buildSmartFallback({ mode, targetField, userMessage, ctx, locale, websiteExcerpt });
-      reply = fb.reply;
-      suggestions = fb.suggestions.filter((s) => allowedFieldsForStep.includes(s.field));
-      generatedWith = "smart-fallback";
+      if (!reply) reply = fb.reply;
+      if (!suggestions.length) {
+        suggestions = fb.suggestions.filter((s) => allowedFieldsForStep.includes(s.field));
+      }
+      if (!parsedAi) generatedWith = "smart-fallback";
     }
 
     const primaryTextSuggestion = suggestions.find((s) => typeof s.value === "string");
