@@ -1,6 +1,12 @@
+import { publicPublication } from "@/app/lib/publicPublication";
+import { publicationMatchesPassport } from "@/app/lib/passportFilter";
+import { rankPublishedOffers, expandQueryWithAI } from "@/app/lib/aiSmartSearch";
+import { publicationListResponse } from "@/app/lib/publicationListMedia";
 import { NextResponse } from "next/server";
 import { prisma } from "@/app/lib/prisma";
-import { convertAmount, type CurrencyCode } from "@/app/lib/currency";
+import { convertAmount, getDefaultCurrencyForCountry, parseAmount, type CurrencyCode } from "@/app/lib/currency";
+import { getAdminFromCookie } from "@/app/api/_lib/auth";
+import { rateLimitShared, rateLimitSharedGlobal, withConcurrencyLimit } from "@/app/api/_lib/security";
 
 function toInt(v: string | null, def: number) {
   const n = v ? Number(v) : NaN;
@@ -88,10 +94,11 @@ function splitCsvWithKnownValues(rawValue: string | null, knownValues: string[])
   return values.filter(Boolean);
 }
 
-function parseMultiField(value: any): string[] {
+function parseMultiField(value: any, knownValues: string[] = []): string[] {
   if (Array.isArray(value)) return value.map((entry) => String(entry ?? "").trim()).filter(Boolean);
   const raw = String(value ?? "").trim();
   if (!raw) return [];
+  if (knownValues.length) return splitCsvWithKnownValues(raw, knownValues);
   if (raw.includes(",")) return raw.split(",").map((entry) => entry.trim()).filter(Boolean);
   return [raw];
 }
@@ -105,10 +112,8 @@ function normalizeTaxonomyTypeKey(value: string) {
 }
 
 function parseMoney(value: string | null) {
-  if (!value) return NaN;
-  const digits = String(value).replace(/[^\d]/g, "");
-  if (!digits) return NaN;
-  return Number(digits);
+  const parsed = parseAmount(value);
+  return parsed == null ? NaN : parsed;
 }
 
 const SUPPORTED_CURRENCIES = new Set<CurrencyCode>([
@@ -132,11 +137,37 @@ function toCurrencyCode(value: string | null | undefined): CurrencyCode | null {
   return SUPPORTED_CURRENCIES.has(code) ? code : null;
 }
 
-import {
-  calculateSmartSearchScore,
-  enrichPublicationsWithWebScraping,
-  expandQueryWithAI,
-} from "@/app/lib/aiSmartSearch";
+function fuzzyIncludes(haystack: string, needleRaw: string) {
+  const needle = norm(needleRaw);
+  if (!needle) return true;
+
+  const text = norm(haystack);
+  if (!text) return false;
+
+  if (text.includes(needle)) return true;
+
+  const qWords = needle.split(/\s+/).filter(Boolean);
+  if (!qWords.length) return true;
+
+  const tokens = text
+    .split(/[^\p{L}\p{N}]+/gu)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2);
+
+  for (const w of qWords) {
+    const max = w.length <= 4 ? 1 : w.length <= 7 ? 2 : 3;
+    let ok = false;
+    for (const t of tokens) {
+      if (Math.abs(t.length - w.length) > max) continue;
+      if (levenshtein(t, w, max) <= max) {
+        ok = true;
+        break;
+      }
+    }
+    if (!ok) return false;
+  }
+  return true;
+}
 
 function i18nValues(value: any): string[] {
   if (!value || typeof value !== "object") return [];
@@ -155,12 +186,15 @@ function collectPublicationDestinations(publications: any[]) {
   };
 
   publications.forEach((publication) => {
-    addDestination((publication as any)?.country);
+    const pgk = String((publication as any)?.primaryGroupKey ?? "").trim().toLowerCase();
+    const cat = String((publication as any)?.category ?? "").trim().toLowerCase();
+    if (pgk === "prestacion" || pgk === "home-how-it-works" || cat === "home-how-it-works") return;
 
-    const destinationCountries = Array.isArray((publication as any)?.fields?.destinationCountries)
-      ? (publication as any).fields.destinationCountries
-      : [];
-    destinationCountries.forEach((entry: unknown) => addDestination(entry));
+    const directCountry = String((publication as any)?.country ?? "").trim();
+    if (directCountry) {
+      addDestination(directCountry);
+      return;
+    }
 
     const travelDestinations = Array.isArray((publication as any)?.fields?.travelDestinations)
       ? (publication as any).fields.travelDestinations
@@ -176,11 +210,16 @@ let cachedGroups: { data: any[]; timestamp: number } | null = null;
 let cachedCategories: { data: any[]; timestamp: number } | null = null;
 
 export async function GET(req: Request) {
+  const admin = await getAdminFromCookie(req);
+  const isAdmin = Boolean(admin);
+
   const url = new URL(req.url);
   const page = toInt(url.searchParams.get("page"), 1);
-  const perPage = Math.min(toInt(url.searchParams.get("perPage"), 12), 500);
+  const maxPerPage = url.searchParams.get("media") === "compact" ? 120 : 50;
+  const perPage = Math.min(toInt(url.searchParams.get("perPage"), 12), maxPerPage);
 
-  const status = url.searchParams.get("status") ?? "active";
+  const rawStatus = url.searchParams.get("status");
+  const status = (isAdmin && rawStatus) ? (rawStatus === "all" ? undefined : rawStatus) : "active";
 
   const rawCategory = url.searchParams.get("category");
   const rawSubcategory = url.searchParams.get("subcategory");
@@ -189,10 +228,22 @@ export async function GET(req: Request) {
   const excludePrimaryGroupKey = splitCsv(url.searchParams.get("excludePrimaryGroupKey")).map(norm);
   const destinationCountry = url.searchParams.get("destinationCountry");
   const passportCountry = country;
-  const resolvedDestination = destinationCountry;
   const city = url.searchParams.get("city");
   const q = url.searchParams.get("q");
-  const parsedIntent = q ? await expandQueryWithAI(q) : null;
+  const requestedSmartQuery = url.searchParams.get("smartSearch") === "1" && status === "active" ? q?.trim().slice(0, 450) : "";
+  let smartQuery = requestedSmartQuery || "";
+  let smartSearchStatus: "active" | "rate-limited" | "busy" | "timeout" | "off" = smartQuery ? "active" : "off";
+  if (smartQuery && !isAdmin) {
+    const ipLimited = await rateLimitShared(req, "publications_smart_search", 20, 60_000);
+    const globalLimited = ipLimited ? null : await rateLimitSharedGlobal("publications_smart_search_global", 120, 60_000);
+    if (ipLimited || globalLimited) {
+      smartQuery = "";
+      smartSearchStatus = "rate-limited";
+    }
+  }
+  const intent = smartQuery ? await expandQueryWithAI(smartQuery, { timeoutMs: 2400 }) : null;
+  const hasQueryLocation = Boolean(intent?.targetCountry || intent?.targetCity || intent?.targetCities?.length);
+  const resolvedDestination = hasQueryLocation ? null : destinationCountry;
   const sort = url.searchParams.get("sort") ?? "relevance";
   const pricePreset = url.searchParams.get("pricePreset");
   const priceMin = url.searchParams.get("priceMin");
@@ -407,34 +458,46 @@ export async function GET(req: Request) {
     };
 
     if (key === "actividad") {
-      pushMany(parseMultiField(fields.providerActivities));
-      pushMany(parseMultiField(fields.providerActivity));
+      pushMany(parseMultiField(fields.providerActivities, knownCategoryLabels));
+      pushMany(parseMultiField(fields.providerActivity, knownCategoryLabels));
     }
     if (key === "tipos") {
-      pushMany(parseMultiField(fields.providerTypes));
-      pushMany(parseMultiField(fields.providerType));
+      pushMany(parseMultiField(fields.providerTypes, knownCategoryLabels));
+      pushMany(parseMultiField(fields.providerType, knownCategoryLabels));
     }
     if (key === "modalidad") {
-      pushMany(parseMultiField(fields.providerModalities));
-      pushMany(parseMultiField(fields.providerModality));
+      pushMany(parseMultiField(fields.providerModalities, knownCategoryLabels));
+      pushMany(parseMultiField(fields.providerModality, knownCategoryLabels));
     }
     if (key === "idiomas") {
-      pushMany(parseMultiField((publication as any).languages));
-      pushMany(parseMultiField(fields.languages));
+      pushMany(parseMultiField((publication as any).languages, knownCategoryLabels));
+      pushMany(parseMultiField(fields.languages, knownCategoryLabels));
     }
     if (key === "prestacion") {
-      pushMany(parseMultiField(fields.prestaciones));
+      pushMany(parseMultiField(fields.prestaciones, knownCategoryLabels));
     }
 
-    const fieldCategorySelections = Array.isArray((publication as any)?.fields?.categorySelections)
-      ? (publication as any).fields.categorySelections.map((entry: any) => norm(String(entry ?? ""))).filter(Boolean)
-      : [];
-    const fieldSubcategorySelections = Array.isArray((publication as any)?.fields?.subcategorySelections)
-      ? (publication as any).fields.subcategorySelections.map((entry: any) => norm(String(entry ?? ""))).filter(Boolean)
-      : [];
-    const categoryValues = Array.from(new Set([norm((publication as any).category), ...fieldCategorySelections].filter(Boolean)));
+    const parseFieldValues = (val: unknown): string[] => {
+      if (Array.isArray(val)) return val.flatMap((entry) => splitCsvWithKnownValues(String(entry ?? ""), knownCategoryLabels).map(norm)).filter(Boolean);
+      if (typeof val === "string" && val.trim()) return splitCsvWithKnownValues(val, knownCategoryLabels).map(norm).filter(Boolean);
+      return [];
+    };
+    const pubFields = ((publication as any)?.fields && typeof (publication as any).fields === "object") ? (publication as any).fields : {};
+    const categoryValues = Array.from(
+      new Set([
+        ...parseFieldValues((publication as any).category),
+        ...parseFieldValues(pubFields.category),
+        ...parseFieldValues(pubFields.categories),
+        ...parseFieldValues(pubFields.categorySelections),
+      ])
+    );
     const subcategoryValues = Array.from(
-      new Set([norm((publication as any).subcategory), ...fieldSubcategorySelections].filter(Boolean))
+      new Set([
+        ...parseFieldValues((publication as any).subcategory),
+        ...parseFieldValues(pubFields.subcategory),
+        ...parseFieldValues(pubFields.subcategories),
+        ...parseFieldValues(pubFields.subcategorySelections),
+      ])
     );
     categoryValues.forEach((categoryValue) => {
       const categoryType = normalizeTaxonomyTypeKey(taxonomyTypeByCategory.get(categoryValue) ?? "");
@@ -474,34 +537,73 @@ export async function GET(req: Request) {
     return null;
   })();
 
-  const publicationFlexibleValues = (publication: any) => {
-    const fields = (publication as any)?.fields ?? {};
+  const NON_CATEGORY_TAXONOMY_TYPES = new Set([
+    "actividad",
+    "tipos",
+    "tipo",
+    "modalidad",
+    "modalidades",
+    "idiomas",
+    "idioma",
+  ]);
+
+  // Category-scoped values ONLY: never mix providerActivities/sector, providerTypes, modalities or languages
+  // into category matching (prevents e.g. providerActivity "Comercio y atención al público" matching "Empleos temporales").
+  const publicationCategoryFlexibleValues = (publication: any) => {
+    const fields = ((publication as any)?.fields && typeof (publication as any).fields === "object")
+      ? (publication as any).fields
+      : {};
     const values: string[] = [];
     const addMany = (items: any[]) => {
       items.forEach((item) => {
-        const normalized = norm(String(item ?? ""));
-        if (normalized) values.push(normalized);
+        if (Array.isArray(item)) {
+          item.forEach((sub) => {
+            splitCsvWithKnownValues(String(sub ?? ""), knownCategoryLabels).forEach((val) => {
+              const normalized = norm(val);
+              if (normalized) values.push(normalized);
+            });
+          });
+        } else if (item) {
+          splitCsvWithKnownValues(String(item ?? ""), knownCategoryLabels).forEach((val) => {
+            const normalized = norm(val);
+            if (normalized) values.push(normalized);
+          });
+        }
       });
     };
 
     addMany([
       (publication as any).category,
       (publication as any).subcategory,
-      ...(Array.isArray(fields.categorySelections) ? fields.categorySelections : []),
-      ...(Array.isArray(fields.subcategorySelections) ? fields.subcategorySelections : []),
+      fields.category,
+      fields.subcategory,
+      fields.categories,
+      fields.subcategories,
+      fields.categorySelections,
+      fields.subcategorySelections,
+      fields.prestaciones,
     ]);
 
     addMany(
-      ((publication as any).filterOptions ?? []).flatMap((entry: any) => [
-        entry?.filterOption?.value,
-        entry?.filterOption?.label,
-      ])
+      ((publication as any).filterOptions ?? [])
+        .filter((entry: any) => {
+          const tf = normalizeTaxonomyTypeKey(String(entry?.filterOption?.group?.taxonomyType ?? ""));
+          return !NON_CATEGORY_TAXONOMY_TYPES.has(tf);
+        })
+        .flatMap((entry: any) => [
+          entry?.filterOption?.value,
+          entry?.filterOption?.label,
+        ])
     );
 
-    for (const key of ["actividad", "tipos", "modalidad", "idiomas", "prestacion"]) {
-      addMany(publicationValuesByTaxonomyType(publication, key));
-    }
+    return Array.from(new Set(values));
+  };
 
+  const publicationFlexibleValues = (publication: any) => {
+    const values = [...publicationCategoryFlexibleValues(publication)];
+    for (const key of ["actividad", "tipos", "modalidad", "idiomas", "prestacion"]) {
+      values.push(...publicationValuesByTaxonomyType(publication, key));
+    }
     return Array.from(new Set(values));
   };
 
@@ -513,7 +615,7 @@ export async function GET(req: Request) {
     all = cachedPubs.data;
   } else {
     all = await prisma.publication.findMany({
-      where: status ? { status } : undefined,
+      where: { AND: [{ status: { not: "draft" } }, ...(status ? [{ status }] : [])] },
       orderBy: [{ featured: "desc" }, { createdAt: "desc" }],
       include: {
         filterOptions: {
@@ -536,7 +638,7 @@ export async function GET(req: Request) {
     return NextResponse.json({ items: collectPublicationDestinations(all.filter((p) => norm((p as any).category) !== norm(HOME_HOW_TAG))) });
   }
 
-  const filtered = all.filter((p) => {
+  let filtered = all.filter((p) => {
     const isHomeHowEntry = norm((p as any).category) === norm(HOME_HOW_TAG);
     const isExplicitHomeHowRequest = norm(rawCategory) === norm(HOME_HOW_TAG);
     if (isHomeHowEntry && !isExplicitHomeHowRequest) {
@@ -558,16 +660,31 @@ export async function GET(req: Request) {
         return false;
       }
     }
+    const parseFieldValues = (val: unknown): string[] => {
+      if (Array.isArray(val)) return val.flatMap((entry) => splitCsvWithKnownValues(String(entry ?? ""), knownCategoryLabels).map(norm)).filter(Boolean);
+      if (typeof val === "string" && val.trim()) return splitCsvWithKnownValues(val, knownCategoryLabels).map(norm).filter(Boolean);
+      return [];
+    };
+    const pFields = ((p as any)?.fields && typeof (p as any).fields === "object") ? (p as any).fields : {};
+    const categoryValues = Array.from(
+      new Set([
+        ...parseFieldValues((p as any).category),
+        ...parseFieldValues(pFields.category),
+        ...parseFieldValues(pFields.categories),
+        ...parseFieldValues(pFields.categorySelections),
+      ])
+    );
+    const subcategoryValues = Array.from(
+      new Set([
+        ...parseFieldValues((p as any).subcategory),
+        ...parseFieldValues(pFields.subcategory),
+        ...parseFieldValues(pFields.subcategories),
+        ...parseFieldValues(pFields.subcategorySelections),
+      ])
+    );
+
     if (subcategoryList.length || categoryList.length) {
-      const fieldCategorySelections = Array.isArray((p as any)?.fields?.categorySelections)
-        ? (p as any).fields.categorySelections.map((entry: any) => norm(String(entry ?? ""))).filter(Boolean)
-        : [];
-      const fieldSubcategorySelections = Array.isArray((p as any)?.fields?.subcategorySelections)
-        ? (p as any).fields.subcategorySelections.map((entry: any) => norm(String(entry ?? ""))).filter(Boolean)
-        : [];
-      const categoryValues = Array.from(new Set([norm((p as any).category), ...fieldCategorySelections].filter(Boolean)));
-      const subcategoryValues = Array.from(new Set([norm((p as any).subcategory), ...fieldSubcategorySelections].filter(Boolean)));
-      const flexibleValues = publicationFlexibleValues(p);
+      const flexibleValues = publicationCategoryFlexibleValues(p);
       const wantedSubs = subcategoryList.map(norm);
       const wantedCatGroups = groupSelectedCategoryLabels(categoryList);
       if (wantedSubs.length && !wantedSubs.some((wantedSub) => subcategoryValues.includes(wantedSub))) return false;
@@ -596,13 +713,10 @@ export async function GET(req: Request) {
       const wanted = firstOrderedFilter.values;
       let candidateValues: string[] = [];
       if (firstOrderedFilter.key === "category") {
-        const fields = (p as any)?.fields ?? {};
         candidateValues = [
-          norm((p as any).category),
-          norm((p as any).subcategory),
-          ...(Array.isArray(fields.categorySelections) ? fields.categorySelections.map((entry: any) => norm(String(entry ?? ""))) : []),
-          ...(Array.isArray(fields.subcategorySelections) ? fields.subcategorySelections.map((entry: any) => norm(String(entry ?? ""))) : []),
-          ...publicationFlexibleValues(p),
+          ...categoryValues,
+          ...subcategoryValues,
+          ...publicationCategoryFlexibleValues(p),
         ].filter(Boolean);
       } else if (firstOrderedFilter.key === "subcategory") {
         const fields = (p as any)?.fields ?? {};
@@ -631,26 +745,10 @@ export async function GET(req: Request) {
       if (!mapped || !taxonomyTypeList.includes(norm(mapped))) return false;
     }
 
-    if (passportCountry && (p as any).primaryGroupKey !== "prestacion") {
-      const target = norm(passportCountry);
-      const fields = (p as any).fields ?? {};
-      const rawMode = String(fields?.receivingCountriesMode ?? "").toLowerCase();
-      const legacyAll = fields?.receivingCountriesAll;
-      let mode: "all" | "only" | "except" = "all";
-      if (rawMode === "all" || rawMode === "only" || rawMode === "except") {
-        mode = rawMode;
-      } else if (legacyAll === false) {
-        mode = "only";
-      }
-
-      const receivingCountries = Array.isArray(fields?.receivingCountries)
-        ? fields.receivingCountries.map((c: any) => norm(String(c)))
-        : [];
-
-      if (mode === "only" && receivingCountries.length && !receivingCountries.includes(target)) {
-        return false;
-      }
-      if (mode === "except" && receivingCountries.length && receivingCountries.includes(target)) {
+    const isSitemapView = url.searchParams.get("view") === "sitemap";
+    const effectivePassport = passportCountry || intent?.targetPassport || "";
+    if (!isSitemapView && (!isAdmin || Boolean(effectivePassport))) {
+      if (!publicationMatchesPassport(p, effectivePassport)) {
         return false;
       }
     }
@@ -665,10 +763,17 @@ export async function GET(req: Request) {
             .map((d: any) => norm(String(d?.country ?? "")))
             .filter(Boolean)
         : [];
+      const ownCountry = norm((p as any).country);
+      const isGlobalPrestacion =
+        publicationPrimaryGroupKey === "prestacion" &&
+        destinations.filter(Boolean).length === 0 &&
+        travelCountries.length === 0 &&
+        !ownCountry;
       const matchesDestination =
+        isGlobalPrestacion ||
         (destinations.length > 0 && destinations.includes(target)) ||
         (travelCountries.length > 0 && travelCountries.includes(target)) ||
-        norm((p as any).country) === target;
+        ownCountry === target;
       if (!matchesDestination) return false;
     }
     if (
@@ -682,32 +787,28 @@ export async function GET(req: Request) {
         return false;
       }
     }
-    if (city) {
+    if (city && !hasQueryLocation) {
       const targetCity = norm(city);
       const travelCities = Array.isArray((p as any).fields?.travelDestinations)
         ? (p as any).fields.travelDestinations
             .map((d: any) => norm(String(d?.city ?? "")))
             .filter(Boolean)
         : [];
-      const headquarterCities = Array.isArray((p as any).fields?.headquarterLocations)
-        ? (p as any).fields.headquarterLocations
-            .map((d: any) => norm(String(d?.city ?? "")))
-            .filter(Boolean)
-        : [];
       if (
         norm((p as any).city) !== targetCity &&
-        !travelCities.includes(targetCity) &&
-        !headquarterCities.includes(targetCity)
+        !travelCities.includes(targetCity)
       ) {
         return false;
       }
     }
 
-    const selectedOptionIds = new Set((p as any).filterOptions?.map((x: any) => x.filterOptionId) ?? []);
+    const selectedOptionIds = new Set<string>(((p as any).filterOptions?.map((x: any) => String(x.filterOptionId)) ?? []));
+    const strictTaxonomyKeys = new Set(["actividad", "tipos", "modalidad", "idiomas", "prestacion"]);
     for (const key of allDynamicKeys) {
+      if (["category", "subcategory", "categoria", "subcategoria"].includes(key.toLowerCase())) continue;
       const raw = url.searchParams.get(key);
       if (!raw) continue;
-      const wantedValues = splitCsv(raw).map(norm).filter(Boolean);
+      const wantedValues = splitCsvWithKnownValues(raw, knownCategoryLabels).map(norm).filter(Boolean);
       if (!wantedValues.length) continue;
 
       const valueMap = optionIdByGroupValue.get(key);
@@ -734,7 +835,7 @@ export async function GET(req: Request) {
         ok = wantedValues.some((wanted) => publicationValues.includes(wanted));
       }
 
-      if (!ok) {
+      if (!ok && !strictTaxonomyKeys.has(normalizeTaxonomyTypeKey(key))) {
         const flexibleValues = publicationFlexibleValues(p);
         ok = wantedValues.some((wanted) => flexibleValues.includes(wanted));
       }
@@ -742,16 +843,45 @@ export async function GET(req: Request) {
       if (!ok) return false;
     }
 
-    if (q) {
-      const smartScore = calculateSmartSearchScore(p, q, parsedIntent);
-      if (smartScore <= 0) return false;
-      (p as any)._smartScore = smartScore;
+    if (q && !smartQuery) {
+      const hay = [
+        (p as any).title,
+        ...i18nValues((p as any).titleI18n),
+        (p as any).description,
+        ...i18nValues((p as any).descriptionI18n),
+        (p as any).country,
+        (p as any).city,
+        (p as any).category,
+        ...i18nValues((p as any).categoryI18n),
+        (p as any).subcategory,
+        ...i18nValues((p as any).subcategoryI18n),
+        (p as any).publisherName,
+        ...((p as any).fields?.travelDestinations ?? []).flatMap((d: any) => [
+          d?.country,
+          d?.city,
+        ]),
+        ...((p as any).fields?.headquarterLocations ?? []).flatMap((d: any) => [
+          d?.country,
+          d?.city,
+        ]),
+        ...(p as any).filterOptions?.map((fo: any) => fo.filterOption?.label ?? "") ?? [],
+        ...(p as any).filterOptions?.flatMap((fo: any) => i18nValues(fo.filterOption?.labelI18n)) ?? [],
+      ]
+        .filter(Boolean)
+        .join(" ");
+      if (!fuzzyIncludes(hay, q)) return false;
     }
 
     // Price
     const priceNum = parseMoney((p as any).price);
     const mainCurrency = toCurrencyCode((p as any).currency);
-    const targetCurrency = toCurrencyCode(priceCurrency);
+    const explicitCurrency = priceCurrency === "ALL" ? null : toCurrencyCode(priceCurrency);
+    const hasNumericPriceFilter = Boolean(priceMin || priceMax || pricePreset);
+    const targetCurrency =
+      explicitCurrency ??
+      (priceCurrency !== "ALL" && hasNumericPriceFilter && (destinationCountry || country)
+        ? getDefaultCurrencyForCountry(destinationCountry || country)
+        : null);
     const overrides = Array.isArray((p as any).fields?.priceByCurrency)
       ? (p as any).fields.priceByCurrency
       : [];
@@ -760,16 +890,16 @@ export async function GET(req: Request) {
       : null;
     const overrideAmount = parseMoney(String(overrideForTarget?.amount ?? ""));
     const comparablePrice = (() => {
-      if (targetCurrency && Number.isFinite(overrideAmount)) return overrideAmount;
-      if (!targetCurrency) return priceNum;
-      if (!Number.isFinite(priceNum) || !mainCurrency) return priceNum;
-      if (mainCurrency === targetCurrency) return priceNum;
-      return Math.round(convertAmount(priceNum, mainCurrency, targetCurrency));
+      if (targetCurrency && Number.isFinite(overrideAmount) && overrideAmount > 0) return overrideAmount;
+      if (!Number.isFinite(priceNum) || priceNum <= 0 || !mainCurrency) return NaN;
+      if (!targetCurrency || mainCurrency === targetCurrency) return priceNum;
+      return Math.round(convertAmount(priceNum, mainCurrency, targetCurrency) * 100) / 100;
     })();
+    const hasNumericPrice = Number.isFinite(comparablePrice) && comparablePrice > 0;
 
     if (pricePreset) {
       const presets = splitCsv(pricePreset).map(norm);
-      const isNumeric = Number.isFinite(comparablePrice);
+      const isNumeric = hasNumericPrice;
       const presetOk = presets.some((preset) => {
         if (preset === "negotiable") return !isNumeric;
         const match = preset.match(/^(\d+)\s*-\s*(\d+)$/);
@@ -799,25 +929,43 @@ export async function GET(req: Request) {
       if (!presetOk) return false;
     }
 
-    if (priceMin && Number.isFinite(comparablePrice)) {
-      const min = parseMoney(priceMin);
-      if (Number.isFinite(min) && comparablePrice < min) return false;
+    const parsedMin = priceMin ? parseMoney(priceMin) : NaN;
+    const parsedMax = priceMax ? parseMoney(priceMax) : NaN;
+    if (priceMin && Number.isFinite(parsedMin)) {
+      if (!hasNumericPrice || comparablePrice < parsedMin) return false;
     }
-    if (priceMax && Number.isFinite(comparablePrice)) {
-      const max = parseMoney(priceMax);
-      if (Number.isFinite(max) && comparablePrice > max) return false;
+    if (priceMax && Number.isFinite(parsedMax)) {
+      if (!hasNumericPrice || comparablePrice > parsedMax) return false;
     }
     return true;
   });
 
-  const total = filtered.length;
-  if (q && sort === "relevance" && filtered.length > 0) {
-    filtered.sort((a, b) => Number((b as any)._smartScore ?? 0) - Number((a as any)._smartScore ?? 0));
-    await enrichPublicationsWithWebScraping(filtered.slice(0, 6), 5, q, parsedIntent);
-    for (const item of filtered.slice(0, 6)) {
-      (item as any)._smartScore = calculateSmartSearchScore(item, q, parsedIntent, resolvedDestination);
+  if (smartQuery && intent) {
+    const aiBudgetMs = 6500;
+    const rankResult = await withConcurrencyLimit("publications_ai_rank", 4, async () => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        return await Promise.race([
+          rankPublishedOffers(filtered, smartQuery, intent, destinationCountry),
+          new Promise<null>((resolve) => {
+            timer = setTimeout(() => resolve(null), aiBudgetMs);
+          }),
+        ]);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    });
+    if (!rankResult.acquired) {
+      smartSearchStatus = "busy";
+    } else if (rankResult.value === null) {
+      smartSearchStatus = "timeout";
+    } else {
+      const originals = new Map(filtered.map(pub => [pub.id, pub]));
+      filtered = rankResult.value.map(({ pub }) => originals.get(pub.id)!);
     }
   }
+
+  const total = filtered.length;
   if (sort === "priceAsc") {
     filtered.sort((a, b) => {
       const pa = parseMoney((a as any).price);
@@ -834,34 +982,26 @@ export async function GET(req: Request) {
       const vb = Number.isFinite(pb) ? pb : Number.POSITIVE_INFINITY;
       return vb - va;
     });
-  } else if (q) {
-    filtered.sort((a, b) => {
-      const sa = Number((a as any)._smartScore ?? 0);
-      const sb = Number((b as any)._smartScore ?? 0);
-      if (sb !== sa) return sb - sa;
-      const fa = (a as any).featured ? 1 : 0;
-      const fb = (b as any).featured ? 1 : 0;
-      if (fb !== fa) return fb - fa;
-      const da = new Date((a as any).createdAt ?? 0).getTime() || 0;
-      const db = new Date((b as any).createdAt ?? 0).getTime() || 0;
-      return db - da;
-    });
   }
   const totalPages = Math.max(1, Math.ceil(total / perPage));
   const safePage = Math.min(page, totalPages);
   const start = (safePage - 1) * perPage;
-  const items = filtered.slice(start, start + perPage);
+  const rawItems = filtered.slice(start, start + perPage);
 
-  return NextResponse.json({
+  const items = rawItems.map((item) => publicPublication(item));
+
+  const respond = url.searchParams.get("media") === "compact" ? publicationListResponse : NextResponse.json;
+  return respond({
     ok: true,
     page: safePage,
     perPage,
     total,
     totalPages,
-    items,
+    items: url.searchParams.get("view") === "sitemap" ? items.map((item) => ({ id: item.id, title: item.title, primaryGroupKey: item.primaryGroupKey, updatedAt: item.updatedAt, createdAt: item.createdAt })) : items,
   }, {
     headers: {
-      "Cache-Control": "public, max-age=60, s-maxage=180, stale-while-revalidate=300",
+      "Cache-Control": isAdmin ? "private, no-store" : "public, max-age=15, s-maxage=15, stale-while-revalidate=15",
+      ...(smartSearchStatus !== "off" ? { "X-Smart-Search": smartSearchStatus } : {}),
     },
   });
 }

@@ -1,14 +1,21 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/app/lib/prisma";
+import { ensureSameOriginRequest } from "@/app/api/_lib/auth";
 import { requireAdmin } from "@/app/api/_lib/guard";
 
-type Params = { params: { id: string } };
+type Params = { params: Promise<{ id: string }> };
 
 export async function PATCH(req: Request, { params }: Params) {
+  try {
+    await ensureSameOriginRequest();
+  } catch {
+    return NextResponse.json({ ok: false, error: "Origen no autorizado." }, { status: 403 });
+  }
   const { error } = await requireAdmin();
   if (error) return error;
 
-  const body = (await req.json()) as {
+  const { id } = await params;
+  const body = (await req.json().catch(() => ({}))) as {
     label?: string;
     labelI18n?: Record<string, string> | null;
     value?: string;
@@ -17,7 +24,7 @@ export async function PATCH(req: Request, { params }: Params) {
   };
 
   const updated = await prisma.filterOption.update({
-    where: { id: params.id },
+    where: { id },
     data: {
       label: body.label,
       labelI18n: body.labelI18n ?? undefined,
@@ -31,9 +38,15 @@ export async function PATCH(req: Request, { params }: Params) {
 }
 
 export async function DELETE(_req: Request, { params }: Params) {
+  try {
+    await ensureSameOriginRequest();
+  } catch {
+    return NextResponse.json({ ok: false, error: "Origen no autorizado." }, { status: 403 });
+  }
   const { error } = await requireAdmin();
   if (error) return error;
 
-  await prisma.filterOption.delete({ where: { id: params.id } });
+  const { id } = await params;
+  await prisma.filterOption.delete({ where: { id } });
   return NextResponse.json({ ok: true });
 }

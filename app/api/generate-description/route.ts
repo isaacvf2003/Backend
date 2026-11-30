@@ -1,18 +1,139 @@
-// backend/app/api/generate-description/route.ts
+// app/api/generate-description/route.ts
+import { getAdminFromCookie } from "@/app/api/_lib/auth";
+import { authenticateAutomationRequest, extractBearerToken } from "@/app/api/_lib/automationAuth";
+import { rateLimitShared, rateLimitSharedGlobal } from "@/app/api/_lib/security";
 
-function cleanText(value: unknown) {
-  return (value || "").toString().trim();
+const OBVIOUS_BOT_UA =
+  /bot|spider|crawler|curl|wget|python|aiohttp|httpclient|node-fetch|axios|postmanruntime|insomnia/i;
+
+function normalizeOrigin(value: string | null) {
+  if (!value) return "";
+  try {
+    return new URL(value).origin.replace(/\/$/, "");
+  } catch {
+    return "";
+  }
 }
 
-function truncateText(text: string, max = 500) {
-  const clean = cleanText(text).replace(/\s+/g, " ");
-  if (clean.length <= max) return clean;
+function isAllowedBrowserOrigin(req: Request): boolean {
+  const origin = normalizeOrigin(req.headers.get("origin"));
+  const referer = normalizeOrigin(req.headers.get("referer"));
+  const requestOrigin = origin || referer;
+  if (!requestOrigin) return false;
+
+  const host = req.headers.get("x-forwarded-host") || req.headers.get("host") || "";
+  const proto = req.headers.get("x-forwarded-proto") || "https";
+  const sameHostOrigin = host ? `${proto}://${host}`.replace(/\/$/, "") : "";
+
+  const configured = [
+    process.env.FRONTEND_URL,
+    process.env.NEXT_PUBLIC_APP_URL,
+    process.env.NEXT_PUBLIC_SITE_URL,
+    process.env.APP_URL,
+    ...((process.env.API_CORS_ORIGINS || "").split(",")),
+    "https://travelgrin.com",
+    "https://www.travelgrin.com",
+  ]
+    .map((v) => normalizeOrigin(v ?? null))
+    .filter(Boolean);
+
+  const allowedOrigins = new Set([sameHostOrigin, ...configured].filter(Boolean));
+  const isLocalhost = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(requestOrigin);
+  return allowedOrigins.has(requestOrigin) || isLocalhost;
+}
+
+function cleanText(value: unknown, maxLen = 500) {
+  return (value || "").toString().trim().slice(0, maxLen);
+}
+
+function truncateDescription(description: string, max = 500) {
+  const clean = cleanText(description).replace(/\s+/g, " ");
+
+  if (clean.length <= max) {
+    return clean;
+  }
+
   const cutPoint = clean.lastIndexOf(".", max - 3);
-  if (cutPoint > 250) return clean.substring(0, cutPoint + 1);
+  if (cutPoint > 250) {
+    return clean.substring(0, cutPoint + 1);
+  }
+
   return `${clean.substring(0, max - 3)}...`;
 }
 
-function buildTemplateContent({
+function localizedFieldCopy(language: string, fieldTarget: string) {
+  const locale = cleanText(language).toLowerCase();
+  const target = cleanText(fieldTarget).toLowerCase();
+
+  if (locale === "en") {
+    if (target === "included") {
+      return {
+        opening: ({ profile, role, category, destination }: Record<string, string>) =>
+          `We are ${profile} and we work ${role} in ${category}${destination ? ` for travelers heading to ${destination}` : ""}.`,
+        closing:
+          "We explain clearly what is included, how the service works, and what kind of support travelers can expect.",
+      };
+    }
+    return {
+      opening: ({ profile, role, category, destination }: Record<string, string>) =>
+        `We are ${profile || "a provider"} and we work ${role} in ${category}${destination ? ` for travelers heading to ${destination}` : ""}.`,
+      closing:
+        "We provide clear information and responsible guidance to build trust with international travelers.",
+    };
+  }
+
+  if (locale === "pt") {
+    if (target === "included") {
+      return {
+        opening: ({ profile, role, category, destination }: Record<string, string>) =>
+          `Somos ${profile} e atuamos ${role} em ${category}${destination ? ` para viajantes com destino a ${destination}` : ""}.`,
+        closing:
+          "Explicamos com clareza o que esta incluido, como funciona o servico e que tipo de acompanhamento o viajante pode esperar.",
+      };
+    }
+    return {
+      opening: ({ profile, role, category, destination }: Record<string, string>) =>
+        `Somos ${profile || "um oferente"} e atuamos ${role} em ${category}${destination ? ` para viajantes com destino a ${destination}` : ""}.`,
+      closing:
+        "Oferecemos informacoes claras e acompanhamento responsavel para gerar confianca em viajantes internacionais.",
+    };
+  }
+
+  if (locale === "it") {
+    if (target === "included") {
+      return {
+        opening: ({ profile, role, category, destination }: Record<string, string>) =>
+          `Siamo ${profile} e operiamo ${role} in ${category}${destination ? ` per viaggiatori diretti a ${destination}` : ""}.`,
+        closing:
+          "Spieghiamo con chiarezza cosa e incluso, come funziona il servizio e quale supporto puo aspettarsi il viaggiatore.",
+      };
+    }
+    return {
+      opening: ({ profile, role, category, destination }: Record<string, string>) =>
+        `Siamo ${profile || "un offerente"} e operiamo ${role} in ${category}${destination ? ` per viaggiatori diretti a ${destination}` : ""}.`,
+      closing:
+        "Forniamo informazioni chiare e un accompagnamento responsabile per generare fiducia nei viaggiatori internazionali.",
+    };
+  }
+
+  if (target === "included") {
+    return {
+      opening: ({ profile, role, category, destination }: Record<string, string>) =>
+        `Somos ${profile} y actuamos ${role} en ${category}${destination ? ` para viajeros que van a ${destination}` : ""}.`,
+      closing:
+        "Explicamos con claridad que esta incluido, como funciona el servicio y que tipo de acompanamiento puede esperar el viajero.",
+    };
+  }
+
+  return {
+    opening: ({ profile, role, category, destination }: Record<string, string>) =>
+      `Somos ${profile || "un oferente"} y actuamos ${role} en ${category}${destination ? ` para viajeros que van a ${destination}` : ""}.`,
+    closing:
+      "Brindamos informacion clara y acompanamiento responsable para generar confianza en viajeros internacionales.",
+  };
+}
+
+function buildDescription({
   typeProfile,
   selectedCategory,
   actingAs,
@@ -21,6 +142,7 @@ function buildTemplateContent({
   language,
   fieldTarget,
   destinationCountry,
+  baseDescription,
 }: {
   typeProfile?: string;
   selectedCategory?: string;
@@ -33,223 +155,85 @@ function buildTemplateContent({
   baseDescription?: string;
 }) {
   const profile = cleanText(typeProfile) || "oferente";
-  const category = cleanText(selectedCategory) || "servicios para viajeros";
+  const category = cleanText(selectedCategory) || "servicios para viajeros con proposito";
   const role = cleanText(actingAs) || "de forma directa";
   const baseText = cleanText(userMessage);
   const existing = cleanText(currentDescription);
+  const sourceDescription = cleanText(baseDescription);
   const destination = cleanText(destinationCountry);
   const target = cleanText(fieldTarget) || "description";
-  const locale = cleanText(language).toLowerCase();
+  const copy = localizedFieldCopy(cleanText(language), target);
 
-  if (target === "included") {
-    if (locale === "en") {
-      return `✔ Dedicated personalized guidance in ${category}${destination ? ` for travelers to ${destination}` : ""}.\n✔ Full assistance and direct support throughout the process.\n✔ ${baseText || existing || "Clear communication and all necessary preparation materials included."}`;
-    }
-    if (locale === "pt") {
-      return `✔ Acompanhamento personalizado em ${category}${destination ? ` para viajantes com destino a ${destination}` : ""}.\n✔ Suporte direto e assistência em todas as etapas.\n✔ ${baseText || existing || "Comunicação clara e orientações completas para sua estadia."}`;
-    }
-    if (locale === "it") {
-      return `✔ Accompagnamento personalizzato in ${category}${destination ? ` per viaggiatori diretti a ${destination}` : ""}.\n✔ Supporto continuo e assistenza diretta.\n✔ ${baseText || existing || "Comunicazione trasparente e materiale informativo completo."}`;
-    }
-    return `✔ Acompañamiento personalizado en ${category}${destination ? ` para tu estadía o viaje a ${destination}` : ""}.\n✔ Asistencia directa y respuesta a todas tus consultas.\n✔ ${baseText || existing || "Información clara, gestión profesional y soporte continuo en destino."}`;
-  }
+  const opening = copy.opening({ profile, role, category, destination });
+  const seedText = existing || (target === "included" ? sourceDescription : "");
+  const body = seedText ? `${seedText} ${baseText}` : baseText;
+  const closing = copy.closing;
 
-  if (target === "notIncluded") {
-    if (locale === "en") {
-      return `• International flight tickets or personal transportation unless agreed.\n• Government or consular visa fees.\n• Personal expenses not specified in the package.\n• ${baseText || "Any third-party services not explicitly mentioned."}`;
-    }
-    if (locale === "pt") {
-      return `• Passagens aéreas ou traslados não especificados.\n• Taxas consulares ou governamentais.\n• Despesas pessoais fora da proposta.\n• ${baseText || "Serviços de terceiros não inclusos expressamente."}`;
-    }
-    if (locale === "it") {
-      return `• Biglietti aerei o trasferimenti non specificati.\n• Tasse consolari o governative.\n• Spese personali non indicate nella proposta.\n• ${baseText || "Servizi di terzi non inclusi esplicitamente."}`;
-    }
-    return `• Pasajes aéreos o traslados no detallados en la propuesta.\n• Tasas consulares o aranceles gubernamentales.\n• Gastos personales y consumos adicionales.\n• ${baseText || "Servicios de terceros no especificados expresamente."}`;
-  }
-
-  if (target === "title") {
-    if (locale === "en") {
-      return destination
-        ? `${category} in ${destination} | Professional Guidance`
-        : `${category} | Services & Assistance for Travelers`;
-    }
-    if (locale === "pt") {
-      return destination
-        ? `${category} em ${destination} | Acompanhamento Profissional`
-        : `${category} | Serviços e Assessoria para Viajantes`;
-    }
-    if (locale === "it") {
-      return destination
-        ? `${category} a ${destination} | Assistenza Professionale`
-        : `${category} | Servizi e Supporto per Viaggiatori`;
-    }
-    if (destination) {
-      return `${category} en ${destination} | Acompañamiento Profesional`;
-    }
-    return `${category} | Asistencia y Servicios para Viajeros`;
-  }
-
-  // Target: "description"
-  if (locale === "en") {
-    const opening = `We are ${profile} acting ${role} in ${category}${destination ? ` for travelers heading to ${destination}` : ""}.`;
-    const body = existing ? `${existing} ${baseText}` : baseText;
-    const closing = "We provide clear guidance, verified expertise, and dedicated support for international travelers.";
-    return truncateText(`${opening} ${body} ${closing}`);
-  }
-  if (locale === "pt") {
-    const opening = `Somos ${profile} e atuamos ${role} em ${category}${destination ? ` para viajantes com destino a ${destination}` : ""}.`;
-    const body = existing ? `${existing} ${baseText}` : baseText;
-    const closing = "Oferecemos informações claras e acompanhamento responsável para gerar total confiança em viajantes internacionais.";
-    return truncateText(`${opening} ${body} ${closing}`);
-  }
-  if (locale === "it") {
-    const opening = `Siamo ${profile} e operiamo ${role} in ${category}${destination ? ` per viaggiatori diretti a ${destination}` : ""}.`;
-    const body = existing ? `${existing} ${baseText}` : baseText;
-    const closing = "Offriamo informazioni trasparenti e assistenza continua per garantire la massima serenità ai viaggiatori internazionali.";
-    return truncateText(`${opening} ${body} ${closing}`);
-  }
-
-  const opening = `Somos ${profile} y actuamos ${role} en ${category}${destination ? ` para viajeros que van a ${destination}` : ""}.`;
-  const body = existing ? `${existing} ${baseText}` : baseText;
-  const closing = "Brindamos información clara y acompañamiento responsable para generar confianza en viajeros internacionales.";
-  return truncateText(`${opening} ${body} ${closing}`);
+  return truncateDescription(`${opening} ${body} ${closing}`);
 }
 
 export async function POST(request: Request) {
   try {
-    const {
-      typeProfile,
-      selectedCategory,
-      actingAs,
-      userMessage,
-      currentDescription,
-      language,
-      fieldTarget,
-      destinationCountry,
-      baseDescription,
-    } = await request.json();
+    // 1. If a Bearer token is supplied, validate it strictly through automation auth
+    const bearer = extractBearerToken(request);
+    let isAuthorizedAdmin = false;
+    if (bearer) {
+      const automation = await authenticateAutomationRequest(request);
+      if (automation.kind === "error") return automation.response;
+      if (automation.kind === "authorized") isAuthorizedAdmin = true;
+    }
 
-    if (!userMessage && !currentDescription && !baseDescription && !selectedCategory) {
+    // 2. Check admin cookie session
+    if (!isAuthorizedAdmin) {
+      const admin = await getAdminFromCookie(request);
+      if (admin) isAuthorizedAdmin = true;
+    }
+
+    // 3. Public visitors are ONLY allowed from the in-app ModalOferente assistant, with strict origin, header & rate limits
+    if (!isAuthorizedAdmin) {
+      const ua = request.headers.get("user-agent") || "";
+      const assistantContext = (request.headers.get("x-tg-assistant-context") || "").trim().toLowerCase();
+      if (!isAllowedBrowserOrigin(request) || assistantContext !== "modal-oferente" || !ua || OBVIOUS_BOT_UA.test(ua)) {
+        return Response.json(
+          { error: "Unauthorized" },
+          { status: 401 }
+        );
+      }
+
+      const ipLimited = await rateLimitShared(request, "generate_description_public", 6, 5 * 60_000);
+      if (ipLimited) return ipLimited;
+
+      const globalLimited = await rateLimitSharedGlobal("generate_description_global", 120, 60 * 60_000);
+      if (globalLimited) return globalLimited;
+    }
+
+    const body = (await request.json().catch(() => ({}))) as Record<string, unknown>;
+    const typeProfile = cleanText(body.typeProfile, 120);
+    const selectedCategory = cleanText(body.selectedCategory, 160);
+    const actingAs = cleanText(body.actingAs, 80);
+    const userMessage = cleanText(body.userMessage, 1500);
+    const currentDescription = cleanText(body.currentDescription, 1500);
+    const language = cleanText(body.language, 10);
+    const fieldTarget = cleanText(body.fieldTarget, 40);
+    const destinationCountry = cleanText(body.destinationCountry, 100);
+    const baseDescription = cleanText(body.baseDescription, 1500);
+
+    if (!userMessage || userMessage.length < 10) {
       return Response.json(
-        { error: "Service information is required" },
+        { error: "Service information is required (minimum 10 characters)." },
         { status: 400 }
       );
     }
 
-    const geminiKey =
-      process.env.GEMINI_API_KEY ||
-      process.env.GOOGLE_GEMINI_API_KEY ||
-      process.env.NEXT_PUBLIC_GEMINI_API_KEY;
-    const openAiKey = process.env.OPENAI_API_KEY;
-    const target = cleanText(fieldTarget) || "description";
-    const lang = cleanText(language).toLowerCase() || "es";
-    const langName =
-      lang === "en" ? "English" : lang === "pt" ? "Portuguese" : lang === "it" ? "Italian" : "Spanish";
-
-    // 1. PRIMARY: REAL DYNAMIC AI GENERATION
-    if (geminiKey || openAiKey) {
-      const prompt = `You are an expert copywriting AI assistant for Travelgrin (a global marketplace for travel, education, health, and relocation services).
-Task: Generate or improve the content for the field: "${target}".
-Target Language: ${langName} (${lang}) - CRITICAL: YOU MUST WRITE THE ENTIRE RESPONSE EXCLUSIVELY IN ${langName.toUpperCase()}.
-Context:
-- Category: ${selectedCategory || "General"}
-- Provider Type: ${typeProfile || "Professional Provider"}
-- Acting as: ${actingAs || "Direct provider"}
-- Destination Country: ${destinationCountry || "Global"}
-- Existing/Current text: "${currentDescription || ""}"
-- Base summary: "${baseDescription || ""}"
-- User raw input / notes: "${userMessage || ""}"
-
-Requirements based on field target:
-1. If field is "included": Return a well-structured list using '✔ ' bullet points with key benefits, deliverables, and support provided. Keep it concise, high-value, and easy to read (max 450 chars). Do not repeat the same item.
-2. If field is "notIncluded": Return clear, honest exclusions using '• ' bullets to set realistic expectations (e.g. flight tickets, consular fees, personal expenses). Max 350 chars.
-3. If field is "title": Return ONE catchy, professional, high-converting title for the publication (under 80 characters, no quotes).
-4. If field is "description": Return a warm, professional, engaging description for travelers (max 480 chars).
-
-CRITICAL RULES:
-- The output language must be strictly ${langName}.
-- Output ONLY the plain generated text. Do NOT wrap in quotes, markdown code fences, or add conversational prefixes.`;
-
-      try {
-        if (geminiKey) {
-          const controller = new AbortController();
-          const timeoutId = setTimeout(() => controller.abort(), 10000);
-
-          let res = await fetch(
-            `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${geminiKey}`,
-            {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                contents: [{ parts: [{ text: prompt }] }],
-              }),
-              signal: controller.signal,
-            }
-          );
-
-          if (!res.ok) {
-            res = await fetch(
-              `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${geminiKey}`,
-              {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  contents: [{ parts: [{ text: prompt }] }],
-                }),
-                signal: controller.signal,
-              }
-            );
-          }
-
-          clearTimeout(timeoutId);
-          if (res.ok) {
-            const json = await res.json();
-            const text = json?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-            if (text) {
-              return Response.json({
-                description: text,
-                characterCount: text.length,
-                generatedWith: "gemini",
-              });
-            }
-          }
-        }
-
-        if (openAiKey) {
-          const controller = new AbortController();
-          const timeoutId = setTimeout(() => controller.abort(), 10000);
-          const res = await fetch("https://api.openai.com/v1/chat/completions", {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${openAiKey}`,
-            },
-            body: JSON.stringify({
-              model: "gpt-4o-mini",
-              messages: [{ role: "user", content: prompt }],
-            }),
-            signal: controller.signal,
-          });
-          clearTimeout(timeoutId);
-          if (res.ok) {
-            const json = await res.json();
-            const text = json?.choices?.[0]?.message?.content?.trim();
-            if (text) {
-              return Response.json({
-                description: text,
-                characterCount: text.length,
-                generatedWith: "openai",
-              });
-            }
-          }
-        }
-      } catch (err) {
-        console.warn("AI generation failed, falling back to local template:", err);
-      }
+    const requiresTypeProfile = Boolean(fieldTarget && fieldTarget.toLowerCase() !== "description");
+    if (!isAuthorizedAdmin && (!selectedCategory || (requiresTypeProfile && !typeProfile))) {
+      return Response.json(
+        { error: "Complete required form fields before using the assistant." },
+        { status: 400 }
+      );
     }
 
-    // 2. SECONDARY (FALLBACK ONLY): LOCAL TEMPLATES WHEN AI IS UNAVAILABLE
-    const description = buildTemplateContent({
+    const description = buildDescription({
       typeProfile,
       selectedCategory,
       actingAs,
@@ -268,8 +252,9 @@ CRITICAL RULES:
     });
   } catch (error) {
     console.error("Error generating description:", error);
+
     return Response.json(
-      { error: "Could not generate content. Please try again." },
+      { error: "Could not generate the description. Please try again." },
       { status: 500 }
     );
   }

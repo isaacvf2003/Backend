@@ -72,12 +72,12 @@ function periodLabel(period: string | null | undefined, locale: Locale) {
 
 function getFrontendBaseUrl() {
   return String(
-    process.env.FRONTEND_URL ??
-      process.env.NEXT_PUBLIC_SITE_URL ??
-      process.env.NEXT_PUBLIC_APP_URL ??
-      process.env.APP_URL ??
-      (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : "") ??
-      (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "") ??
+    process.env.FRONTEND_URL ||
+      process.env.NEXT_PUBLIC_SITE_URL ||
+      process.env.NEXT_PUBLIC_APP_URL ||
+      process.env.APP_URL ||
+      (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : "") ||
+      (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : "") ||
       "",
   )
     .trim()

@@ -35,10 +35,17 @@ function normalizeEmail(value: string) {
 }
 
 function getPortalSecret() {
-  return process.env.PROVIDER_PORTAL_JWT_SECRET?.trim() || process.env.ADMIN_JWT_SECRET || "travelgrin-provider-portal-2026";
+  const secret = process.env.PROVIDER_PORTAL_JWT_SECRET?.trim() || process.env.ADMIN_JWT_SECRET?.trim();
+  if (!secret) {
+    if (process.env.NODE_ENV === "production") {
+      throw new Error("PROVIDER_PORTAL_JWT_SECRET or ADMIN_JWT_SECRET is required in production environment.");
+    }
+    return "travelgrin-provider-portal-2026";
+  }
+  return secret;
 }
 
-function getPortalCookieOptions() {
+export function getPortalCookieOptions() {
   const sameSite = process.env.PROVIDER_PORTAL_COOKIE_SAME_SITE === "none" ? "none" : "lax";
   const domain = process.env.PROVIDER_PORTAL_COOKIE_DOMAIN?.trim() || process.env.ADMIN_COOKIE_DOMAIN?.trim();
   return {
@@ -140,8 +147,23 @@ function chooseBetterPaymentSnapshot<
 
 function normalizePlanType(value: unknown) {
   const raw = String(value ?? "basic_free").trim().toLowerCase();
-  if (raw === "featured" || raw === "featured_120d") return "featured";
-  if (raw === "monthly" || raw === "featured_monthly") return "monthly";
+  if (
+    raw === "featured" ||
+    raw === "featured_120d" ||
+    raw === "featured_180d" ||
+    raw.includes("featured") ||
+    raw.includes("destacad")
+  ) {
+    return "featured";
+  }
+  if (
+    raw === "monthly" ||
+    raw === "featured_monthly" ||
+    raw.includes("monthly") ||
+    raw.includes("mensual")
+  ) {
+    return "monthly";
+  }
   return "basic_free";
 }
 
@@ -177,7 +199,11 @@ function computeExpiryIso(
 ) {
   const explicit = String(extra.expirationAt ?? extra.featuredExpiresAt ?? "").trim();
   const planType = normalizePlanType(extra.publicationPlan ?? extra.requestedPlan ?? extra.planType);
-  const durationDays = Number(extra.planDurationDays ?? 120);
+  const durationDays = Number(
+    extra.planDurationDays ??
+    (extra.promoMeta as any)?.durationDays ??
+    120
+  );
   const paidAt = String(latestPaidAt ?? "").trim();
   if (paidAt) {
     const paymentBase = new Date(paidAt);
@@ -313,7 +339,7 @@ export async function createProviderPortalMagicLink(email: string) {
 export async function createProviderPortalResumeMagicLink(input: {
   email: string;
   submissionId: string;
-  expiresIn?: string | number;
+  expiresIn?: jwt.SignOptions["expiresIn"];
 }) {
   const magicLink = await createProviderPortalMagicLink(input.email);
   if (!magicLink.link) return magicLink;
@@ -333,7 +359,7 @@ export async function createProviderPortalResumeMagicLink(input: {
 export function createProviderPortalResumeToken(input: {
   email: string;
   submissionId: string;
-  expiresIn?: string | number;
+  expiresIn?: jwt.SignOptions["expiresIn"];
 }) {
   const normalizedEmail = normalizeEmail(input.email);
   const submissionId = String(input.submissionId ?? "").trim();

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/app/lib/prisma";
 
 type MetricType = "view" | "lead" | "favorite" | "share";
@@ -62,7 +63,7 @@ export async function POST(req: Request) {
         fields: {
           ...fields,
           analytics,
-        } as Record<string, unknown>,
+        } as Prisma.InputJsonValue,
       },
     });
 

@@ -1,3 +1,4 @@
+import { requireAdmin } from "@/app/api/_lib/guard";
 import { NextResponse } from "next/server";
 import { getDashboardHistoryPayload, recordPassportSelection } from "@/app/api/_lib/dashboardHistory";
 import { z } from "zod";
@@ -8,6 +9,8 @@ const PassportSelectionSchema = z.object({
 });
 
 export async function GET() {
+  const { error } = await requireAdmin();
+  if (error) return error;
   try {
     const payload = await getDashboardHistoryPayload();
     return NextResponse.json({ ok: true, items: payload.passportSelections });

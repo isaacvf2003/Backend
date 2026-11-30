@@ -25,8 +25,23 @@ function normalizeEmail(value: unknown) {
 
 function normalizePlanType(value: unknown) {
   const raw = String(value ?? "").trim().toLowerCase();
-  if (raw === "featured" || raw === "featured_120d") return "featured";
-  if (raw === "monthly" || raw === "featured_monthly") return "monthly";
+  if (
+    raw === "featured" ||
+    raw === "featured_120d" ||
+    raw === "featured_180d" ||
+    raw.includes("featured") ||
+    raw.includes("destacad")
+  ) {
+    return "featured";
+  }
+  if (
+    raw === "monthly" ||
+    raw === "featured_monthly" ||
+    raw.includes("monthly") ||
+    raw.includes("mensual")
+  ) {
+    return "monthly";
+  }
   return "basic_free";
 }
 

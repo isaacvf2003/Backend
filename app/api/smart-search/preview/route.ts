@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/app/lib/prisma";
-import { rateLimit } from "@/app/api/_lib/security";
+import { rateLimitShared, rateLimitSharedGlobal, withConcurrencyLimit } from "@/app/api/_lib/security";
 import { runLiveSmartSearchPreview } from "@/app/lib/aiSmartSearch";
+import { publicationMatchesPassport } from "@/app/lib/passportFilter";
 import { sanitizeSuggestionText } from "@/app/lib/smartSearchScraping";
 
 export const dynamic = "force-dynamic";
@@ -41,14 +42,17 @@ async function loadActivePublicationsForPreview() {
 }
 
 export async function POST(req: Request) {
-  const limited = rateLimit(req, "smart-search-preview", 45, 60_000);
+  const limited = await rateLimitShared(req, "smart-search-preview", 25, 60_000);
   if (limited) return limited;
+  const globalLimited = await rateLimitSharedGlobal("smart-search-preview-global", 180, 60_000);
+  if (globalLimited) return globalLimited;
 
   try {
     const body = await req.json().catch(() => ({}));
     const q = sanitizeSuggestionText(body?.q ?? body?.query ?? "", 450);
     const locale = sanitizeSuggestionText(body?.locale ?? "es", 5).toLowerCase();
     const destinationCountry = sanitizeSuggestionText(body?.destinationCountry ?? "", 60);
+    const passportCountry = sanitizeSuggestionText(body?.passportCountry ?? body?.country ?? "", 60);
     const limitRaw = Number(body?.limit ?? 5);
     const limit = Number.isFinite(limitRaw) ? Math.min(Math.max(Math.trunc(limitRaw), 1), 8) : 5;
 
@@ -56,12 +60,23 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true, wantsAddressOrHq: false, userGoalSummary: "", items: [] });
     }
 
-    const publications = await loadActivePublicationsForPreview();
-    const result = await runLiveSmartSearchPreview(publications, q, {
-      locale,
-      destinationCountry,
-      limit,
-    });
+    const allPublications = await loadActivePublicationsForPreview();
+    const publications = allPublications.filter((pub) => publicationMatchesPassport(pub, passportCountry));
+    const locked = await withConcurrencyLimit("smart-search-preview-ai", 6, () =>
+      runLiveSmartSearchPreview(publications, q, {
+        locale,
+        destinationCountry,
+        passportCountry,
+        limit,
+      }),
+    );
+    if (!locked.acquired) {
+      return NextResponse.json(
+        { ok: false, wantsAddressOrHq: false, items: [], error: "Buscador ocupado, probá nuevamente en unos segundos." },
+        { status: 429, headers: { "Retry-After": "3" } },
+      );
+    }
+    const result = locked.value;
 
     return NextResponse.json(
       {

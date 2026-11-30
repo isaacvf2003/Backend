@@ -11,6 +11,7 @@ import {
 } from "@/app/api/_lib/auth";
 import { consumeActiveAdminCodes, createAdminCode } from "@/app/api/_lib/adminCodes";
 import { sendAdminPasswordResetCode } from "@/app/api/_lib/adminMail";
+import { rateLimitShared } from "@/app/api/_lib/security";
 
 const BodySchema = z.object({
   email: z.string().email(),
@@ -18,6 +19,9 @@ const BodySchema = z.object({
 
 export async function POST(req: Request) {
   try {
+    const limited = await rateLimitShared(req, "admin_request_reset", 4, 60_000);
+    if (limited) return limited;
+
     await ensureSameOriginRequest();
     const { email } = BodySchema.parse(await req.json());
     const normalizedEmail = email.trim().toLowerCase();

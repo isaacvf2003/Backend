@@ -13,6 +13,15 @@ function parseRange(value: string) {
 
 export const dynamic = "force-dynamic";
 
+function fixSpanishAccentDisplay(label: string) {
+  const trimmed = String(label ?? "").trim();
+  const lower = trimmed.toLowerCase();
+  if (lower === "que incluye") return "Qué incluye";
+  if (lower === "basica") return "Básica";
+  if (lower === "ingles") return "Inglés";
+  return label;
+}
+
 export async function GET() {
   await ensurePriceBlock();
   const groups = await prisma.filterGroup.findMany({
@@ -28,7 +37,32 @@ export async function GET() {
   const normalized = groups.map((g) => {
     const meta = (typeof g.labelI18n === "object" && g.labelI18n !== null ? g.labelI18n : {}) as Record<string, unknown>;
     const visibleInCard = meta.__visibleInCard === "true" || meta.__visibleInCard === true;
-    const baseGroup = { ...g, visibleInCard };
+    const fixedOptions = (g.options ?? []).map((opt) => ({
+      ...opt,
+      label: fixSpanishAccentDisplay(opt.label),
+      ...(opt.labelI18n && typeof opt.labelI18n === "object" && typeof (opt.labelI18n as Record<string, unknown>).es === "string"
+        ? {
+            labelI18n: {
+              ...(opt.labelI18n as Record<string, unknown>),
+              es: fixSpanishAccentDisplay(String((opt.labelI18n as Record<string, unknown>).es)),
+            },
+          }
+        : {}),
+    }));
+    const baseGroup = {
+      ...g,
+      label: fixSpanishAccentDisplay(g.label),
+      ...(g.labelI18n && typeof g.labelI18n === "object" && typeof (g.labelI18n as Record<string, unknown>).es === "string"
+        ? {
+            labelI18n: {
+              ...(g.labelI18n as Record<string, unknown>),
+              es: fixSpanishAccentDisplay(String((g.labelI18n as Record<string, unknown>).es)),
+            },
+          }
+        : {}),
+      options: fixedOptions,
+      visibleInCard,
+    };
     if (g.key !== "price") return baseGroup;
 
     const mandatoryPresets = [
@@ -69,7 +103,7 @@ export async function GET() {
 
   return NextResponse.json(responseData, {
     headers: {
-      "Cache-Control": "public, max-age=120, s-maxage=300, stale-while-revalidate=600",
+      "Cache-Control": "no-store, must-revalidate",
     },
   });
 }

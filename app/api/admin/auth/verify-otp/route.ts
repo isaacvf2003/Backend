@@ -3,6 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/app/lib/prisma";
 import { ensureSameOriginRequest, hashResetCode, isAllowedAdminEmail, setAdminCookie, verifyAdminLoginOtpToken } from "@/app/api/_lib/auth";
 import { consumeActiveAdminCodes, consumeAdminCode, findValidAdminCode } from "@/app/api/_lib/adminCodes";
+import { rateLimitShared } from "@/app/api/_lib/security";
 
 const BodySchema = z.object({
   otpToken: z.string().min(20),
@@ -11,6 +12,9 @@ const BodySchema = z.object({
 
 export async function POST(req: Request) {
   try {
+    const limited = await rateLimitShared(req, "admin_verify_otp", 8, 60_000);
+    if (limited) return limited;
+
     await ensureSameOriginRequest();
     const { otpToken, code } = BodySchema.parse(await req.json());
     const payload = verifyAdminLoginOtpToken(otpToken);

@@ -10,7 +10,7 @@ const VALID_CATEGORIES = [
   'Deporte y entrenamiento',
 ];
 
-function includesRiskyClaims(text) {
+function includesRiskyClaims(text: string) {
   if (!text) return false;
 
   const riskyPatterns = [
@@ -26,7 +26,19 @@ function includesRiskyClaims(text) {
   return riskyPatterns.some((pattern) => pattern.test(text));
 }
 
-function evaluateQualification({ selectedCategory, contanos, website, destinationCountry, country }) {
+function evaluateQualification({
+  selectedCategory,
+  contanos,
+  website,
+  destinationCountry,
+  country,
+}: {
+  selectedCategory?: string;
+  contanos?: string;
+  website?: string;
+  destinationCountry?: string;
+  country?: string;
+}) {
   const text = `${selectedCategory || ''} ${contanos || ''}`.trim();
   const hasDescription = !!contanos && contanos.trim().length >= 50;
   const hasWebsite = !!website;
@@ -69,7 +81,7 @@ function evaluateQualification({ selectedCategory, contanos, website, destinatio
   };
 }
 
-export async function POST(request) {
+export async function POST(request: Request) {
   try {
     const {
       typeProfile,

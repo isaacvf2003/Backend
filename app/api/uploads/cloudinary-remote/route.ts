@@ -1,3 +1,4 @@
+import { validateSafeExternalUrl } from "@/app/lib/smartSearchScraping";
 import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { ensureSameOriginRequest } from "@/app/api/_lib/auth";
@@ -23,7 +24,7 @@ function corsHeaders(req: Request) {
     "Access-Control-Allow-Origin": allowOrigin,
     "Access-Control-Allow-Credentials": "true",
     "Access-Control-Allow-Methods": "POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization",
     "Vary": "Origin",
   };
 }
@@ -61,9 +62,11 @@ function applyCloudinaryWebpTransform(url: string) {
 }
 
 export async function POST(req: Request) {
-  await ensureSameOriginRequest();
-  const { error } = await requireAdmin();
-  if (error) return error;
+  const guard = await requireAdmin(req);
+  if (guard.error) return guard.error;
+  if (!guard.isAutomation) {
+    await ensureSameOriginRequest();
+  }
 
   const cloudName = process.env.CLOUDINARY_CLOUD_NAME?.trim();
   const apiKey = process.env.CLOUDINARY_API_KEY?.trim();
@@ -82,7 +85,10 @@ export async function POST(req: Request) {
     return json(req, { ok: false, error: "La URL de imagen debe empezar con http:// o https://." }, { status: 400 });
   }
 
-  const head = await fetch(imageUrl, { method: "HEAD" }).catch(() => null);
+  const safeUrl = await validateSafeExternalUrl(imageUrl);
+  if (!safeUrl) return json(req, { ok: false, error: "URL remota no permitida." }, { status: 400 });
+  const head = await fetch(safeUrl, { method: "HEAD", redirect: "error", signal: AbortSignal.timeout(5000) }).catch(() => null);
+  if (!head?.ok) return json(req, { ok: false, error: "No se pudo verificar la imagen remota. Usá la URL directa de la imagen." }, { status: 400 });
   const contentLength = Number(head?.headers.get("content-length") ?? 0);
   const contentType = String(head?.headers.get("content-type") ?? "").toLowerCase();
   if (contentLength > MAX_REMOTE_IMAGE_BYTES) {

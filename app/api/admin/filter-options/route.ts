@@ -1,9 +1,19 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/app/lib/prisma";
 import { isPriceGroupId } from "@/app/lib/ensurePriceBlock";
+import { ensureSameOriginRequest } from "@/app/api/_lib/auth";
+import { requireAdmin } from "@/app/api/_lib/guard";
 
 export async function POST(req: Request) {
   try {
+    try {
+      await ensureSameOriginRequest();
+    } catch {
+      return NextResponse.json({ ok: false, error: "Origen no autorizado." }, { status: 403 });
+    }
+    const { error } = await requireAdmin();
+    if (error) return error;
+
     const body = await req.json().catch(() => ({} as Record<string, unknown>));
     const groupId = String(body.groupId ?? "").trim();
     const labelI18n = (body.labelI18n ?? null) as Record<string, string> | null;
@@ -46,6 +56,14 @@ export async function POST(req: Request) {
 }
 
 export async function DELETE(req: Request) {
+  try {
+    await ensureSameOriginRequest();
+  } catch {
+    return NextResponse.json({ ok: false, error: "Origen no autorizado." }, { status: 403 });
+  }
+  const { error } = await requireAdmin();
+  if (error) return error;
+
   const url = new URL(req.url);
   const id = url.searchParams.get("id");
   if (!id) return NextResponse.json({ ok: false, error: "Missing id" }, { status: 400 });

@@ -1,3 +1,4 @@
+import { requireAdmin } from "@/app/api/_lib/guard";
 import { NextResponse } from "next/server";
 import { prisma } from "@/app/lib/prisma";
 import { z } from "zod";
@@ -16,6 +17,8 @@ const ReportSchema = z.object({
 });
 
 export async function GET() {
+  const { error } = await requireAdmin();
+  if (error) return error;
   try {
     const items = await prisma.report.findMany({ orderBy: { createdAt: "desc" }, take: 500 });
     return NextResponse.json({ ok: true, items });

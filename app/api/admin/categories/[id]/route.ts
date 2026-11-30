@@ -92,7 +92,8 @@ async function resolveInheritedTaxonomyType(parentId: string | null, blockId: st
   return blockType || "categoria";
 }
 
-export async function PATCH(req: Request, { params }: { params: { id: string } }) {
+export async function PATCH(req: Request, ctx: { params: Promise<{ id: string }> }) {
+  const params = await ctx.params;
   await ensureSameOriginRequest();
   const { error } = await requireAdmin();
   if (error) return error;
@@ -126,7 +127,13 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
 
   const existingCategory = await prisma.category.findUnique({
     where: { id: params.id },
-    select: { descriptionI18n: true, isPrimaryCategory: true },
+    select: {
+      description: true,
+      descriptionI18n: true,
+      blockId: true,
+      parentId: true,
+      isPrimaryCategory: true,
+    },
   });
   if (!existingCategory) {
     return NextResponse.json({ ok: false, error: "Categoría no encontrada" }, { status: 404 });
@@ -172,6 +179,69 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
       isPrimaryCategory,
     },
   });
+
+  // Keep the linked FilterOption in sync so editing a category/subcategory updates it in place
+  // instead of leaving an orphaned option with the old label.
+  const targetBlockId = existingCategory.blockId ?? resolvedBlockId;
+  const nextLabel = String(body.description ?? existingCategory.description ?? "").trim();
+  if (targetBlockId && nextLabel) {
+    const normLabel = (value: unknown) =>
+      String(value ?? "")
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/\p{Diacritic}/gu, "")
+        .trim();
+
+    const oldParentCategory = existingCategory.parentId
+      ? await prisma.category.findUnique({
+          where: { id: existingCategory.parentId },
+          select: { description: true },
+        })
+      : null;
+
+    const groupOptions = await prisma.filterOption.findMany({
+      where: { groupId: targetBlockId },
+      select: { id: true, label: true, parentId: true },
+    });
+
+    const expectedParentOptionId = oldParentCategory
+      ? groupOptions.find(
+          (opt) => normLabel(opt.label) === normLabel(oldParentCategory.description) && !opt.parentId
+        )?.id ?? null
+      : null;
+
+    const oldNorm = normLabel(existingCategory.description);
+    const matchingOption =
+      groupOptions.find(
+        (opt) =>
+          normLabel(opt.label) === oldNorm &&
+          (opt.parentId ?? null) === expectedParentOptionId
+      ) ??
+      groupOptions.find((opt) => normLabel(opt.label) === oldNorm);
+
+    if (matchingOption) {
+      const rawI18n =
+        body.descriptionI18n ??
+        ((existingCategory.descriptionI18n as Record<string, string> | null | undefined) ?? null);
+      const cleanLabelI18n: Record<string, string> = {};
+      if (rawI18n && typeof rawI18n === "object") {
+        for (const [k, v] of Object.entries(rawI18n)) {
+          if (!k.startsWith("__") && typeof v === "string") {
+            cleanLabelI18n[k] = v;
+          }
+        }
+      }
+      cleanLabelI18n.es = nextLabel;
+
+      await prisma.filterOption.update({
+        where: { id: matchingOption.id },
+        data: {
+          label: nextLabel,
+          labelI18n: cleanLabelI18n,
+        },
+      });
+    }
+  }
   if (orderValue !== null && await categoryOrderColumnExists()) {
     await prisma.$executeRaw`UPDATE "categories" SET "order" = ${orderValue} WHERE "id" = ${params.id}`;
     (updated as any).order = orderValue;
@@ -180,7 +250,8 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
   return NextResponse.json({ ok: true, item: updated });
 }
 
-export async function DELETE(_: Request, { params }: { params: { id: string } }) {
+export async function DELETE(_: Request, ctx: { params: Promise<{ id: string }> }) {
+  const params = await ctx.params;
   await ensureSameOriginRequest();
   const { error } = await requireAdmin();
   if (error) return error;
@@ -213,14 +284,20 @@ export async function DELETE(_: Request, { params }: { params: { id: string } })
     const current = queue.shift()!;
     if (toDeleteIds.has(current.id)) continue;
     toDeleteIds.add(current.id);
-    const normalizedTaxonomyType = normalizeTaxonomyType(current.taxonomyType || "");
-    if (current.blockId && normalizedTaxonomyType !== "categoria") {
+    if (current.blockId) {
       const bucket = categoryIdsByBlock.get(current.blockId) ?? new Set<string>();
       bucket.add(current.id);
       categoryIdsByBlock.set(current.blockId, bucket);
     }
     (childrenByParent.get(current.id) ?? []).forEach((child) => queue.push(child));
   }
+
+  const normLabel = (value: unknown) =>
+    String(value ?? "")
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/\p{Diacritic}/gu, "")
+      .trim();
 
   await prisma.$transaction(async (tx) => {
     for (const [blockId, categoryIds] of categoryIdsByBlock.entries()) {
@@ -229,10 +306,13 @@ export async function DELETE(_: Request, { params }: { params: { id: string } })
         select: { id: true, label: true, parentId: true },
       });
       const byLabel = new Map<string, string[]>();
-      options.forEach((option) => byLabel.set(option.label, [...(byLabel.get(option.label) ?? []), option.id]));
+      options.forEach((option) => {
+        const key = normLabel(option.label);
+        byLabel.set(key, [...(byLabel.get(key) ?? []), option.id]);
+      });
       const categoryDescriptions = categories
         .filter((category) => categoryIds.has(category.id))
-        .map((category) => category.description);
+        .map((category) => normLabel(category.description));
       const seedIds = categoryDescriptions.flatMap((description) => byLabel.get(description) ?? []);
       const toDeleteOptionIds = new Set(seedIds);
       let changed = true;

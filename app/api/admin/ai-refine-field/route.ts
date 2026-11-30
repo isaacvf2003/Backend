@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireAdmin } from "@/app/api/_lib/guard";
 
 import {
   enforceFaqCountAndFilter,
@@ -65,14 +66,14 @@ let cachedRefineModel: string | null = null;
 
 async function callGemini(prompt: string, apiKey: string, temperature = 0.92): Promise<string> {
   const candidateModels = [
-    "gemini-2.5-flash",
-    "gemini-2.5-flash-lite",
     "gemini-2.0-flash",
     "gemini-2.0-flash-lite",
+    "gemini-1.5-flash",
+    "gemini-1.5-flash-8b",
   ];
   let lastError: any = null;
   const startTime = Date.now();
-  const MAX_TOTAL_GEMINI_MS = 8500; // Stay strictly below Vercel's 10s serverless timeout
+  const MAX_TOTAL_GEMINI_MS = 28000;
 
   const tryModel = async (model: string): Promise<string | null> => {
     if (Date.now() - startTime > MAX_TOTAL_GEMINI_MS) {
@@ -88,7 +89,7 @@ async function callGemini(prompt: string, apiKey: string, temperature = 0.92): P
     };
 
     try {
-      const remainingMs = Math.max(2500, Math.min(5500, MAX_TOTAL_GEMINI_MS - (Date.now() - startTime)));
+      const remainingMs = Math.max(4000, Math.min(16000, MAX_TOTAL_GEMINI_MS - (Date.now() - startTime)));
       let res = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
         {
@@ -203,7 +204,7 @@ async function callGemini(prompt: string, apiKey: string, temperature = 0.92): P
 }
 
 async function callOpenAI(prompt: string, apiKey: string, temperature = 0.92): Promise<string> {
-  const models = ["gpt-4o-mini", "gpt-4o", "gpt-4-turbo"];
+  const models = ["gpt-4o-mini", "gpt-4o"];
   let lastError: any = null;
 
   for (const model of models) {
@@ -234,6 +235,10 @@ async function callOpenAI(prompt: string, apiKey: string, temperature = 0.92): P
         return content.replace(/```json\s*|```/gi, "").trim();
       } else {
         const errText = await res.text();
+        if (/insufficient_quota|credit_balance_exhausted/i.test(errText)) {
+          lastError = new Error("OPENAI_INSUFFICIENT_QUOTA: La cuenta de OpenAI no tiene créditos disponibles.");
+          break;
+        }
         lastError = new Error(`OpenAI (${model}): ${errText}`);
       }
     } catch (e: any) {
@@ -245,6 +250,9 @@ async function callOpenAI(prompt: string, apiKey: string, temperature = 0.92): P
 
 export async function POST(req: Request) {
   try {
+    const { error: authError } = await requireAdmin(req);
+    if (authError) return authError;
+
     const body: RefineFieldRequest = await req.json();
     const {
       fieldType,
@@ -274,8 +282,16 @@ export async function POST(req: Request) {
     }
 
     const customKey = String(apiKey || "").trim();
+    const isValidGeminiKey = /^AIza[0-9A-Za-z_-]{20,}$/.test(customKey);
+    const isValidOpenAiKey = /^sk-(?:proj-)?[0-9A-Za-z_-]{20,}$/.test(customKey);
+    if (customKey && !isValidGeminiKey && !isValidOpenAiKey) {
+      return NextResponse.json(
+        { success: false, error: "La clave API personalizada no tiene un formato válido (AIza... o sk-...)." },
+        { status: 400 }
+      );
+    }
     const geminiKey =
-      (customKey && (customKey.startsWith("AIza") || !customKey.startsWith("sk-")) ? customKey : "") ||
+      (isValidGeminiKey ? customKey : "") ||
       process.env.GEMINI_API_KEY ||
       process.env.GEMINI_KEY ||
       process.env.GOOGLE_API_KEY ||
@@ -284,7 +300,7 @@ export async function POST(req: Request) {
       "";
 
     const openaiKey =
-      (customKey && customKey.startsWith("sk-") ? customKey : "") ||
+      (isValidOpenAiKey ? customKey : "") ||
       process.env.OPENAI_API_KEY ||
       process.env.OPENAI_KEY ||
       process.env.NEXT_PUBLIC_OPENAI_API_KEY ||
@@ -301,20 +317,42 @@ export async function POST(req: Request) {
       let rawJson = "";
       if (effectiveProvider === "openai" && openaiKey) {
         try {
-          rawJson = await callOpenAI(promptStr, openaiKey, 0.92);
-        } catch (e) {
-          if (geminiKey) rawJson = await callGemini(promptStr, geminiKey, 0.92);
-          else throw e;
+          rawJson = await callOpenAI(promptStr, openaiKey, 0.85);
+        } catch (e: any) {
+          if (geminiKey) {
+            rawJson = await callGemini(promptStr, geminiKey, 0.85);
+          } else if (/OPENAI_INSUFFICIENT_QUOTA|insufficient_quota|credit_balance_exhausted/i.test(String(e?.message || ""))) {
+            throw new Error("La clave de OpenAI configurada no tiene créditos disponibles (insufficient_quota). Seleccioná 'Automático / Google Gemini' o recargá saldo en OpenAI.");
+          } else {
+            throw e;
+          }
         }
       } else if (geminiKey) {
         try {
-          rawJson = await callGemini(promptStr, geminiKey, 0.92);
-        } catch (e) {
-          if (openaiKey) rawJson = await callOpenAI(promptStr, openaiKey, 0.92);
-          else throw e;
+          rawJson = await callGemini(promptStr, geminiKey, 0.85);
+        } catch (geminiErr: any) {
+          if (openaiKey) {
+            try {
+              rawJson = await callOpenAI(promptStr, openaiKey, 0.85);
+            } catch (openAiErr: any) {
+              if (/OPENAI_INSUFFICIENT_QUOTA|insufficient_quota|credit_balance_exhausted/i.test(String(openAiErr?.message || ""))) {
+                throw geminiErr;
+              }
+              throw openAiErr;
+            }
+          } else {
+            throw geminiErr;
+          }
         }
       } else if (openaiKey) {
-        rawJson = await callOpenAI(promptStr, openaiKey, 0.92);
+        try {
+          rawJson = await callOpenAI(promptStr, openaiKey, 0.85);
+        } catch (e: any) {
+          if (/OPENAI_INSUFFICIENT_QUOTA|insufficient_quota|credit_balance_exhausted/i.test(String(e?.message || ""))) {
+            throw new Error("La clave de OpenAI configurada no tiene créditos disponibles (insufficient_quota). Ingresá una clave de Google Gemini o recargá saldo en OpenAI.");
+          }
+          throw e;
+        }
       } else {
         throw new Error("No hay una API Key configurada para IA. Por favor ingresá tu clave de Gemini u OpenAI.");
       }
@@ -485,26 +523,19 @@ Devuelve ÚNICAMENTE un objeto JSON rápido con:
     // 2. DESCRIPCIÓN PRINCIPAL
     if (fieldType === "description") {
       const aiPrompt = autoTranslate
-        ? `Eres el redactor jefe de Travelgrin.
-Tu objetivo es redactar o mejorar la descripción principal de la publicación CUMPLIENDO RIGUROSAMENTE CON LA INSTRUCCIÓN DEL ADMINISTRADOR y basándote en la información real de la entidad.
-INSTRUCCIÓN DEL ADMINISTRADOR (MÁXIMA PRIORIDAD): "${prompt}"
+        ? `${prompt}
 ${variationDirective}
-DESCRIPCIÓN ACTUAL PREVIA A REEMPLAZAR: "${currentText}"
-DATOS DE LA ENTIDAD:
-${contextFacts}
 
-REGLAS DE MÁXIMA PRIORIDAD:
-1. AUTORIDAD EDITORIAL SUPREMA: Cumple fielmente y al pie de la letra la instrucción del administrador:
-   - Si pide una cantidad exacta de párrafos (ej: "2 párrafos", "5 párrafos"), REDACTA EXACTAMENTE ESA CANTIDAD DE PÁRRAFOS en HTML <p>...</p>.
-   - Si pide subtítulos o títulos con su explicación o pide colores (ej: "con los títulos en letras azules y su explicación", "letras amarillo", etc.), aplica el estilo inline exacto pedido: azul (#0066cc), rojo (#dc2626), amarillo (#ca8a04). Cada párrafo debe comenzar con <p><strong style="color: ...">Título del Párrafo:</strong> Explicación detallada...</p>. Si no pide colores pero pide subtítulos, usa <p><strong>Subtítulo:</strong> Explicación...</p>.
-   - REGLA ESTRICTA DE LÍMITE DE PALABRAS EN CADA PÁRRAFO: Si el administrador solicita un límite de palabras en cada párrafo (ej: "máximo 50 palabras en cada párrafo", "un límite de 50 palabras", "hasta 50 palabras"): CUMPLE ESTRICTAMENTE Y NO SUPERES esa cantidad en ningún párrafo. Además, DESARROLLA Y EXPLAYA el contenido con riqueza informativa y persuasión para acercarte a la extensión solicitada (entre 38 y 50 palabras por párrafo; NO escribas párrafos pobres o telegráficos de solo 15-20 palabras). Cuenta las palabras con exactitud antes de emitir la respuesta.
-   - Si pide emojis o iconos, inclúyelos con total naturalidad en los subtítulos o texto según lo solicitado.
-   - Si pide tono comercial, persuasivo o de conversión, aplícalo con fluidez.
-2. CERO PLANTILLAS RÍGIDAS: Prohibido usar plantillas fijas o hablar de clínicas/salud si la entidad es de otro rubro (ej: educación, hotelería, etc.). Redacción personalizada y basada estrictamente en la entidad real.
-3. Formato HTML limpio: Estructura en párrafos <p>...</p>.
+=== DATOS REALES EXTRAÍDOS DEL SITIO WEB ===
+${contextFacts}
+${currentText ? `\nDESCRIPCIÓN ANTERIOR (NO REPETIR TEXTUALMENTE):\n"${currentText.replace(/<[^>]+>/g, " ").slice(0, 600)}"\n` : ""}
+
+REGLAS TÉCNICAS:
+1. EL PROMPT DE ARRIBA ES EL ÚNICO PROMPT DE REDACCIÓN Y FORMATO: Sigue al 100% la estructura, subtítulos, secciones, bloques, párrafos, extensión, negritas (<strong style="color: #000000; font-weight: 700;">...</strong>) y estilo pedidos en ese prompt, sin agregar subtítulos fijos ni estructuras predeterminadas del sistema.
+2. Usa HTML limpio (<p>, <strong>, <br/>, <ul>, <li>) basado únicamente en los datos reales de la entidad.
 Devuelve ÚNICAMENTE un objeto JSON con:
 {
-  "description": "<p>Primer párrafo...</p><p>Segundo párrafo...</p>",
+  "description": "<p>...</p>",
   "descriptionI18n": {
     "es": "<p>Contenido en español...</p>",
     "en": "<p>Content in English...</p>",
@@ -512,26 +543,19 @@ Devuelve ÚNICAMENTE un objeto JSON con:
     "it": "<p>Contenuto in italiano...</p>"
   }
 }`
-        : `Eres el redactor jefe de Travelgrin.
-Tu objetivo es redactar o mejorar la descripción principal de la publicación CUMPLIENDO RIGUROSAMENTE CON LA INSTRUCCIÓN DEL ADMINISTRADOR en idioma ${sourceLang} y basándote en la información real de la entidad.
-INSTRUCCIÓN DEL ADMINISTRADOR (MÁXIMA PRIORIDAD): "${prompt}"
+        : `${prompt}
 ${variationDirective}
-DESCRIPCIÓN ACTUAL PREVIA A REEMPLAZAR: "${currentText}"
-DATOS DE LA ENTIDAD:
-${contextFacts}
 
-REGLAS DE MÁXIMA PRIORIDAD:
-1. AUTORIDAD EDITORIAL SUPREMA: Cumple fielmente y al pie de la letra la instrucción del administrador:
-   - Si pide una cantidad exacta de párrafos (ej: "2 párrafos", "5 párrafos"), REDACTA EXACTAMENTE ESA CANTIDAD DE PÁRRAFOS en HTML <p>...</p>.
-   - Si pide subtítulos o títulos con su explicación o pide colores (ej: "con los títulos en letras azules y su explicación", "letras amarillo", etc.), aplica el estilo inline exacto pedido: azul (#0066cc), rojo (#dc2626), amarillo (#ca8a04). Cada párrafo debe comenzar con <p><strong style="color: ...">Título del Párrafo:</strong> Explicación persuasiva y detallada con excelente SEO...</p>. Si no pide colores pero pide subtítulos, usa <p><strong>Subtítulo:</strong> Explicación...</p>.
-   - REGLA ESTRICTA DE LÍMITE DE PALABRAS EN CADA PÁRRAFO: Si el administrador solicita un límite de palabras en cada párrafo (ej: "máximo 50 palabras en cada párrafo", "un límite de 50 palabras", "hasta 50 palabras"): CUMPLE ESTRICTAMENTE Y NO SUPERES esa cantidad en ningún párrafo. Además, DESARROLLA Y EXPLAYA el contenido con riqueza informativa y persuasión para acercarte a la extensión solicitada (entre 38 y 50 palabras por párrafo; NO escribas párrafos pobres o telegráficos de solo 15-20 palabras). Cuenta las palabras con exactitud antes de emitir la respuesta.
-   - Si pide emojis o iconos, inclúyelos con total naturalidad en los subtítulos o texto según lo solicitado.
-   - Si pide tono comercial, persuasivo, SEO o de conversión, aplícalo con fluidez.
-2. CERO PLANTILLAS RÍGIDAS: Prohibido usar plantillas fijas o hablar de clínicas/salud si la entidad es de otro rubro. Redacción personalizada, humana y directa.
-3. Formato HTML limpio: Estructura en párrafos <p>...</p>.
-Devuelve ÚNICAMENTE un objeto JSON rápido con:
+=== DATOS REALES EXTRAÍDOS DEL SITIO WEB ===
+${contextFacts}
+${currentText ? `\nDESCRIPCIÓN ANTERIOR (NO REPETIR TEXTUALMENTE):\n"${currentText.replace(/<[^>]+>/g, " ").slice(0, 600)}"\n` : ""}
+
+REGLAS TÉCNICAS:
+1. EL PROMPT DE ARRIBA ES EL ÚNICO PROMPT DE REDACCIÓN Y FORMATO: Sigue al 100% la estructura, subtítulos, secciones, bloques, párrafos, extensión, negritas (<strong style="color: #000000; font-weight: 700;">...</strong>) y estilo pedidos en ese prompt en idioma ${sourceLang}, sin agregar subtítulos fijos ni estructuras predeterminadas del sistema.
+2. Usa HTML limpio (<p>, <strong>, <br/>, <ul>, <li>) basado únicamente en los datos reales de la entidad.
+Devuelve ÚNICAMENTE un objeto JSON con:
 {
-  "description": "<p>Primer párrafo...</p><p>Segundo párrafo...</p>"
+  "description": "<p>...</p>"
 }`;
 
       const parsed = await callAI(aiPrompt, "description");
@@ -580,7 +604,8 @@ REGLAS SUPREMAS DE REDACCIÓN:
    - Si el usuario pide iconos, emojis, viñetas, colores, preguntas, o estilos particulares, INCLÚYELOS EXACTAMENTE como se solicita.
    - Si el prompt del usuario únicamente especifica formato o colores (ej: "2 preguntas en rojo y su respuesta en negro") sin especificar el tema, EL TEMA DEL BLOQUE ESTÁ RIGUROSAMENTE DEFINIDO POR EL TÍTULO DEL BLOQUE ("${blockTitle}").
    - Si pide una cantidad exacta (ej: 2 preguntas, 3 subtítulos, etc.), REDACTA EXACTAMENTE ESA CANTIDAD.
-   - Si se solicitaron colores específicos (ej: preguntas en rojo, respuestas en negro), aplica los estilos inline directamente: <strong style="color: #dc2626;">¿Pregunta?</strong><br/><span style="color: #000000;">Respuesta</span>.
+   - Si pide "letra negra gruesa", "letras negras gruesas", "letra gruesa", "negrita", "negro grueso" o "bold" en partes específicas (preguntas, respuestas, subtítulos, frases o palabras clave), envuelve EXACTAMENTE y ÚNICAMENTE esas partes en <strong style="color: #000000; font-weight: 700;">...</strong>.
+   - Si se solicitaron colores específicos (ej: preguntas en rojo, respuestas en negro), aplica los estilos inline directamente: <strong style="color: #dc2626; font-weight: 700;">¿Pregunta?</strong><br/><span style="color: #000000;">Respuesta</span>.
 2. CERO PLANTILLAS RÍGIDAS: Adapta la información a la entidad real y al título del bloque; prohibido inventar contenido clínico para entidades no médicas.
 3. Formato HTML limpio en párrafos <p>...</p>.`;
 

@@ -1,13 +1,20 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/app/lib/prisma";
 import { getAllowedAdminEmails } from "@/app/lib/adminSecurity";
-import { hashPassword, verifyPassword } from "@/app/api/_lib/auth";
+import { requireAdmin } from "@/app/api/_lib/guard";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
 
 export async function GET() {
+  if (process.env.NODE_ENV === "production") {
+    return NextResponse.json({ error: "Not found" }, { status: 404 });
+  }
+
   try {
+    const { error } = await requireAdmin();
+    if (error) return error;
+
     const allowedEmails = getAllowedAdminEmails();
     const allAdmins = await prisma.admin.findMany({
       select: {

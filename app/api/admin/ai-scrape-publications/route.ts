@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
 import prisma from "@/app/lib/prisma";
+import { requireAdmin } from "@/app/api/_lib/guard";
+import { isSafePublicUrl, validateSafePublicUrlWithDns, safeFetchExternalUrl } from "@/app/api/_lib/security";
+import { decodeHtmlEntities, cleanAndRepairText, decodeResponseHtml } from "@/app/lib/encodingUtils";
+import { translateText } from "@/app/lib/translationService";
 function getBackendApiUrl(): string {
   return process.env.BACKEND_API_URL || process.env.NEXT_PUBLIC_BACKEND_API_URL || "http://localhost:3001";
 }
@@ -25,6 +29,8 @@ import {
   synthesizeMarketingTitle,
   enforceTitleConstraints,
   cleanGenericBlockTitle,
+  sanitizeAiHtml,
+  isEchoingAdminPrompt,
 } from "@/app/lib/aiPublicationAgents";
 
 export const maxDuration = 60; // Allow long duration for AI scraping
@@ -72,8 +78,19 @@ export interface SocialLinkDetail {
   url: string;
 }
 
+export interface ExistingPublicationMatch {
+  id: string;
+  title: string;
+  publisherName?: string | null;
+  website?: string | null;
+  status: string;
+  primaryGroupKey?: string | null;
+  matchReason: "url" | "domain" | "provider";
+}
+
 export interface ScrapedPublication {
   url: string;
+  existingMatches?: ExistingPublicationMatch[];
   title: string;
   titleI18n: I18nRecord;
   description: string;
@@ -90,9 +107,12 @@ export interface ScrapedPublication {
   country: string;
   city: string;
   headquarterCountry: string;
+  applicationDeadline?: string;
   headquarterCity: string;
   locationAddress: string;
   destinationCountries?: string[];
+  receivingCountriesMode?: "all" | "only" | "except";
+  receivingCountries?: string[];
   headquarterLocations?: Array<{ country: string; city: string; address?: string; mapUrl: string }>;
   currency: string;
   price: string;
@@ -117,25 +137,6 @@ export interface ScrapedPublication {
   customDescPrompt?: string;
 }
 
-function decodeHtmlEntities(str: string): string {
-  if (!str) return "";
-  return str
-    .replace(/&#8211;/g, "–")
-    .replace(/&#8212;/g, "—")
-    .replace(/&#8216;/g, "‘")
-    .replace(/&#8217;/g, "’")
-    .replace(/&#8220;/g, "“")
-    .replace(/&#8221;/g, "”")
-    .replace(/&#039;/g, "'")
-    .replace(/&quot;/g, '"')
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(Number(dec)))
-    .trim();
-}
-
 function cleanTitleString(title: string): string {
   if (!title) return "";
   let rawClean = String(title).trim();
@@ -146,7 +147,7 @@ function cleanTitleString(title: string): string {
   if (!rawClean || /^(?:title|titulo|nombre|resultado)[\s"':]*$/i.test(rawClean) || /^(?:sin[-_\s]*datos|no[-_\s]*disponible|n\/?a|untitled|sin[-_\s]*t[ií]tulo|home(?:\s*page)?|homepage|inicio|portada|bienvenidos?|principal)$/i.test(rawClean)) {
     return "";
   }
-  let decoded = decodeHtmlEntities(rawClean);
+  let decoded = cleanAndRepairText(rawClean);
   // Remove XLIFF/MyMemory/translation memory tags like <g id="...">, </g>, <x id="..."/>, etc.
   decoded = decoded
     .replace(/<g\b[^>]*>/gi, "")
@@ -168,7 +169,7 @@ function cleanTitleString(title: string): string {
     .replace(/\s*[-–—|]\s*(?:Home|Inicio|Portada|Bienvenidos?|Sitio Oficial|Página Oficial|Web Oficial|Portal Oficial|Principal|Oficial)\s*$/i, "")
     .replace(/^(?:Home|Inicio|Portada|Bienvenidos?|Sitio Oficial|Página Oficial|Web Oficial|Portal Oficial|Principal|Oficial)\s*[-–—|]\s*/i, "")
     .trim();
-  const parts = decoded.split(/\s*[-–—|]\s*/).filter(Boolean);
+  const parts = decoded.split(/\s+-\s+|\s*[–—|]\s*/).filter(Boolean);
   if (parts.length > 1) {
     const p1 = parts[0].trim();
     const p2 = parts[1].trim();
@@ -891,7 +892,7 @@ function cleanPublisherName(rawName: string, sourceUrl?: string, rawTitle?: stri
       .trim();
     // If explicitSiteName has segments (e.g. "Espacios de trabajo flexibles | Regus"), prefer the brand segment
     if (/[-–—|]/.test(cleanSite)) {
-      const siteSegs = cleanSite.split(/\s*[-–—|]\s*/).map((s) => s.trim()).filter(Boolean);
+      const siteSegs = cleanSite.split(/\s+-\s+|\s*[–—|]\s*/).map((s) => s.trim()).filter(Boolean);
       const brandSeg = (domainBrand && domainBrand.length >= 3 && siteSegs.find((s) => s.toLowerCase().replace(/[^a-z0-9]/g, "").includes(domainBrand))) ||
                        siteSegs.find((s) => !isDescriptiveSloganOrServicePhrase(s, domainBrand));
       if (brandSeg) cleanSite = brandSeg;
@@ -911,7 +912,7 @@ function cleanPublisherName(rawName: string, sourceUrl?: string, rawTitle?: stri
     }
   }
 
-  let text = decodeHtmlEntities(rawTitle && /[-–—|]/.test(rawTitle) && !/[-–—|]/.test(rawName || "") ? rawTitle : (rawName || rawTitle || ""));
+  let text = decodeHtmlEntities(rawName || rawTitle || "");
   text = text
     .replace(/<[^>]+>/g, " ")
     .replace(/\s+/g, " ")
@@ -931,7 +932,7 @@ function cleanPublisherName(rawName: string, sourceUrl?: string, rawTitle?: stri
     .trim();
 
   const segments = text
-    .split(/\s*[-–—|/]\s*/)
+    .split(/\s+-\s+|\s*[–—|/]\s*/)
     .map((s) => s.replace(/^(?:Bienvenid[oa]s?\s+a\s+|Sitio\s+Oficial\s+de\s+)/i, "").trim())
     .filter((s) => Boolean(s) && !/^(?:lead\s+enviado|formulario\s+enviado|gracias|consulta\s+enviada|solicitud\s+enviada|confirmaci[oó]n|contacto)$/i.test(s));
   if (segments.length > 1) {
@@ -2848,7 +2849,7 @@ function resolveHeadquarterLocations(
   const finalCountry = country || "Argentina";
   const cleanEntityName = cleanPublisherName(publisherName || title || "")
     .replace(/^(?:lead\s+enviado|formulario\s+enviado|gracias(?:\s+por(?:\s+tu)?\s+consulta)?|consulta\s+enviada|solicitud\s+enviada|confirmaci[oó]n|contacto)\s*[-–—|:]\s*/i, "")
-    .split(/\s*[-–—|]\s*/)[0].trim() || publisherName || title;
+    .split(/\s+-\s+|\s*[–—|]\s*/)[0].trim() || publisherName || title;
 
   const seenStreetFingerprints = new Set<string>();
   const seenCityNames = new Set<string>();
@@ -3188,8 +3189,8 @@ const BAD_IMAGE_PATTERN = new RegExp(
     '|(?:^|[/._-])(?:app-store|google-play|visa|mastercard|amex|paypal|mercadopago|afip|data-fiscal|qr|qr-code|facebook|instagram|twitter|tiktok|youtube|whatsapp|linkedin|social|redes-sociales)[/._-]' +
     '|[/._-](?:app-store|google-play|visa|mastercard|amex|paypal|mercadopago|afip|data-fiscal|qr|qr-code|facebook|instagram|twitter|tiktok|youtube|whatsapp|linkedin|social|redes-sociales)\\.[a-z0-9]{3,4}(?:\\?|$)' +
     // Specific service/action icon words in medical/educational sites
-    '|(?:^|[/._-])(?:telemedicina|turnos|residencias|citas|chat|contacto|mail|correo|envelope|telefono|phone|call|ubicacion|location|marker|pin|map-pin|map_pin|mapa-?small|static-?map|map-?thumbnail|calendar|calendario|clock|reloj|user|usuario|paciente|patient|doctor-icon|med-icon|medical-icon|hospital-icon|school-icon|edu-icon)[/._-]' +
-    '|[/._-](?:telemedicina|turnos|residencias|citas|chat|contacto|mail|correo|envelope|telefono|phone|call|ubicacion|location|marker|pin|map-pin|map_pin|mapa-?small|static-?map|map-?thumbnail|calendar|calendario|clock|reloj|user|usuario|paciente|patient|doctor-icon|med-icon|medical-icon|hospital-icon|school-icon|edu-icon)\\.[a-z0-9]{3,4}(?:\\?|$)' +
+    '|(?:^|[/._-])(?:telemedicina|turnos|residencias|citas|chat|contacto|mail|correo|envelope|telefono|phone|call|ubicacion|location|marker|pin|map-pin|map_pin|mapa-?small|static-?map|map-?thumbnail|calendar|calendario|clock|reloj|default[-_]?user|user[-_]?(?:avatar|icon|placeholder|thumb|profile)|usuario[-_]?(?:avatar|icono|placeholder|perfil)|patient[-_]?(?:icon|avatar)|paciente[-_]?(?:icono|avatar)|doctor-icon|med-icon|medical-icon|hospital-icon|school-icon|edu-icon)[/._-]' +
+    '|[/._-](?:telemedicina|turnos|residencias|citas|chat|contacto|mail|correo|envelope|telefono|phone|call|ubicacion|location|marker|pin|map-pin|map_pin|mapa-?small|static-?map|map-?thumbnail|calendar|calendario|clock|reloj|default[-_]?user|user[-_]?(?:avatar|icon|placeholder|thumb|profile)|usuario[-_]?(?:avatar|icono|placeholder|perfil)|patient[-_]?(?:icon|avatar)|paciente[-_]?(?:icono|avatar)|doctor-icon|med-icon|medical-icon|hospital-icon|school-icon|edu-icon)\\.[a-z0-9]{3,4}(?:\\?|$)' +
     // Third-party insurance / obra social badges
     '|(?:^|[/._-])(?:iosfa|iosfared|pami|ioma|osde|swissmedical|galeno|medife|omint)[/._-]' +
     '|[/._-](?:iosfa|iosfared|pami|ioma|osde|swissmedical|galeno|medife|omint)\\.[a-z0-9]{3,4}(?:\\?|$)' +
@@ -3239,6 +3240,14 @@ function isExplicitIconOrTinyTag(attrs?: string): boolean {
 function makeUrlAbsolute(urlStr: string, sourceUrl: string): string {
   if (!urlStr || typeof urlStr !== "string") return "";
   let clean = urlStr.trim();
+  if (clean.includes("/_next/image") && clean.includes("url=")) {
+    try {
+      const u = new URL(clean, sourceUrl);
+      const inner = u.searchParams.get("url");
+      if (inner && /^https?:\/\//i.test(inner)) return inner;
+      if (inner && inner.startsWith("/")) return new URL(inner, sourceUrl).href;
+    } catch {}
+  }
   if (clean.startsWith("//")) {
     return "https:" + clean;
   }
@@ -3978,26 +3987,37 @@ async function fetchPageContent(url: string) {
     throw new Error(`La URL "${url}" no tiene un formato válido.`);
   }
 
+  const safeTargetUrl = await validateSafePublicUrlWithDns(formattedUrl);
+  if (!safeTargetUrl) {
+    throw new Error(`La URL "${url}" fue bloqueada por política de seguridad (dirección privada o interna no permitida).`);
+  }
+
   const userAgents = [
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36",
   ];
 
-  // Tier 1: Direct fetch with standard browser headers (clean, fast, universally accepted)
+  // Tier 1: Direct fetch with standard browser headers (SSRF-hardened with manual redirect + DNS validation)
   try {
     let res: Response | null = null;
     try {
-      res = await fetch(formattedUrl, {
-        headers: {
-          "User-Agent": userAgents[0],
-          Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-          "Accept-Language": "es-ES,es;q=0.9,en;q=0.8",
-          "Upgrade-Insecure-Requests": "1",
+      res = await safeFetchExternalUrl(
+        formattedUrl,
+        {
+          headers: {
+            "User-Agent": userAgents[0],
+            Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language": "es-ES,es;q=0.9,en;q=0.8",
+            "Upgrade-Insecure-Requests": "1",
+          },
         },
-        redirect: "follow",
-        signal: AbortSignal.timeout(5000),
-      });
+        5000,
+        4,
+      );
     } catch (e: any) {
+      if (e?.message && /SSRF|política de seguridad/i.test(e.message)) {
+        throw e;
+      }
       const isDnsError =
         e?.code === "ENOTFOUND" ||
         e?.cause?.code === "ENOTFOUND" ||
@@ -4007,16 +4027,22 @@ async function fetchPageContent(url: string) {
       }
       // Fast fallback retry with secondary user-agent
       try {
-        res = await fetch(formattedUrl, {
-          headers: {
-            "User-Agent": userAgents[1],
-            Accept: "*/*",
-            "Accept-Language": "es-ES,es;q=0.9",
+        res = await safeFetchExternalUrl(
+          formattedUrl,
+          {
+            headers: {
+              "User-Agent": userAgents[1],
+              Accept: "*/*",
+              "Accept-Language": "es-ES,es;q=0.9",
+            },
           },
-          redirect: "follow",
-          signal: AbortSignal.timeout(3000),
-        });
+          3000,
+          4,
+        );
       } catch (retryErr: any) {
+        if (retryErr?.message && /SSRF|política de seguridad/i.test(retryErr.message)) {
+          throw retryErr;
+        }
         const isRetryDns =
           retryErr?.code === "ENOTFOUND" ||
           retryErr?.cause?.code === "ENOTFOUND" ||
@@ -4028,7 +4054,7 @@ async function fetchPageContent(url: string) {
     }
 
     if (res && res.ok) {
-      let html = await res.text();
+      let html = await decodeResponseHtml(res);
       let activeUrl = res.url || formattedUrl;
 
       // Handle client-side redirects (e.g. location.href="nuevo/index.php" or <meta http-equiv="refresh" ...>)
@@ -4037,18 +4063,21 @@ async function fetchPageContent(url: string) {
       if (clientRedirect && clientRedirect[1]) {
         try {
           const resolvedTarget = makeUrlAbsolute(clientRedirect[1].trim(), activeUrl);
-          if (resolvedTarget && resolvedTarget !== activeUrl) {
-            const redirectRes = await fetch(resolvedTarget, {
-              headers: {
-                "User-Agent": userAgents[0],
-                Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-                "Accept-Language": "es-ES,es;q=0.9,en;q=0.8",
+          if (resolvedTarget && resolvedTarget !== activeUrl && (await validateSafePublicUrlWithDns(resolvedTarget))) {
+            const redirectRes = await safeFetchExternalUrl(
+              resolvedTarget,
+              {
+                headers: {
+                  "User-Agent": userAgents[0],
+                  Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+                  "Accept-Language": "es-ES,es;q=0.9,en;q=0.8",
+                },
               },
-              redirect: "follow",
-              signal: AbortSignal.timeout(2000),
-            });
+              2500,
+              3,
+            );
             if (redirectRes.ok) {
-              const redirectHtml = await redirectRes.text();
+              const redirectHtml = await decodeResponseHtml(redirectRes);
               if (redirectHtml && redirectHtml.length > 200) {
                 html = redirectHtml;
                 activeUrl = redirectRes.url || resolvedTarget;
@@ -4058,8 +4087,38 @@ async function fetchPageContent(url: string) {
         } catch {}
       }
 
-      const isWafBlock = /incapsula incident id|request unsuccessful|_incapsula_resource|attention required!\s*\|\s*cloudflare|cf-browser-verification|checking your browser before accessing|just a moment\.\.\.|access denied/i.test(html);
+      const isWafOrChallengeText = (sample: string, titleSample = "") => {
+        const combined = `${titleSample || ""}\n${(sample || "").slice(0, 6000)}`;
+        return /incapsula incident id|request unsuccessful|_incapsula_resource|attention required!\s*\|\s*cloudflare|cf-browser-verification|checking your browser before accessing|just a moment\.\.\.|verify you are human|verificando que eres humano|un momento\.\.\.|enable javascript and cookies to continue|access denied|sucuri website firewall|ray id:\s*[a-f0-9]{10,}|ddos protection by cloudflare|please wait while we check your browser|security check to access/i.test(combined) ||
+          /^\s*(?:just a moment\.{0,3}|attention required!?|access denied|security check|one more step|un momento\.{0,3}|403 forbidden|robot check)\s*$/i.test((titleSample || "").trim());
+      };
+
+      const getMeaningfulBodyTextLength = (rawText: string, pageTitle = "", pageUrl = "") => {
+        let cleaned = String(rawText || "")
+          .replace(/^Title:\s*.+$/gim, "")
+          .replace(/^URL Source:\s*.+$/gim, "")
+          .replace(/^Markdown Content:\s*$/gim, "")
+          .replace(/^Description:\s*.+$/gim, "")
+          .replace(/https?:\/\/[^\s\)]+/gi, "")
+          .replace(/\s+/g, " ")
+          .trim();
+        if (pageTitle) {
+          const escapedTitle = pageTitle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          if (escapedTitle.length > 2) {
+            cleaned = cleaned.replace(new RegExp(escapedTitle, "gi"), "").trim();
+          }
+        }
+        if (pageUrl) {
+          const escapedUrl = pageUrl.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          cleaned = cleaned.replace(new RegExp(escapedUrl, "gi"), "").trim();
+        }
+        return cleaned.length;
+      };
+
+      let detectedChallengeBlock = false;
+      const isWafBlock = isWafOrChallengeText(html);
       if (isWafBlock) {
+        detectedChallengeBlock = true;
         console.warn(`[AI Scraper] WAF challenge/block detected on direct fetch for ${url}, switching to reader proxy`);
         html = "";
       }
@@ -4067,30 +4126,39 @@ async function fetchPageContent(url: string) {
       if (html && html.length > 200) {
         const extracted = extractTextAndMetaFromHtml(html, activeUrl);
 
-        // Dynamically discover and fetch sedes/branches subpages
-        try {
-          const sedesData = await discoverAndFetchSedesSubpages(activeUrl, html, userAgents);
-          if (sedesData.sedesAddresses.length > 0) {
-            const mergedAddrs = Array.from(new Set([...(extracted.detectedAllAddresses || []), ...sedesData.sedesAddresses]));
-            extracted.detectedAllAddresses = mergedAddrs;
-            if (!extracted.detectedAddress && mergedAddrs[0]) {
-              extracted.detectedAddress = mergedAddrs[0];
+        if (isWafOrChallengeText(extracted.textContent || "", extracted.title || "")) {
+          detectedChallengeBlock = true;
+          console.warn(`[AI Scraper] Extracted content is a Cloudflare/WAF challenge ("${extracted.title}") for ${url}, trying reader proxy`);
+        } else {
+          // Dynamically discover and fetch sedes/branches subpages
+          try {
+            const sedesData = await discoverAndFetchSedesSubpages(activeUrl, html, userAgents);
+            if (sedesData.sedesAddresses.length > 0) {
+              const mergedAddrs = Array.from(new Set([...(extracted.detectedAllAddresses || []), ...sedesData.sedesAddresses]));
+              extracted.detectedAllAddresses = mergedAddrs;
+              if (!extracted.detectedAddress && mergedAddrs[0]) {
+                extracted.detectedAddress = mergedAddrs[0];
+              }
             }
-          }
-          if (sedesData.sedesText) {
-            (extracted as any).sedesText = sedesData.sedesText;
-            extracted.textContent = (extracted.textContent + "\n\n" + sedesData.sedesText).slice(0, 60000);
-            if (!extracted.detectedFoundingYear) {
-              extracted.detectedFoundingYear = extractFoundingYear("", sedesData.sedesText, activeUrl, extracted.title || "");
+            if (sedesData.sedesText) {
+              (extracted as any).sedesText = sedesData.sedesText;
+              extracted.textContent = (extracted.textContent + "\n\n" + sedesData.sedesText).slice(0, 60000);
+              if (!extracted.detectedFoundingYear) {
+                extracted.detectedFoundingYear = extractFoundingYear("", sedesData.sedesText, activeUrl, extracted.title || "");
+              }
             }
-          }
-        } catch {}
+          } catch {}
 
-        if ((extracted.textContent && extracted.textContent.length > 25) || (extracted.title && extracted.title.length > 3)) {
-          if (!extracted.textContent || extracted.textContent.length < 80) {
-            extracted.textContent = [extracted.title, extracted.description, extracted.textContent].filter(Boolean).join(" - ");
+          const meaningfulLen = getMeaningfulBodyTextLength(
+            [extracted.description, extracted.textContent].filter(Boolean).join(" "),
+            extracted.title || "",
+            activeUrl
+          );
+
+          if (meaningfulLen >= 120) {
+            return { url: activeUrl, ...extracted };
           }
-          return { url: activeUrl, ...extracted };
+          console.warn(`[AI Scraper] Direct fetch for ${url} yielded insufficient text (${meaningfulLen} chars < 120), trying reader proxy`);
         }
       }
     }
@@ -4102,6 +4170,7 @@ async function fetchPageContent(url: string) {
   }
 
   // Tier 2: Jina AI Web Reader with 3.5s timeout
+  let jinaDetectedBlock = false;
   try {
     const jinaUrl = `https://r.jina.ai/${formattedUrl}`;
     const res = await fetch(jinaUrl, {
@@ -4116,96 +4185,110 @@ async function fetchPageContent(url: string) {
         const descriptionMatch = textContent.match(/^Description:\s*(.+)$/m);
         const description = descriptionMatch ? descriptionMatch[1].trim() : "";
 
-        const imgRegex = /!\[.*?\]\((https?:\/\/[^\s\)]+)\)/gi;
-        let imgMatch;
-        const jinaImages: string[] = [];
-        while ((imgMatch = imgRegex.exec(textContent)) !== null) {
-          if (isValidRealPhoto(imgMatch[1])) {
-            jinaImages.push(imgMatch[1]);
+        const isJinaBlocked =
+          /incapsula incident id|request unsuccessful|_incapsula_resource|attention required!\s*\|\s*cloudflare|cf-browser-verification|checking your browser before accessing|just a moment\.\.\.|verify you are human|verificando que eres humano|un momento\.\.\.|enable javascript and cookies to continue|access denied|sucuri website firewall|ray id:\s*[a-f0-9]{10,}|ddos protection by cloudflare|please wait while we check your browser|security check to access|target url returned error (?:401|403|429|503)/i.test(
+            `${title}\n${textContent.slice(0, 6000)}`
+          ) ||
+          /^\s*(?:just a moment\.{0,3}|attention required!?|access denied|security check|one more step|un momento\.{0,3}|403 forbidden|robot check)\s*$/i.test(
+            (title || "").trim()
+          );
+
+        const cleanedJinaBody = textContent
+          .replace(/^Title:\s*.+$/gim, "")
+          .replace(/^URL Source:\s*.+$/gim, "")
+          .replace(/^Markdown Content:\s*$/gim, "")
+          .replace(/^Description:\s*.+$/gim, "")
+          .replace(/!\[.*?\]\([^\)]+\)/g, "")
+          .replace(/\[([^\]]+)\]\([^\)]+\)/g, "$1")
+          .replace(/https?:\/\/[^\s\)]+/gi, "")
+          .replace(/\s+/g, " ")
+          .trim();
+
+        if (isJinaBlocked) {
+          jinaDetectedBlock = true;
+          console.warn(`[AI Scraper] Jina Reader also hit Cloudflare/WAF block for ${url}`);
+        } else if (cleanedJinaBody.length >= 120) {
+          const imgRegex = /!\[.*?\]\((https?:\/\/[^\s\)]+)\)/gi;
+          let imgMatch;
+          const jinaImages: string[] = [];
+          while ((imgMatch = imgRegex.exec(textContent)) !== null) {
+            if (isValidRealPhoto(imgMatch[1])) {
+              jinaImages.push(imgMatch[1]);
+            }
           }
-        }
 
-        let hostname = "";
-        try {
-          hostname = new URL(formattedUrl).hostname.replace(/^www\./, "");
-        } catch {}
+          let hostname = "";
+          try {
+            hostname = new URL(formattedUrl).hostname.replace(/^www\./, "");
+          } catch {}
 
-        const jinaHeadings: string[] = [];
-        const mdHeadingRegex = /^#{1,3}\s+(.+)$/gm;
-        let mdH;
-        while ((mdH = mdHeadingRegex.exec(textContent)) !== null && jinaHeadings.length < 30) {
-          const hClean = cleanTitleString(mdH[1].replace(/\[([^\]]+)\]\([^\)]+\)/g, "$1").trim());
-          if (hClean && hClean.length >= 3 && !jinaHeadings.includes(hClean)) {
-            jinaHeadings.push(hClean);
+          const jinaHeadings: string[] = [];
+          const mdHeadingRegex = /^#{1,3}\s+(.+)$/gm;
+          let mdH;
+          while ((mdH = mdHeadingRegex.exec(textContent)) !== null && jinaHeadings.length < 30) {
+            const hClean = cleanTitleString(mdH[1].replace(/\[([^\]]+)\]\([^\)]+\)/g, "$1").trim());
+            if (hClean && hClean.length >= 3 && !jinaHeadings.includes(hClean)) {
+              jinaHeadings.push(hClean);
+            }
           }
+
+          const jinaBrand = cleanPublisherName(title || jinaHeadings[0] || hostname, formattedUrl, title || jinaHeadings[0] || "", "");
+          const jinaFoundingYear = extractFoundingYear("", textContent, formattedUrl, jinaBrand || title);
+          const jinaAllAddresses = extractAllAddressesFromHtml("", textContent);
+          const jinaAddress = jinaAllAddresses[0] || null;
+          const jinaLocInfo = detectAllLocationsAndHeadquarters(textContent, formattedUrl, jinaBrand || title, jinaAddress || undefined);
+          const jinaRatingInfo = extractRatingAndReviewsFromHtml(
+            "",
+            textContent,
+            formattedUrl,
+            jinaBrand || title || hostname,
+            jinaLocInfo.primaryCity,
+            jinaLocInfo.primaryCountry,
+            jinaAddress || undefined
+          );
+
+          const logo = hostname ? `https://www.google.com/s2/favicons?domain=${hostname}&sz=128` : "";
+
+          return {
+            url: formattedUrl,
+            title: title || hostname,
+            description: description || cleanedJinaBody.slice(0, 300),
+            textContent: textContent.slice(0, 32000),
+            htmlContent: "",
+            detectedFoundingYear: jinaFoundingYear,
+            detectedAddress: jinaAddress,
+            detectedAllAddresses: jinaAllAddresses,
+            detectedCity: jinaLocInfo.primaryCity,
+            detectedCountry: jinaLocInfo.primaryCountry,
+            detectedMapsUrl: jinaRatingInfo.commentsUrl || "",
+            detectedRating: jinaRatingInfo.rating,
+            detectedReviewCount: jinaRatingInfo.reviewCount,
+            detectedCommentsUrl: jinaRatingInfo.commentsUrl,
+            detectedLogo: logo,
+            detectedSiteName: jinaBrand,
+            headings: jinaHeadings,
+            images: Array.from(new Set(jinaImages)).slice(0, 8),
+            socialLinksExtracted: [{ kind: "web", label: "Página Oficial", url: formattedUrl }],
+          };
+        } else {
+          console.warn(`[AI Scraper] Jina Reader returned insufficient text (${cleanedJinaBody.length} chars < 120) for ${url}`);
         }
-
-        const jinaBrand = cleanPublisherName(title || jinaHeadings[0] || hostname, formattedUrl, title || jinaHeadings[0] || "", "");
-        const jinaFoundingYear = extractFoundingYear("", textContent, formattedUrl, jinaBrand || title);
-        const jinaAllAddresses = extractAllAddressesFromHtml("", textContent);
-        const jinaAddress = jinaAllAddresses[0] || null;
-        const jinaLocInfo = detectAllLocationsAndHeadquarters(textContent, formattedUrl, jinaBrand || title, jinaAddress || undefined);
-        const jinaRatingInfo = extractRatingAndReviewsFromHtml(
-          "",
-          textContent,
-          formattedUrl,
-          jinaBrand || title || hostname,
-          jinaLocInfo.primaryCity,
-          jinaLocInfo.primaryCountry,
-          jinaAddress || undefined
-        );
-
-        const logo = hostname ? `https://www.google.com/s2/favicons?domain=${hostname}&sz=128` : "";
-
-        return {
-          url: formattedUrl,
-          title: title || hostname,
-          description: description || textContent.slice(0, 300),
-          textContent: textContent.slice(0, 32000),
-          htmlContent: "",
-          detectedFoundingYear: jinaFoundingYear,
-          detectedAddress: jinaAddress,
-          detectedAllAddresses: jinaAllAddresses,
-          detectedCity: jinaLocInfo.primaryCity,
-          detectedCountry: jinaLocInfo.primaryCountry,
-          detectedMapsUrl: jinaRatingInfo.commentsUrl || "",
-          detectedRating: jinaRatingInfo.rating,
-          detectedReviewCount: jinaRatingInfo.reviewCount,
-          detectedCommentsUrl: jinaRatingInfo.commentsUrl,
-          detectedLogo: logo,
-          detectedSiteName: jinaBrand,
-          headings: jinaHeadings,
-          images: Array.from(new Set(jinaImages)).slice(0, 8),
-          socialLinksExtracted: [{ kind: "web", label: "Página Oficial", url: formattedUrl }],
-        };
       }
     }
   } catch (e: any) {
     console.warn(`Jina AI Reader failed for ${url}:`, e.message);
   }
 
-  // Tier 3: Host and known institution fallback
   let host = "";
   try {
     host = new URL(formattedUrl).hostname.replace(/^www\./, "");
   } catch {}
-  const known = KNOWN_INSTITUTIONS_MAP[host.toLowerCase()];
-  const fallbackTitle = known?.name || host;
-  const fallbackLogo = host ? `https://www.google.com/s2/favicons?domain=${host}&sz=128` : "";
 
-  return {
-    url: formattedUrl,
-    title: fallbackTitle,
-    description: known ? `Sitio web oficial de ${known.name} en ${known.primaryCity}, ${known.primaryCountry}.` : `Sitio web oficial de ${host}`,
-    textContent: known ? `${known.name} - ${known.category} - ${known.activity}. Sede en ${known.primaryCity}, ${known.primaryCountry}. ${formattedUrl}` : `Sitio web oficial: ${formattedUrl}`,
-    htmlContent: "",
-    detectedFoundingYear: null,
-    detectedMapsUrl: known?.commentsUrl || "",
-    detectedLogo: fallbackLogo,
-    detectedSiteName: fallbackTitle,
-    images: [],
-    socialLinksExtracted: [{ kind: "web", label: "Página Oficial", url: formattedUrl }],
-  };
+  throw new Error(
+    jinaDetectedBlock
+      ? `No se pudo extraer contenido válido de "${host || formattedUrl}": el sitio está bloqueado por Cloudflare / protección anti-bot ("Just a moment...").`
+      : `No se pudo extraer contenido válido de "${host || formattedUrl}": la página está protegida por Cloudflare/anti-bot o contiene muy poco texto accesible para generar un borrador real.`
+  );
 }
 
 async function getAvailableSystemTaxonomies(clientCategories?: any[], clientFilterGroups?: any[]) {
@@ -4416,7 +4499,7 @@ async function getAvailableSystemTaxonomies(clientCategories?: any[], clientFilt
       }
     });
 
-    const blocksMap = new Map<string, { blockName: string; blockTaxonomy: string; parentCategories: Array<{ name: string; categoryTaxonomy: string; subcategories: string[] }> }>();
+    const blocksMap = new Map<string, { blockName: string; blockKey?: string; blockTaxonomy: string; parentCategories: Array<{ name: string; categoryTaxonomy: string; subcategories: string[] }> }>();
 
     categoryMapWithTaxonomy
       .filter((c) => !c.parentId && c.resolvedTaxonomyType !== "internal_status" && c.resolvedTaxonomyType !== "price")
@@ -4427,7 +4510,7 @@ async function getAvailableSystemTaxonomies(clientCategories?: any[], clientFilt
         const blockTaxonomy = resolveBlockTaxonomy(block);
         if (blockTaxonomy === "internal_status" || blockTaxonomy === "price") return;
         if (!blocksMap.has(blockKey)) {
-          blocksMap.set(blockKey, { blockName: blockKey, blockTaxonomy, parentCategories: [] });
+          blocksMap.set(blockKey, { blockName: blockKey, blockKey: block?.key, blockTaxonomy, parentCategories: [] });
         }
         const children = categoryMapWithTaxonomy
           .filter((sub) => String(sub.parentId) === String(c.id))
@@ -4944,6 +5027,13 @@ function normalizeMarkdownToHtmlParagraphs(text: string): string {
   if (!text || typeof text !== "string") return "";
   let clean = cleanJunkTextPhrases(text);
 
+  // Convert markdown bold and italics to HTML first (even if <p> tags are already present)
+  clean = clean
+    .replace(/\*\*([^*]+)\*\*/g, '<strong style="color: #000000; font-weight: 700;">$1</strong>')
+    .replace(/__([^_]+)__/g, '<strong style="color: #000000; font-weight: 700;">$1</strong>')
+    .replace(/\*([^*]+)\*/g, "<em>$1</em>")
+    .replace(/_([^_]+)_/g, "<em>$1</em>");
+
   // If already contains <p> tags, clean up and ensure valid HTML structure
   if (/<p\b[^>]*>/i.test(clean)) {
     return clean
@@ -4954,13 +5044,6 @@ function normalizeMarkdownToHtmlParagraphs(text: string): string {
       .map((p) => (p.startsWith("<p>") ? `${p}</p>` : `<p>${p}</p>`))
       .join("\n");
   }
-
-  // Convert markdown bold and italics to HTML
-  clean = clean
-    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-    .replace(/__([^_]+)__/g, "<strong>$1</strong>")
-    .replace(/\*([^*]+)\*/g, "<em>$1</em>")
-    .replace(/_([^_]+)_/g, "<em>$1</em>");
 
   // Split by double newlines or single newlines that start with icons or bullet-like headers
   const paragraphs = clean
@@ -5050,7 +5133,10 @@ async function translateWithGoogleDirect(text: string, sl: string, tl: string): 
     const data = await res.json();
     if (Array.isArray(data) && Array.isArray(data[0])) {
       const translated = data[0].map((item: any) => item[0]).filter(Boolean).join("");
-      return translated || null;
+      if (translated && !translated.includes("\uFFFD")) {
+        return cleanAndRepairText(translated.trim());
+      }
+      return null;
     }
   } catch {}
   return null;
@@ -5058,38 +5144,17 @@ async function translateWithGoogleDirect(text: string, sl: string, tl: string): 
 
 async function translateTextDirect(q: string, sl: string, tl: string): Promise<string> {
   const trimmed = q.trim();
-  if (!trimmed || sl === tl) return q;
+  if (!trimmed || sl === tl) return cleanAndRepairText(q);
 
-  // 1. Google Chrome Dict translation endpoint (fastest, strict 1200ms timeout)
   try {
-    const url = `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=${sl}&tl=${tl}&q=${encodeURIComponent(trimmed)}`;
-    const res = await fetchWithTimeout(url, { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" } }, 1200);
-    if (res.ok) {
-      const data = await res.json();
-      if (Array.isArray(data) && data[0]) {
-        const trans = decodeHtmlEntities(String(data[0]).trim());
-        if (trans && trans !== trimmed) return trans;
-      }
+    const trans = await translateText(trimmed, sl, tl);
+    if (trans && trans !== trimmed && !trans.includes("\uFFFD")) {
+      return cleanAndRepairText(trans.trim());
     }
   } catch {}
 
-  // 2. Google Translate public API (gtx) (strict 1000ms timeout)
-  try {
-    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${sl}&tl=${tl}&dt=t&q=${encodeURIComponent(trimmed)}`;
-    const res = await fetchWithTimeout(url, { headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" } }, 1000);
-    if (res.ok) {
-      const data = await res.json();
-      if (Array.isArray(data) && Array.isArray(data[0])) {
-        const translated = data[0].map((item: any) => item[0]).filter(Boolean).join("");
-        if (translated && translated.trim() !== trimmed) {
-          return decodeHtmlEntities(translated.trim());
-        }
-      }
-    }
-  } catch {}
-
-  // 3. Fallback to dictionary translation
-  return translateStructuredDescription(trimmed, tl as any);
+  // Fallback to dictionary translation
+  return cleanAndRepairText(translateStructuredDescription(trimmed, tl as any));
 }
 
 async function translateFullHtmlDescriptionAsync(htmlEs: string, targetLang: "en" | "pt" | "it"): Promise<string> {
@@ -5432,7 +5497,7 @@ function generateImpactfulTitle(
   const pTrim = (prompt || "").trim();
   if (!pTrim) return cleanName;
 
-  let baseEntityName = publisherName?.trim() || cleanName.split(/\s*[:|–—\-]\s*/)[0].trim() || cleanName;
+  let baseEntityName = publisherName?.trim() || cleanName.split(/\s+-\s+|\s*[:|–—]\s*/)[0].trim() || cleanName;
   baseEntityName = baseEntityName.replace(/(?:haz|crea|gener[aá]|pon|redacta|escribe|se\s+un|especialista|experto|marketing|conversi[oó]n|llamativ|impactante|vendedor)[\s\S]*/i, "").trim() || baseEntityName;
 
   const omitName = checkPromptOmitEntityName(pTrim);
@@ -5641,11 +5706,11 @@ async function buildGroundedCustomBlock(
       .split(/[.\n\r]+/)
       .map((s: string) => s.trim())
       .filter((s: string) => s.length > 25 && s.length < 250 && keywords.some((k) => s.toLowerCase().includes(k)))
-      .slice(0, 3);
+      .slice(0, extractRequestedCount(blockPrompt) || 6);
     if (matchedSentences.length > 0) {
       bodyEs = matchedSentences.map((s: string) => `<p>${escapeHtml(s)}.</p>`).join("\n");
     } else if (cleanParas.length > 0) {
-      bodyEs = cleanParas.slice(0, 2).map((p: string) => `<p>${escapeHtml(p.slice(0, 320).trim())}</p>`).join("\n");
+      bodyEs = cleanParas.slice(0, extractRequestedCount(blockPrompt) || 6).map((p: string) => `<p>${escapeHtml(p)}</p>`).join("\n");
     } else {
       bodyEs = `<p>${escapeHtml(extractedData?.description || cleanEntityName)}</p>`;
     }
@@ -6806,6 +6871,9 @@ Devuelve UN OBJETO JSON con las siguientes claves exactas:
   "country": "...",
   "city": "...",
   "headquarterCountry": "...",
+  "activityCountry": "País de la actividad según la oferta, vacío si se desconoce",
+  "activityCity": "Ciudad de la actividad según la oferta, independiente de la sede",
+  "applicationDeadline": "Fecha límite de postulación YYYY-MM-DD o vacío",
   "headquarterCity": "...",
   "locationAddress": "...",
   "destinationCountries": ["..."],
@@ -7284,7 +7352,7 @@ async function formatPublicationResult(
     it: "",
   };
 
-  const cleanPubForProvInfo = cleanPublisherName(publisherName || title, extractedData.url).split(/\s*[:|–—\-]\s*/)[0].trim() || publisherName || title;
+  const cleanPubForProvInfo = cleanPublisherName(publisherName || title, extractedData.url).split(/\s+-\s+|\s*[:|–—]\s*/)[0].trim() || publisherName || title;
   const defaultProvInfoEs = (parsed.providerInfo && !parsed.providerInfo.includes("es un establecimiento y prestador de servicios") && parsed.providerInfo.length > 20)
     ? parsed.providerInfo
     : (parsed.providerInfoI18n?.es && !parsed.providerInfoI18n.es.includes("es un establecimiento y prestador de servicios") && parsed.providerInfoI18n.es.length > 20)
@@ -7365,14 +7433,15 @@ async function formatPublicationResult(
     providerReviewCount: finalReviewCount,
     providerCommentsUrl: finalCommentsUrl,
     providerLogo: logoUrl,
-    country: primaryHq.country || country,
-    city: primaryHq.city || city,
+    country: String(parsed.activityCountry || "").trim(),
+    city: String(parsed.activityCity || "").trim(),
+    applicationDeadline: parsed.applicationDeadline,
     headquarterCountry: primaryHq.country || parsed.headquarterCountry || country,
     headquarterCity: primaryHq.city || parsed.headquarterCity || city,
     locationAddress: primaryHq.mapUrl || initialMapsUrl,
     destinationCountries,
     headquarterLocations,
-    currency: parsed.currency || "USD",
+    currency: parsed.currency || "",
     price: parsed.price || "A consultar",
     pricePeriod: parsed.pricePeriod || "",
     languages: parsed.languages || "Español",
@@ -7404,19 +7473,29 @@ function enforceStrictTaxonomyGuardrails(
   extractedData: any,
   taxonomies?: any
 ): ScrapedPublication {
+  const requestedCategory = publication.category;
+  const requestedCategories = [...(publication.categorySelections || [])];
+  const requestedSubcategories = [...(publication.subcategorySelections || [])];
   const allText = `${publication.url} ${publication.title} ${publication.description} ${extractedData.textContent}`.toLowerCase();
   const titleClean = cleanTitleString(publication.title);
   publication.publisherName = cleanPublisherName(
-    publication.publisherName || titleClean.split(/\s*[-–—|]\s*/)[0].trim(),
+    publication.publisherName || titleClean.split(/\s+-\s+|\s*[–—|]\s*/)[0].trim(),
     publication.url,
     extractedData?.title || publication.title,
-    extractedData?.detectedSiteName
+    publication.publisherName ? undefined : extractedData?.detectedSiteName
   );
-  const GENERIC_PUB_REGEX = /^(?:home(?:\s*page)?|homepage|inicio|portada|bienvenidos?|principal|sitio\s*oficial|p[aá]gina\s*(?:principal|oficial|de\s*inicio)?|web\s*oficial|portal(?:\s*oficial)?|login|acceso|contacto|novedades|art[ií]culo|untitled|sin\s*datos|no\s*disponible|n\/?a|oferente|establecimiento|empresa|instituci[oó]n)$/i;
+  const GENERIC_PUB_REGEX = /^(?:home(?:\s*page)?|homepage|inicio|portada|bienvenidos?|principal|sitio\s*oficial|p[aá]gina\s*(?:principal|oficial|de\s*inicio)?|web\s*oficial|portal(?:\s*oficial)?|login|acceso|contacto|novedades|art[ií]culo|untitled|sin\s*datos|no\s*disponible|n\/?a|oferente|establecimiento|empresa|instituci[oó]n|argentina|chile|uruguay|brasil|paraguay|bolivia|per[uú]|colombia|ecuador|m[eé]xico|espa[ñn]a|italia|francia|alemania|portugal|estados\s*unidos|canad[aá])$/i;
   if (GENERIC_PUB_REGEX.test((publication.publisherName || "").trim())) {
-    const domainBrand = cleanPublisherName("", publication.url, publication.title, extractedData?.detectedSiteName);
-    if (domainBrand && !GENERIC_PUB_REGEX.test(domainBrand)) {
-      publication.publisherName = domainBrand;
+    const isArgMigraciones =
+      /argentina\.gob\.ar\/interior\/migraciones|migraciones\.gov\.ar|radex/i.test(publication.url) ||
+      /direcci[oó]n\s+nacional\s+de\s+migraciones/i.test(allText);
+    if (isArgMigraciones) {
+      publication.publisherName = "Dirección Nacional de Migraciones";
+    } else {
+      const domainBrand = cleanPublisherName("", publication.url, publication.title, extractedData?.detectedSiteName);
+      if (domainBrand && !GENERIC_PUB_REGEX.test(domainBrand)) {
+        publication.publisherName = domainBrand;
+      }
     }
   }
 
@@ -7607,8 +7686,13 @@ function enforceStrictTaxonomyGuardrails(
     /\b(hospital|clinica|sanatorio|policlinico|centro\s+medico|consultorios?\s+medicos?|instituto\s+medico|maternidad|obra\s+social|prepaga|medicina\s+prepaga|centro\s+de\s+salud|odontologia|farmacia|osep|ioma|pami|osde|swiss\s+medical|galeno)\b/i.test(identityNorm) ||
     /hospital|clinica|sanatorio|osep|ioma|pami|osde/i.test(publication.url);
 
+  const isMigrationProcedureGuard =
+    /\b(migraciones|radex|residencia\s+(?:temporaria|permanente|precaria|transitoria)|visa\s+(?:de|para|nomada|estudiantil|trabajo)|nomada\s+digital|ciudadania|radicacion|tramite\s+migratorio|direccion\s+nacional\s+de\s+migraciones)\b/i.test(identityNorm) ||
+    /\/migraciones\b|migraciones\.gov|radex/i.test(publication.url);
+
   const isEducationalEntityGuard =
     !hasExplicitHealthHeader &&
+    !isMigrationProcedureGuard &&
     !isCoworkingGuard &&
     !isSportsGuard &&
     (/\b(universidad|instituto superior|colegio|escuela|facultad|instituto universitario|campus universitario)\b/i.test(identityNorm) ||
@@ -7797,14 +7881,64 @@ function enforceStrictTaxonomyGuardrails(
       publication.subcategory = publication.subcategorySelections[0] || "";
     }
   } else {
-    // If genuine migration/visa entity and no category was selected or mapped, dynamically assign matching migration category from catalog
-    if ((!publication.categorySelections || publication.categorySelections.length === 0) && allValidCatalogCategories.length > 0) {
+    // If genuine migration/visa procedure, prioritize the catalog's migration category and avoid misclassifying as Education
+    if (allValidCatalogCategories.length > 0) {
       const migCat = allValidCatalogCategories.find((c) => /migra|visa|residencia|ciudadan/i.test(c));
       if (migCat) {
-        publication.categorySelections = [migCat];
-        publication.category = migCat;
+        const currentCats = Array.isArray(publication.categorySelections) ? [...publication.categorySelections] : [];
+        const filteredCats = isMigrationProcedureGuard
+          ? currentCats.filter((c) => !/educaci[oó]n|centros?\s+de\s+estudios?/i.test(c))
+          : currentCats;
+        const alreadyHasMig = filteredCats.some((c) => c.toLowerCase() === migCat.toLowerCase());
+        if (isMigrationProcedureGuard) {
+          publication.categorySelections = [migCat, ...filteredCats.filter((c) => c.toLowerCase() !== migCat.toLowerCase())];
+          publication.category = migCat;
+        } else if (!alreadyHasMig && filteredCats.length === 0) {
+          publication.categorySelections = [migCat];
+          publication.category = migCat;
+        }
       }
     }
+  }
+
+  // National/online government procedures (e.g., argentina.gob.ar/interior/migraciones) should not force Buenos Aires as activity city unless explicitly scoped to a single city in title/URL
+  if (
+    isMigrationProcedureGuard &&
+    /\.gob\.|\.gov\.|radex|tr[aá]mite\s+a\s+distancia/i.test(`${publication.url} ${allText}`) &&
+    publication.city &&
+    /^buenos\s+aires$/i.test(publication.city.trim()) &&
+    !/\bbuenos\s+aires\b|\bcaba\b/i.test(`${publication.url} ${publication.title}`)
+  ) {
+    publication.city = "";
+  }
+
+  // Mutual exclusion for "Requisitos para avanzar" + case/accent-insensitive deduplication
+  if (Array.isArray(publication.categorySelections) && publication.categorySelections.length > 0) {
+    const hasExplicitRequirement = publication.categorySelections.some((c) =>
+      /requiere\s+(?:documentaci[oó]n|idioma|pago|inversi[oó]n|visa|entrevista|inscripci[oó]n|t[ií]tulo|requisito)/i.test(
+        String(c || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+      )
+    );
+    const dedupSeen = new Set<string>();
+    publication.categorySelections = publication.categorySelections.filter((c) => {
+      const normC = String(c || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+      if (!normC) return false;
+      if (hasExplicitRequirement && /^sin\s+requisitos\s+previos$/.test(normC)) return false;
+      if (dedupSeen.has(normC)) return false;
+      dedupSeen.add(normC);
+      return true;
+    });
+    publication.category = publication.categorySelections[0] || "";
+  }
+  if (Array.isArray(publication.subcategorySelections) && publication.subcategorySelections.length > 0) {
+    const dedupSubSeen = new Set<string>();
+    publication.subcategorySelections = publication.subcategorySelections.filter((s) => {
+      const normS = String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+      if (!normS || dedupSubSeen.has(normS)) return false;
+      dedupSubSeen.add(normS);
+      return true;
+    });
+    publication.subcategory = publication.subcategorySelections[0] || "";
   }
 
   // Clean out arbitrary onboarding/test category names if any (strictly preserving valid catalog categories)
@@ -7885,7 +8019,7 @@ function enforceStrictTaxonomyGuardrails(
   if (extractedData.detectedCommentsUrl && (!publication.providerCommentsUrl || publication.providerCommentsUrl === publication.url || !publication.providerCommentsUrl.includes("maps"))) {
     publication.providerCommentsUrl = extractedData.detectedCommentsUrl;
   } else if (!publication.providerCommentsUrl || !/^https?:\/\//i.test(publication.providerCommentsUrl) || publication.providerCommentsUrl === publication.url) {
-    const cleanEntity = cleanTitleString(publication.publisherName || publication.title).split(/\s*[-–—|]\s*/)[0].trim() || publication.publisherName || publication.title;
+    const cleanEntity = cleanTitleString(publication.publisherName || publication.title).split(/\s+-\s+|\s*[–—|]\s*/)[0].trim() || publication.publisherName || publication.title;
     const parts = [
       cleanEntity,
       extractedData.detectedAddress || (publication.headquarterLocations?.[0]?.address),
@@ -7951,6 +8085,62 @@ function enforceStrictTaxonomyGuardrails(
     }).slice(0, 8);
   } else {
     publication.images = [];
+  }
+
+  publication.destinationCountries = publication.country ? [publication.country] : [];
+  const deadline = String(publication.applicationDeadline || "");
+  const parsedDeadline = new Date(deadline + "T12:00:00Z");
+  publication.applicationDeadline = /^\d{4}-\d{2}-\d{2}$/.test(deadline) && Number.isFinite(parsedDeadline.getTime()) && parsedDeadline.toISOString().startsWith(deadline) ? deadline : undefined;
+  // Price guardrail: if no explicit numeric price was found on the webpage, always select "Precio a convenir"
+  if (!publication.price || !/\d/.test(String(publication.price))) {
+    publication.price = "Precio a convenir";
+    publication.currency = "";
+    publication.pricePeriod = "";
+  }
+
+  // Passport / receiving countries guardrail: default to "all" unless explicit restrictions exist
+  const cleanRecCountries = Array.isArray(publication.receivingCountries)
+    ? publication.receivingCountries.map((c: any) => String(c || "").trim()).filter(Boolean)
+    : [];
+  if ((publication.receivingCountriesMode === "only" || publication.receivingCountriesMode === "except") && cleanRecCountries.length > 0) {
+    publication.receivingCountries = cleanRecCountries;
+  } else {
+    publication.receivingCountriesMode = "all";
+    publication.receivingCountries = [];
+  }
+
+  // HTML guardrail: eliminate double-escaped or literal <p> tags and strip unsafe XSS vectors
+  if (publication.description) {
+    publication.description = sanitizeAiHtml(publication.description);
+    if (publication.descriptionI18n) {
+      publication.descriptionI18n.es = publication.description;
+    }
+  }
+  if (Array.isArray(publication.extraDescriptions)) {
+    publication.extraDescriptions = publication.extraDescriptions.map((block: any) => {
+      const cleanBody = sanitizeAiHtml(String(block?.body || block?.bodyI18n?.es || block?.contenido || ""));
+      return {
+        ...block,
+        body: cleanBody,
+        contenido: cleanBody,
+        bodyI18n: block?.bodyI18n ? { ...block.bodyI18n, es: cleanBody } : { es: cleanBody, en: "", pt: "", it: "" },
+      };
+    });
+  }
+
+  type CatalogRoot = { name: string; subcategories: string[] };
+  const block = taxonomies?.categoryTree?.find((entry: { blockName: string; blockKey?: string }) =>
+    [entry.blockKey, entry.blockName].some(label => /^(category|categories|categorías?|categorias?)$/i.test(String(label || "").trim()))
+  );
+  if (block) {
+    const roots: CatalogRoot[] = block.parentCategories;
+    const root = [requestedCategory, ...requestedCategories, ...(publication.categorySelections || [])]
+      .map(name => roots.find(item => item.name === name)).find(Boolean);
+    publication.category = root?.name || "";
+    if (root) publication.categorySelections = [root.name, ...(publication.categorySelections || []).filter(name => !roots.some(item => item.name === name))];
+    const candidates = requestedSubcategories.length ? requestedSubcategories : publication.subcategorySelections || [];
+    publication.subcategorySelections = Array.from(new Set(candidates.filter(name => root?.subcategories.includes(name))));
+    publication.subcategory = publication.subcategorySelections[0] || "";
   }
 
   return publication;
@@ -8096,6 +8286,9 @@ async function processUrlWithAI(
     console.warn(`[AI Scraper] Parallel execution error (${uErr?.message})`);
   }
 
+  if (unifiedRes?.error?.includes("SIN_DATOS_DESCRIPTION")) {
+    throw new Error("No se pudo extraer contenido válido para la descripción de " + url);
+  }
   if (unifiedRes && unifiedRes.success && unifiedRes.data) {
     if (unifiedRes.providerUsed && unifiedRes.providerUsed !== "none") {
       providersUsed.add(unifiedRes.providerUsed);
@@ -8106,6 +8299,7 @@ async function processUrlWithAI(
     const isSinDatos = !uTitle || /^(?:sin[-_\s]*datos|no[-_\s]*disponible|n\/?a|untitled|sin[-_\s]*t[ií]tulo|title|titulo)$/i.test(String(uTitle).trim());
     const isBareEcho = Boolean(
       isSinDatos ||
+      isEchoingAdminPrompt(String(uTitle || ""), effectiveTitlePrompt) ||
       (uTitle && String(uTitle).includes("|")) ||
       (effectiveTitlePrompt &&
        uTitle &&
@@ -8174,9 +8368,7 @@ async function processUrlWithAI(
     if (unifiedRes.data.detectedPublisherName) {
       const candidateAiPub = cleanPublisherName(
         String(unifiedRes.data.detectedPublisherName).trim(),
-        url,
-        extracted.title,
-        extracted.detectedSiteName
+        url
       );
       let domainBrandCheck = "";
       try {
@@ -8186,7 +8378,7 @@ async function processUrlWithAI(
         candidateAiPub &&
         candidateAiPub.length >= 2 &&
         !isDescriptiveSloganOrServicePhrase(candidateAiPub, domainBrandCheck) &&
-        (isDescriptiveSloganOrServicePhrase(cleanPublisher, domainBrandCheck) || cleanPublisher === "Oferente")
+        (extracted.textContent?.toLowerCase().includes(candidateAiPub.toLowerCase()) || isDescriptiveSloganOrServicePhrase(cleanPublisher, domainBrandCheck) || cleanPublisher === "Oferente")
       ) {
         cleanPublisher = candidateAiPub;
         cleanContext.publisherName = candidateAiPub;
@@ -8414,19 +8606,22 @@ async function processUrlWithAI(
       );
     }
 
+    let descSucceededFromAI = false;
     if (descDedicatedRes && descDedicatedRes.success && descDedicatedRes.data?.description) {
       fallbackPub.description = descDedicatedRes.data.description;
       fallbackPub.descriptionI18n = descDedicatedRes.data.descriptionI18n || { es: descDedicatedRes.data.description, en: "", pt: "", it: "" };
+      descSucceededFromAI = true;
     } else if (canUseAI) {
       fallbackTasks.push(
         Promise.race([
           runDescriptionAgent(cleanContext, effectiveDescPrompt),
-          new Promise<null>((r) => setTimeout(() => r(null), 16000)),
+          new Promise<null>((r) => setTimeout(() => r(null), 20000)),
         ])
           .then((descFallback: any) => {
             if (descFallback?.success && descFallback.data?.description) {
               fallbackPub.description = descFallback.data.description;
               fallbackPub.descriptionI18n = descFallback.data.descriptionI18n || { es: descFallback.data.description, en: "", pt: "", it: "" };
+              descSucceededFromAI = true;
             }
           })
           .catch(() => {})
@@ -8477,6 +8672,12 @@ async function processUrlWithAI(
 
     if (fallbackTasks.length > 0) {
       await Promise.allSettled(fallbackTasks);
+    }
+
+    if (canUseAI && !descSucceededFromAI) {
+      throw new Error(
+        `La IA no pudo generar la publicación para "${url}" (falló o agotó el tiempo límite). Se canceló la generación para evitar guardar texto crudo sin procesar.`
+      );
     }
 
     if (effectiveTitlePrompt) {
@@ -8603,7 +8804,7 @@ async function processUrlWithAI(
   const cleanEntityPublisher = cleanPublisherName(cleanPublisher)
     .replace(/^(?:lead\s+enviado|formulario\s+enviado|gracias(?:\s+por(?:\s+tu)?\s+consulta)?|consulta\s+enviada|solicitud\s+enviada|confirmaci[oó]n|contacto)\s*[-–—|:]\s*/i, "")
     .replace(/\.(?:com|org|net|edu|gob|gov|io|co|es|mx|lat|ar|cl|uy|br)+/gi, "")
-    .split(/\s*[-–—|]\s*/)[0].trim() || cleanPublisher;
+    .split(/\s+-\s+|\s*[–—|]\s*/)[0].trim() || cleanPublisher;
   const primaryCleanAddr = cleanAddressForSearch(extracted.detectedAddress || unifiedRes?.data?.detectedAddress);
   const primaryHq = headquarterLocations[0] || {
     country: locInfo.primaryCountry,
@@ -8730,29 +8931,29 @@ async function processUrlWithAI(
         return "";
       }
     })(),
-    country: primaryHq.country,
-    city: primaryHq.city,
+    country: unifiedRes?.data?.activityCountry || "",
+    city: unifiedRes?.data?.activityCity || "",
+    applicationDeadline: unifiedRes?.data?.applicationDeadline,
     headquarterCountry: primaryHq.country,
     headquarterCity: primaryHq.city,
     locationAddress: primaryHq.mapUrl,
     destinationCountries: locInfo.detectedCountries.length ? locInfo.detectedCountries : [primaryHq.country],
     headquarterLocations,
-    currency: "USD",
-    price: "A consultar",
+    receivingCountriesMode: unifiedRes?.data?.receivingCountriesMode || "all",
+    receivingCountries: Array.isArray(unifiedRes?.data?.receivingCountries) ? unifiedRes.data.receivingCountries : [],
+    currency: /\d/.test(String(unifiedRes?.data?.offerPrice || "")) ? (unifiedRes?.data?.offerCurrency || "") : "",
+    price: /\d/.test(String(unifiedRes?.data?.offerPrice || "")) ? String(unifiedRes?.data?.offerPrice).trim() : "Precio a convenir",
+    pricePeriod: /\d/.test(String(unifiedRes?.data?.offerPrice || ""))
+      ? String((unifiedRes?.data as any)?.offerPricePeriod || (unifiedRes?.data as any)?.pricePeriod || "").trim()
+      : "",
     languages: Array.isArray(detectedLanguages) && detectedLanguages.length ? detectedLanguages.join(", ") : "Español",
     website: url,
     socialLinksDetailed: extracted.socialLinksExtracted || [{ kind: "web", label: "Sitio Oficial", url }],
     images: extracted.images || [],
     category: finalTaxonomyData.category || (finalTaxonomyData.categorySelections?.[0] || dynamicFallbackClassified.category || ""),
     subcategory: finalTaxonomyData.subcategory || (finalTaxonomyData.subcategorySelections?.[0] || dynamicFallbackClassified.subcategory || ""),
-    categorySelections: Array.from(new Set([
-      ...(Array.isArray(finalTaxonomyData.categorySelections) ? finalTaxonomyData.categorySelections : []),
-      ...(Array.isArray(dynamicFallbackClassified.categorySelections) ? dynamicFallbackClassified.categorySelections : []),
-    ])),
-    subcategorySelections: Array.from(new Set([
-      ...(Array.isArray(finalTaxonomyData.subcategorySelections) ? finalTaxonomyData.subcategorySelections : []),
-      ...(Array.isArray(dynamicFallbackClassified.subcategorySelections) ? dynamicFallbackClassified.subcategorySelections : []),
-    ])),
+    categorySelections: finalTaxonomyData.categorySelections?.length ? [...finalTaxonomyData.categorySelections] : [...(dynamicFallbackClassified.categorySelections || [])],
+    subcategorySelections: finalTaxonomyData.subcategorySelections?.length ? [...finalTaxonomyData.subcategorySelections] : [...(dynamicFallbackClassified.subcategorySelections || [])],
     providerActivities: (taxonomyRes?.success && Array.isArray(finalTaxonomyData.providerActivities))
       ? (finalTaxonomyData.providerActivities.length > 0
           ? finalTaxonomyData.providerActivities
@@ -8806,8 +9007,150 @@ async function processBatchWithConcurrency<T, R>(
   return results;
 }
 
+const GENERIC_MATCH_DOMAINS = new Set([
+  "instagram.com",
+  "facebook.com",
+  "fb.com",
+  "tiktok.com",
+  "youtube.com",
+  "youtu.be",
+  "linkedin.com",
+  "twitter.com",
+  "x.com",
+  "wa.me",
+  "api.whatsapp.com",
+  "linktr.ee",
+  "bio.link",
+  "beacons.ai",
+  "docs.google.com",
+  "forms.gle",
+  "drive.google.com",
+  "sites.google.com",
+  "maps.app.goo.gl",
+  "google.com",
+]);
+
+function normalizeUrlForDuplicateCheck(raw?: string | null): string {
+  const value = String(raw ?? "").trim();
+  if (!value) return "";
+  try {
+    const parsed = new URL(/^https?:\/\//i.test(value) ? value : `https://${value}`);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+    const path = parsed.pathname.replace(/\/+$/, "").toLowerCase();
+    return `${host}${path}`;
+  } catch {
+    return value
+      .toLowerCase()
+      .replace(/^https?:\/\//, "")
+      .replace(/^www\./, "")
+      .replace(/[?#].*$/, "")
+      .replace(/\/+$/, "");
+  }
+}
+
+function extractDomainForDuplicateCheck(raw?: string | null): string {
+  const value = String(raw ?? "").trim();
+  if (!value) return "";
+  try {
+    const parsed = new URL(/^https?:\/\//i.test(value) ? value : `https://${value}`);
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, "");
+    return GENERIC_MATCH_DOMAINS.has(host) ? "" : host;
+  } catch {
+    return "";
+  }
+}
+
+function normalizeProviderForDuplicateCheck(raw?: string | null): string {
+  return String(raw ?? "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+}
+
+async function attachExistingPublicationWarnings(publications: ScrapedPublication[]) {
+  if (!publications.length) return;
+  try {
+    const existingRows = await prisma.publication.findMany({
+      select: {
+        id: true,
+        title: true,
+        publisherName: true,
+        website: true,
+        status: true,
+        primaryGroupKey: true,
+      },
+      orderBy: { createdAt: "desc" },
+    });
+
+    const indexed = existingRows.map((row) => ({
+      row,
+      normUrl: normalizeUrlForDuplicateCheck(row.website),
+      domain: extractDomainForDuplicateCheck(row.website),
+      normProvider: normalizeProviderForDuplicateCheck(row.publisherName),
+    }));
+
+    for (const pub of publications) {
+      const targetUrls = new Set(
+        [normalizeUrlForDuplicateCheck(pub.url), normalizeUrlForDuplicateCheck(pub.website)].filter(Boolean)
+      );
+      const targetDomains = new Set(
+        [extractDomainForDuplicateCheck(pub.url), extractDomainForDuplicateCheck(pub.website)].filter(Boolean)
+      );
+      const targetProvider = normalizeProviderForDuplicateCheck(pub.publisherName);
+
+      const matchesById = new Map<string, ExistingPublicationMatch>();
+      const priority: Record<ExistingPublicationMatch["matchReason"], number> = {
+        url: 3,
+        domain: 2,
+        provider: 1,
+      };
+
+      for (const entry of indexed) {
+        let reason: ExistingPublicationMatch["matchReason"] | null = null;
+        if (entry.normUrl && targetUrls.has(entry.normUrl)) {
+          reason = "url";
+        } else if (entry.domain && targetDomains.has(entry.domain)) {
+          reason = "domain";
+        } else if (targetProvider.length >= 4 && entry.normProvider && entry.normProvider === targetProvider) {
+          reason = "provider";
+        }
+
+        if (reason) {
+          const prev = matchesById.get(entry.row.id);
+          if (!prev || priority[reason] > priority[prev.matchReason]) {
+            matchesById.set(entry.row.id, {
+              id: entry.row.id,
+              title: entry.row.title || "Sin título",
+              publisherName: entry.row.publisherName,
+              website: entry.row.website,
+              status: entry.row.status,
+              primaryGroupKey: entry.row.primaryGroupKey,
+              matchReason: reason,
+            });
+          }
+        }
+      }
+
+      const sortedMatches = Array.from(matchesById.values())
+        .sort((a, b) => priority[b.matchReason] - priority[a.matchReason])
+        .slice(0, 5);
+
+      if (sortedMatches.length > 0) {
+        pub.existingMatches = sortedMatches;
+      }
+    }
+  } catch (err: any) {
+    console.warn("[AI Scraper] Non-fatal error checking existing publications:", err?.message);
+  }
+}
+
 export async function POST(req: Request) {
   try {
+    const { error: authError } = await requireAdmin(req);
+    if (authError) return authError;
+
     const body = await req.json();
     const rawUrls: string[] = Array.isArray(body.urls)
       ? body.urls
@@ -8825,6 +9168,16 @@ export async function POST(req: Request) {
         { error: "Debe proporcionar al menos una URL válida para analizar." },
         { status: 400 }
       );
+    }
+
+    for (const u of urls) {
+      const safe = await validateSafePublicUrlWithDns(u);
+      if (!safe) {
+        return NextResponse.json(
+          { error: "La URL especificada no está permitida o apunta a una dirección interna reservada (SSRF)." },
+          { status: 400 }
+        );
+      }
     }
 
     const taxonomies = await getAvailableSystemTaxonomies(body.categoriesPayload, body.filterGroupsPayload);
@@ -8853,11 +9206,22 @@ export async function POST(req: Request) {
     const includeScoreScout = body.includeScoreScout !== false;
 
     const customKey = String(body.apiKey || "").trim();
+    const isValidGeminiKey = /^AIza[0-9A-Za-z_-]{20,}$/.test(customKey);
+    const isValidOpenAiKey = /^sk-(?:proj-)?[0-9A-Za-z_-]{20,}$/.test(customKey);
+    if (customKey && !isValidGeminiKey && !isValidOpenAiKey) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "La clave API personalizada no tiene un formato válido (debe comenzar con AIza... o sk-...).",
+        },
+        { status: 400 }
+      );
+    }
     const requestedProvider = String(body.provider || "auto").toLowerCase();
 
-    // Check environment variables first, then custom client-supplied API key
+    // Check environment variables first, then strictly validated custom client-supplied API key
     const geminiKey =
-      (customKey && (customKey.startsWith("AIza") || !customKey.startsWith("sk-")) ? customKey : "") ||
+      (isValidGeminiKey ? customKey : "") ||
       process.env.GEMINI_API_KEY ||
       process.env.GEMINI_KEY ||
       process.env.GOOGLE_API_KEY ||
@@ -8866,7 +9230,7 @@ export async function POST(req: Request) {
       "";
 
     const openaiKey =
-      (customKey && customKey.startsWith("sk-") ? customKey : "") ||
+      (isValidOpenAiKey ? customKey : "") ||
       process.env.OPENAI_API_KEY ||
       process.env.OPENAI_KEY ||
       process.env.NEXT_PUBLIC_OPENAI_API_KEY ||
@@ -8902,33 +9266,20 @@ export async function POST(req: Request) {
         if (providerUsed) providersUsed.add(providerUsed);
         return publication;
       } catch (err: any) {
-        if (err?.message && err.message.includes("El dominio no existe o está mal escrito")) {
-          batchErrors.push(err.message);
-          return null;
-        }
-        console.warn(`[AI Scraper] AI agent execution failed for URL ${url}, falling back to grounded extraction:`, err?.message);
-        try {
-          const extractedFallback: any = await fetchPageContent(url);
-          const fallbackPub = await createFallbackPublication(
-            extractedFallback,
-            taxonomies,
-            customBlocks,
-            customAdminPrompt,
-            customTitlePrompt,
-            customDescriptionPrompt,
-            includeScoreScout
-          );
-          providersUsed.add("extractor");
-          return enforceStrictTaxonomyGuardrails(fallbackPub, extractedFallback, taxonomies);
-        } catch (fatalErr: any) {
-          batchErrors.push(fatalErr?.message || err?.message || `Error procesando ${url}`);
-          console.error(`[AI Scraper] Critical error processing URL ${url}:`, fatalErr?.message || err?.message);
-          return null;
-        }
+        const errMsg = String(err?.message || `La IA falló al procesar ${url}. Reintentá nuevamente.`);
+        batchErrors.push(errMsg);
+        console.warn(`[AI Scraper] Aborting URL ${url} without saving raw text:`, errMsg);
+        return null;
       }
     });
 
-    const validPublications = batchResults.filter(Boolean) as ScrapedPublication[];
+    const validPublications = batchResults.filter((draft): draft is ScrapedPublication => {
+      if (!draft) return false;
+      const description = String(draft.description || "").replace(/<[^>]+>/g, "").trim();
+      if (description && !/^sin[\s_-]*datos$/i.test(description)) return true;
+      batchErrors.push("Falta una descripción verificable para " + draft.url);
+      return false;
+    });
 
     if (validPublications.length === 0) {
       const specificError = batchErrors.length > 0
@@ -8939,6 +9290,8 @@ export async function POST(req: Request) {
         { status: 400 }
       );
     }
+
+    await attachExistingPublicationWarnings(validPublications);
 
     return NextResponse.json({
       success: true,

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/app/lib/prisma";
-import { rateLimit } from "@/app/api/_lib/security";
+import { rateLimitShared } from "@/app/api/_lib/security";
 import {
   buildRotatingTitleSuggestions,
   sanitizeSuggestionText,
@@ -45,7 +45,7 @@ async function loadActivePublicationsForSuggestions() {
 }
 
 export async function GET(req: Request) {
-  const limited = rateLimit(req, "smart-search-suggestions", 90, 60_000);
+  const limited = await rateLimitShared(req, "smart-search-suggestions", 90, 60_000);
   if (limited) return limited;
 
   try {

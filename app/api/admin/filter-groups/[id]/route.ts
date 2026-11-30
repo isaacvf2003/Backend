@@ -1,10 +1,21 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/app/lib/prisma";
 import { isPriceGroupId } from "@/app/lib/ensurePriceBlock";
+import { ensureSameOriginRequest } from "@/app/api/_lib/auth";
+import { requireAdmin } from "@/app/api/_lib/guard";
 
-type Params = { params: { id: string } };
+type Params = { params: Promise<{ id: string }> };
 
 export async function PATCH(req: Request, { params }: Params) {
+  try {
+    await ensureSameOriginRequest();
+  } catch {
+    return NextResponse.json({ ok: false, error: "Origen no autorizado." }, { status: 403 });
+  }
+  const { error } = await requireAdmin();
+  if (error) return error;
+
+  const { id } = await params;
   const body = (await req.json().catch(() => ({}))) as Partial<{
     label: string;
     labelI18n: Record<string, string> | null;
@@ -19,14 +30,14 @@ export async function PATCH(req: Request, { params }: Params) {
 
   let mergedLabelI18n = body.labelI18n ?? undefined;
   if (body.visibleInCard !== undefined) {
-    const existing = await prisma.filterGroup.findUnique({ where: { id: params.id }, select: { labelI18n: true } });
+    const existing = await prisma.filterGroup.findUnique({ where: { id }, select: { labelI18n: true } });
     const base = (typeof existing?.labelI18n === "object" && existing.labelI18n !== null ? existing.labelI18n : {}) as Record<string, string>;
     const next = { ...base, ...(mergedLabelI18n ?? {}), __visibleInCard: body.visibleInCard ? "true" : "false" };
     mergedLabelI18n = next;
   }
 
   const updated = await prisma.filterGroup.update({
-    where: { id: params.id },
+    where: { id },
     data: {
       label: body.label,
       labelI18n: mergedLabelI18n,
@@ -43,10 +54,19 @@ export async function PATCH(req: Request, { params }: Params) {
 }
 
 export async function DELETE(_req: Request, { params }: Params) {
-  if (await isPriceGroupId(params.id)) {
+  try {
+    await ensureSameOriginRequest();
+  } catch {
+    return NextResponse.json({ ok: false, error: "Origen no autorizado." }, { status: 403 });
+  }
+  const { error } = await requireAdmin();
+  if (error) return error;
+
+  const { id } = await params;
+  if (await isPriceGroupId(id)) {
     return NextResponse.json({ ok: false, error: "El bloque Precio es obligatorio y no se puede eliminar." }, { status: 400 });
   }
 
-  await prisma.filterGroup.delete({ where: { id: params.id } });
+  await prisma.filterGroup.delete({ where: { id } });
   return NextResponse.json({ ok: true });
 }

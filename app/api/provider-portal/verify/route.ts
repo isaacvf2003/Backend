@@ -2,15 +2,12 @@ import { NextResponse } from "next/server";
 import {
   consumeProviderPortalMagicLink,
   getFrontendBaseUrl,
+  getPortalCookieOptions,
+  getProviderPortalCookieName,
   getProviderPortalSession,
+  signProviderPortalSession,
   verifyProviderPortalResumeToken,
 } from "@/app/api/_lib/providerPortal";
-import {
-  getProviderMfaSecret,
-  generateBase32Secret,
-  createMfaSetupToken,
-  createMfaVerifyToken,
-} from "@/app/api/_lib/providerMfa";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -47,28 +44,23 @@ export async function GET(req: Request) {
     return NextResponse.redirect(buildRedirectUrl("invalid"));
   }
 
+  let resumeParams: { action?: "resume_submission"; submissionId?: string } | undefined;
   if (resumeToken) {
     const resumePayload = verifyProviderPortalResumeToken(resumeToken);
     if (!resumePayload || resumePayload.email !== email) {
       return NextResponse.redirect(buildRedirectUrl("invalid"));
     }
+    resumeParams = {
+      action: "resume_submission",
+      submissionId: resumePayload.submissionId,
+    };
   }
 
-  const mfaSecret = await getProviderMfaSecret(email);
-  const baseUrl = getFrontendBaseUrl();
-
-  if (!mfaSecret) {
-    const tempSecret = generateBase32Secret();
-    const setupToken = createMfaSetupToken(email, tempSecret, resumeToken || undefined);
-    const mfaRedirect = new URL(`${baseUrl || ""}/panel-oferente`);
-    mfaRedirect.searchParams.set("mfa_action", "setup");
-    mfaRedirect.searchParams.set("mfa_token", setupToken);
-    return NextResponse.redirect(mfaRedirect.toString());
-  } else {
-    const verifyToken = createMfaVerifyToken(email, resumeToken || undefined);
-    const mfaRedirect = new URL(`${baseUrl || ""}/panel-oferente`);
-    mfaRedirect.searchParams.set("mfa_action", "verify");
-    mfaRedirect.searchParams.set("mfa_token", verifyToken);
-    return NextResponse.redirect(mfaRedirect.toString());
-  }
+  const sessionToken = signProviderPortalSession(email);
+  const response = NextResponse.redirect(buildRedirectUrl("ok", resumeParams));
+  response.cookies.set(getProviderPortalCookieName(), sessionToken, {
+    ...getPortalCookieOptions(),
+    maxAge: 15 * 24 * 60 * 60,
+  });
+  return response;
 }

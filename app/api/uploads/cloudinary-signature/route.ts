@@ -23,7 +23,7 @@ function corsHeaders(req: Request) {
     "Access-Control-Allow-Origin": allowOrigin,
     "Access-Control-Allow-Credentials": "true",
     "Access-Control-Allow-Methods": "POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization",
     "Vary": "Origin",
   };
 }
@@ -56,9 +56,11 @@ function signCloudinaryParams(params: Record<string, string>, apiSecret: string)
 }
 
 export async function POST(req: Request) {
-  await ensureSameOriginRequest();
-  const { error } = await requireAdmin();
-  if (error) return error;
+  const guard = await requireAdmin(req);
+  if (guard.error) return guard.error;
+  if (!guard.isAutomation) {
+    await ensureSameOriginRequest();
+  }
 
   const cloudName = process.env.CLOUDINARY_CLOUD_NAME?.trim();
   const apiKey = process.env.CLOUDINARY_API_KEY?.trim();

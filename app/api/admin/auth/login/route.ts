@@ -12,6 +12,7 @@ import {
 } from "@/app/api/_lib/auth";
 import { consumeActiveAdminCodes, createAdminCode } from "@/app/api/_lib/adminCodes";
 import { sendAdminLoginOtpCode } from "@/app/api/_lib/adminMail";
+import { rateLimitShared } from "@/app/api/_lib/security";
 import { z } from "zod";
 
 const BodySchema = z.object({
@@ -26,7 +27,9 @@ async function ensureBootstrapAdmin() {
     process.env.ADMIN_DEFAULT_PASSWORD ||
     process.env.ADMIN_ISAAC_PASSWORD ||
     process.env.ADMIN_PABLO_PASSWORD ||
-    "travelgrin2026";
+    "";
+
+  if (!defaultPassword) return;
 
   for (const email of allowed) {
     const normalized = email.trim().toLowerCase();
@@ -55,6 +58,9 @@ async function ensureBootstrapAdmin() {
 
 export async function POST(req: Request) {
   try {
+    const limited = await rateLimitShared(req, "admin_login", 6, 60_000);
+    if (limited) return limited;
+
     await ensureBootstrapAdmin();
 
     const json = await req.json();
@@ -67,39 +73,7 @@ export async function POST(req: Request) {
     }
 
     const cleanPassword = password.trim();
-    // 1. Validar contra el hash en base de datos (sensible a mayúsculas y minúsculas)
-    let ok = (await verifyPassword(cleanPassword, admin.passwordHash)) || (await verifyPassword(password, admin.passwordHash));
-
-    // 2. Si no coincide con el hash de la DB (por ejemplo, tras actualizar la variable en Vercel),
-    // comprobar si coincide EXACTAMENTE con la variable de entorno configurada para este admin.
-    if (!ok) {
-      const isaacEmail = (process.env.ADMIN_ISAAC_EMAIL || "isavidela203@gmail.com").trim().toLowerCase();
-      const pabloEmail = process.env.ADMIN_PABLO_EMAIL?.trim().toLowerCase();
-
-      let expectedEnvPassword: string | undefined;
-      if (normalizedEmail === isaacEmail && process.env.ADMIN_ISAAC_PASSWORD) {
-        expectedEnvPassword = process.env.ADMIN_ISAAC_PASSWORD;
-      } else if (pabloEmail && normalizedEmail === pabloEmail && process.env.ADMIN_PABLO_PASSWORD) {
-        expectedEnvPassword = process.env.ADMIN_PABLO_PASSWORD;
-      } else {
-        expectedEnvPassword = process.env.ADMIN_BOOTSTRAP_PASSWORD || process.env.ADMIN_DEFAULT_PASSWORD;
-      }
-
-      if (expectedEnvPassword) {
-        const trimmedEnv = expectedEnvPassword.trim();
-        // Comparación ESTRICTA y sensible a mayúsculas/minúsculas. NUNCA toLowerCase().
-        const isMatched = password === expectedEnvPassword || cleanPassword === trimmedEnv || password === trimmedEnv;
-
-        if (isMatched) {
-          ok = true;
-          const newHash = await hashPassword(cleanPassword);
-          await prisma.admin.update({
-            where: { id: admin.id },
-            data: { passwordHash: newHash },
-          }).catch(() => {});
-        }
-      }
-    }
+    const ok = (await verifyPassword(cleanPassword, admin.passwordHash)) || (await verifyPassword(password, admin.passwordHash));
 
     if (!ok) {
       return NextResponse.json({ error: "Credenciales invalidas: la contrasena ingresada no coincide." }, { status: 401 });
@@ -124,13 +98,14 @@ export async function POST(req: Request) {
     }
 
     if (!mailSent) {
-      await setAdminCookie({ adminId: admin.id, email: admin.email, role: admin.role });
-      return NextResponse.json({
-        ok: true,
-        otpRequired: false,
-        admin: { id: admin.id, email: admin.email, role: admin.role },
-        message: "Inicio de sesion exitoso.",
-      });
+      if (process.env.NODE_ENV !== "production") {
+        console.warn(`[DEV ONLY] Admin OTP code for ${admin.email}: ${code}`);
+      } else {
+        return NextResponse.json({
+          ok: false,
+          error: "No se pudo enviar el codigo de verificacion al correo. Verifica la configuracion del servidor de correo.",
+        }, { status: 500 });
+      }
     }
 
     const otpToken = createAdminLoginOtpToken({ adminId: admin.id, email: admin.email, role: admin.role });

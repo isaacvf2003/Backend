@@ -150,7 +150,7 @@ export async function GET() {
 
   return NextResponse.json(responseData, {
     headers: {
-      "Cache-Control": "public, max-age=120, s-maxage=300, stale-while-revalidate=600",
+      "Cache-Control": "no-store, must-revalidate",
     },
   });
 }
