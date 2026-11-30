@@ -200,7 +200,14 @@ function extractKnownCity(text: string, fallbackCity?: string | null): string {
 
 function cleanDanglingEnds(text: string): string {
   let res = text.replace(/[-–—|:,;]+$/, "").trim();
-  res = res.replace(/\s+(con|de|en|para|y|el|la|los|las|un|una|del|al|o|sin|por)$/i, "").trim();
+  for (let i = 0; i < 3; i += 1) {
+    const next = res
+      .replace(/\s+(con|de|en|para|y|el|la|los|las|un|una|del|al|o|sin|por|tu|tus|mi|mis|su|sus|nuestro|nuestra|a|e)$/i, "")
+      .replace(/[-–—|:,;]+$/, "")
+      .trim();
+    if (next === res) break;
+    res = next;
+  }
   return res;
 }
 
@@ -372,14 +379,20 @@ export function toCasualConversationalSuggestion(
     return `Busco cobertura médica o seguro de salud${city ? ` en ${city}` : placeSuffix}`;
   }
 
-  // 15. Housing / Alquiler / Residencia estudiantil
-  if (/(residencia\s+estudiantil)/i.test(norm)) {
+  // 15. Housing / Alquiler / Residencia estudiantil (only when the offer itself is lodging, not volunteering/study/work mentioning lodging)
+  const normCategory = normalizePlainText(context?.category ?? "");
+  const isNonHousingCategory = /(voluntariad|educaci|emple|deport|salud|migraci|negoci)/i.test(normCategory);
+  if (!isNonHousingCategory && /(residencia\s+estudiantil)/i.test(norm)) {
     if (loc === "en") return `Looking for student housing${city ? ` in ${city}` : placeSuffix}`;
     if (loc === "pt") return `Procuro residência estudantil${city ? ` em ${city}` : placeSuffix}`;
     if (loc === "it") return `Cerco residenza per studenti${city ? ` a ${city}` : placeSuffix}`;
     return `Busco residencia estudiantil${city ? ` en ${city}` : placeSuffix}`;
   }
-  if (/(alojamiento|hospedaje|alquiler|departamento|hotel|hostel)/i.test(norm)) {
+  if (
+    !isNonHousingCategory &&
+    !/(voluntariad|hosteleria|hospitalidad|curso|idioma|espanol|estudi|futbol|emple|trabajo)/i.test(norm) &&
+    /(alojamiento|hospedaje|alquiler\s+de\s+depto|alquiler\s+de\s+departamento|departamento\s+amoblado|hotel|hostel)/i.test(norm)
+  ) {
     if (loc === "en") return `Looking for apartment rental or lodging${city ? ` in ${city}` : placeSuffix}`;
     if (loc === "pt") return `Procuro aluguel de apartamento ou hospedagem${city ? ` em ${city}` : placeSuffix}`;
     if (loc === "it") return `Cerco affitto o alloggio${city ? ` a ${city}` : placeSuffix}`;
@@ -898,7 +911,7 @@ async function safeFetchHtml(urlRaw: string, timeoutMs = 1500): Promise<{ finalU
   return null;
 }
 
-function extractHtmlSignals(html: string, baseUrl: string) {
+function extractHtmlSignals(html: string, baseUrl: string, focusKeywords: string[]) {
   const cleanHtml = html
     .replace(/<script[\s\S]*?<\/script>/gi, " ")
     .replace(/<style[\s\S]*?<\/style>/gi, " ");
@@ -944,6 +957,7 @@ function extractHtmlSignals(html: string, baseUrl: string) {
 
   const hqLinks: string[] = [];
   const offeringLinks: string[] = [];
+  const linkScores = new Map<string, number>();
   let baseOrigin = "";
   try {
     baseOrigin = new URL(baseUrl).origin;
@@ -962,6 +976,11 @@ function extractHtmlSignals(html: string, baseUrl: string) {
         if (resolved.origin !== baseOrigin) continue;
         if (resolved.pathname === new URL(baseUrl).pathname) continue;
         const pathAndLabel = normalizePlainText(`${resolved.pathname} ${label}`);
+        const relevance = focusKeywords.filter(keyword => pathAndLabel.includes(keyword)).length;
+        if (relevance) {
+          linkScores.set(resolved.href, relevance);
+          if (!offeringLinks.includes(resolved.href)) offeringLinks.push(resolved.href);
+        }
         if (/\b(sede|sedes|sucursal|sucursales|campus|contacto|ubicacion|donde estamos|location|address|contact)\b/i.test(pathAndLabel)) {
           if (!hqLinks.includes(resolved.toString())) hqLinks.push(resolved.toString());
         } else if (/\b(carrera|carreras|curso|cursos|programa|programas|servicio|servicios|oferta|facultad|academ|plan|planes|esim)\b/i.test(pathAndLabel)) {
@@ -973,9 +992,9 @@ function extractHtmlSignals(html: string, baseUrl: string) {
     }
   }
 
-  const textSnippet = normalizePlainText(
-    [titleMatch, metaDescMatch, ...headings, ...paragraphs, ...extractedAddresses].join(" ")
-  ).slice(0, 3000);
+  offeringLinks.sort((a, b) => (linkScores.get(b) || 0) - (linkScores.get(a) || 0));
+  const textSnippet = [titleMatch, metaDescMatch, ...headings, ...paragraphs]
+    .map(text => sanitizeSuggestionText(text, 400)).filter(Boolean).join("\n").slice(0, 3000);
 
   return { textSnippet, extractedAddresses, hqLinks, offeringLinks };
 }
@@ -1001,9 +1020,9 @@ export async function safeScrapeOfficialWebsite(
     return { ok: false, url, textSnippet: "", extractedAddresses: [], fetchedAt: Date.now() };
   }
 
-  const cacheKey = `${url}|${wantsAddressOrHq ? "hq" : "gen"}|${focusKeywords.slice(0, 2).join(",")}`;
+  const cacheKey = `${url}|${wantsAddressOrHq ? "hq" : "gen"}|${focusKeywords.join(",")}`;
   const cache = getSafeScrapeCache();
-  const cached = cache.get(cacheKey) || cache.get(url);
+  const cached = cache.get(cacheKey);
   if (cached && Date.now() - cached.fetchedAt < SCRAPE_CACHE_TTL_MS) {
     return cached;
   }
@@ -1017,19 +1036,17 @@ export async function safeScrapeOfficialWebsite(
       extractedAddresses: [],
       fetchedAt: Date.now(),
     };
-    setBoundedCache(url, fail);
+    setBoundedCache(cacheKey, fail);
     return fail;
   }
 
-  const rootSignals = extractHtmlSignals(rootRes.html, rootRes.finalUrl);
+  const rootSignals = extractHtmlSignals(rootRes.html, rootRes.finalUrl, focusKeywords);
   let combinedText = rootSignals.textSnippet;
   let combinedAddresses = [...rootSignals.extractedAddresses];
   let subpageChecked: string | undefined;
 
-  const rootHasAllFocus =
-    focusKeywords.length > 0 && focusKeywords.every((kw) => combinedText.includes(kw));
   const needsSubpageForHq = wantsAddressOrHq && combinedAddresses.length === 0 && rootSignals.hqLinks.length > 0;
-  const needsSubpageForOffering = !rootHasAllFocus && rootSignals.offeringLinks.length > 0;
+  const needsSubpageForOffering = rootSignals.offeringLinks.length > 0;
 
   const targetSubpage = needsSubpageForHq
     ? rootSignals.hqLinks[0]
@@ -1040,8 +1057,8 @@ export async function safeScrapeOfficialWebsite(
   if (targetSubpage) {
     const subRes = await safeFetchHtml(targetSubpage, 1100);
     if (subRes && subRes.html) {
-      const subSignals = extractHtmlSignals(subRes.html, subRes.finalUrl);
-      combinedText = `${combinedText} ${subSignals.textSnippet}`.slice(0, 4200);
+      const subSignals = extractHtmlSignals(subRes.html, subRes.finalUrl, focusKeywords);
+      combinedText = `${subSignals.textSnippet}\n${combinedText}`.slice(0, 4200);
       combinedAddresses = Array.from(
         new Set([...combinedAddresses, ...subSignals.extractedAddresses])
       ).slice(0, 4);
@@ -1059,7 +1076,6 @@ export async function safeScrapeOfficialWebsite(
   };
 
   setBoundedCache(cacheKey, result);
-  if (!cache.has(url)) setBoundedCache(url, result);
   return result;
 }
 
@@ -1079,7 +1095,7 @@ export function evaluateOfficialWebConfirmation(
     return { status: "unreachable", evidence: "" };
   }
 
-  const text = scrape.textSnippet;
+  const text = normalizePlainText(scrape.textSnippet);
   const cleanTokens = queryTokens.map((t) => normalizePlainText(t)).filter((t) => t.length >= 3);
 
   if (requiredCareer) {

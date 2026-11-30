@@ -39,9 +39,9 @@ export async function getAdminFromCookie() {
   }
 }
 
-export function setAdminCookie(token: string) {
+export async function setAdminCookie(token: string) {
   const isProd = process.env.NODE_ENV === "production";
-  cookies().set(adminCookieName, token, {
+  (await cookies()).set(adminCookieName, token, {
     httpOnly: true,
     sameSite: "lax",
     secure: isProd,
@@ -50,8 +50,8 @@ export function setAdminCookie(token: string) {
   });
 }
 
-export function clearAdminCookie() {
-  cookies().set(adminCookieName, "", {
+export async function clearAdminCookie() {
+  (await cookies()).set(adminCookieName, "", {
     httpOnly: true,
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production",

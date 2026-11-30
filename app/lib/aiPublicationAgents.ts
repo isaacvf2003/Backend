@@ -90,25 +90,26 @@ export function extractRequestedCount(prompt?: string): number | null {
     nueve: 9,
     diez: 10,
   };
-  const wordMatch = p.match(/\b(un|una|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez)\s*(?:preguntas?|faq|items?|puntos?|consultas?|p[aá]r?r?af?o?s?)\b/i);
+  const wordMatch = p.match(/\b(un|una|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez)\s*(?:preguntas?|faq|[ií]tems?|puntos?|secci[oó]n(?:es)?|apartados?|consultas?|p[aá]r?r?af?o?s?)\b/i);
   if (wordMatch && wordMatch[1] && wordMap[wordMatch[1]]) {
     return wordMap[wordMatch[1]];
   }
-  const digitMatch = p.match(/\b(\d+)\s*(?:preguntas?|faq|items?|puntos?|consultas?|p[aá]r?r?af?o?s?)\b/i);
+  const digitMatch = p.match(/\b(\d+)\s*(?:preguntas?|faq|[ií]tems?|puntos?|secci[oó]n(?:es)?|apartados?|consultas?|p[aá]r?r?af?o?s?)\b/i);
   if (digitMatch && digitMatch[1]) {
     return parseInt(digitMatch[1], 10);
   }
-  const broadMatch = p.match(/\b(1\d|[1-9])\b/);
+  const broadMatch = p.trim().match(/^(1\d|[1-9])$/);
   if (broadMatch && broadMatch[1]) {
     return parseInt(broadMatch[1], 10);
   }
   return null;
 }
 
-export function detectPromptColors(prompt: string): { titleColor?: string; bodyColor?: string } {
+export function detectPromptColors(prompt: string): { titleColor?: string; bodyColor?: string; bodyBold?: boolean } {
   const p = (prompt || "").toLowerCase();
   let titleColor: string | undefined;
   let bodyColor: string | undefined;
+  let bodyBold = false;
 
   const colorMap: Record<string, string> = {
     azul: "#0066cc",
@@ -142,38 +143,50 @@ export function detectPromptColors(prompt: string): { titleColor?: string; bodyC
     negros: "#000000",
     negra: "#000000",
     negras: "#000000",
+    negrita: "#000000",
+    negritas: "#000000",
+    gruesa: "#000000",
+    gruesas: "#000000",
+    grueso: "#000000",
+    gruesos: "#000000",
+    bold: "#000000",
     gris: "#4b5563",
     grises: "#4b5563",
     blanco: "#ffffff",
     blancos: "#ffffff",
   };
 
-  const COLOR_NAMES_PATTERN = "rojo|rojos|roja|rojas|azul|azules|celeste|celestes|verde|verdes|violeta|violetas|morado|morados|p[uú]rpura|purpura|naranja(?:\\s+claro)?|naranjas|amarillo|amarillos|amarilla|amarillas|dorado|dorados|dorada|doradas|negro|negros|negra|negras|gris|grises|blanco|blancos";
+  const COLOR_NAMES_PATTERN = "rojo|rojos|roja|rojas|azul|azules|celeste|celestes|verde|verdes|violeta|violetas|morado|morados|p[uú]rpura|purpura|naranja(?:\\s+claro)?|naranjas|amarillo|amarillos|amarilla|amarillas|dorado|dorados|dorada|doradas|negro(?:\\s+grueso)?|negros(?:\\s+gruesos)?|negra(?:\\s+gruesa)?|negras(?:\\s+gruesas)?|negritas?|grues[oa]s?|bold|gris|grises|blanco|blancos";
 
   // Specific question/title target match (including "los títulos de esos párrafos deben ser en..." o "de color negras bold las preguntas"):
   const titleColorMatch =
-    p.match(new RegExp(`(?:preguntas?|t[ií]tulos?|subt[ií]tulos?|encabezados?)(?:\\s+(?:de\\s+(?:esos?|cada|los|ambos)\\s+p[aá]r?r?af?o?s?|del\\s+p[aá]rrafo|principales?))?(?:\\s+(?:deben\\s+(?:ser|estar|ir)|tienen\\s+que\\s+(?:ser|estar|ir)|van|sean|en|de|con|color|letras?|texto|bold|negritas?))*\\s+(${COLOR_NAMES_PATTERN})`, "i")) ||
-    p.match(new RegExp(`(?:de\\s+)?(?:color\\s+)?(${COLOR_NAMES_PATTERN})(?:\\s+bold|\\s+negritas?)?\\s+(?:para|en)?\\s*(?:las?\\s+preguntas?|el\\s+t[ií]tulo|los\\s+t[ií]tulos?|subt[ií]tulos?)`, "i")) ||
-    p.match(new RegExp(`(?:en|de|con)\\s+(?:color\\s+)?(${COLOR_NAMES_PATTERN})\\s+(?:para\\s+)?(?:el\\s+t[ií]tulo|los\\s+t[ií]tulos?|las?\\s+preguntas?|subt[ií]tulos?)`, "i"));
+    p.match(new RegExp(`(?:preguntas?|t[ií]tulos?|subt[ií]tulos?|encabezados?)(?:\\s+(?:de\\s+(?:esos?|cada|los|ambos)\\s+p[aá]r?r?af?o?s?|del\\s+p[aá]rrafo|principales?))?(?:\\s+(?:deben\\s+(?:ser|estar|ir)|tienen\\s+que\\s+(?:ser|estar|ir)|van|sean|en|de|con|color|letras?|texto|bold|negritas?|grues[oa]s?))*\\s+(${COLOR_NAMES_PATTERN})`, "i")) ||
+    p.match(new RegExp(`(?:de\\s+)?(?:color\\s+|letras?\\s+)?(${COLOR_NAMES_PATTERN})(?:\\s+bold|\\s+negritas?|\\s+grues[oa]s?)?\\s+(?:para|en)?\\s*(?:las?\\s+preguntas?|el\\s+t[ií]tulo|los\\s+t[ií]tulos?|subt[ií]tulos?)`, "i")) ||
+    p.match(new RegExp(`(?:en|de|con)\\s+(?:color\\s+|letras?\\s+)?(${COLOR_NAMES_PATTERN})(?:\\s+grues[oa]s?|\\s+negritas?|\\s+bold)?\\s+(?:para\\s+)?(?:el\\s+t[ií]tulo|los\\s+t[ií]tulos?|las?\\s+preguntas?|subt[ií]tulos?)`, "i"));
 
   if (titleColorMatch && titleColorMatch[1]) {
     const rawMatched = titleColorMatch[1].trim().toLowerCase();
     titleColor = colorMap[rawMatched] || colorMap[rawMatched.split(/\s+/)[0]];
   }
 
-  // Specific answer/body target match (including "sus respuestas de color naranja claro"):
+  // Specific answer/body target match (including "sus respuestas de color naranja claro" or "respuestas en letra negra gruesa"):
   const bodyColorMatch =
-    p.match(new RegExp(`(?:respuestas?|su\\s+respuesta|sus\\s+respuestas|cuerpo|texto|explicaci[oó]n)\\s+(?:deben\\s+(?:ser|estar|ir)|tienen\\s+que\\s+(?:ser|estar|ir)|van|sean|en|de|con)?\\s*(?:color|letras?|texto)?\\s*(${COLOR_NAMES_PATTERN})`, "i")) ||
-    p.match(new RegExp(`(?:letras?|texto)?\\s*(${COLOR_NAMES_PATTERN})\\s+(?:para|en)\\s+(?:las?\\s+respuestas?|sus?\\s+respuestas?|el\\s+cuerpo|el\\s+texto|la\\s+explicaci[oó]n)`, "i")) ||
-    p.match(new RegExp(`(?:en|de|con)\\s+(?:color\\s+)?(${COLOR_NAMES_PATTERN})\\s+(?:para\\s+)?(?:la\\s+respuesta|las?\\s+respuestas?|sus?\\s+respuestas?|el\\s+texto|el\\s+cuerpo|la\\s+explicaci[oó]n)`, "i"));
+    p.match(new RegExp(`(?:respuestas?|su\\s+respuesta|sus\\s+respuestas|explicaci[oó]n)\\s+(?:deben\\s+(?:ser|estar|ir)|tienen\\s+que\\s+(?:ser|estar|ir)|van|sean|en|de|con)?\\s*(?:color|letras?|texto)?\\s*(${COLOR_NAMES_PATTERN})`, "i")) ||
+    p.match(new RegExp(`(?:letras?|texto)?\\s*(${COLOR_NAMES_PATTERN})\\s+(?:para|en)\\s+(?:las?\\s+respuestas?|sus?\\s+respuestas?|la\\s+explicaci[oó]n)`, "i")) ||
+    p.match(new RegExp(`(?:en|de|con)\\s+(?:color\\s+|letras?\\s+)?(${COLOR_NAMES_PATTERN})\\s+(?:para\\s+)?(?:la\\s+respuesta|las?\\s+respuestas?|sus?\\s+respuestas?|la\\s+explicaci[oó]n)`, "i"));
 
   if (bodyColorMatch && bodyColorMatch[1]) {
     const rawMatched = bodyColorMatch[1].trim().toLowerCase();
     bodyColor = colorMap[rawMatched] || colorMap[rawMatched.split(/\s+/)[0]];
+    if (/(?:respuestas?|explicaci[oó]n)[\s\S]{0,35}(?:grues[oa]s?|negritas?|bold)|(?:grues[oa]s?|negritas?|bold)[\s\S]{0,25}(?:respuestas?|explicaci[oó]n)/i.test(p)) {
+      bodyBold = true;
+    }
   }
 
+  const isSelectiveBoldRequest = /\b(?:algunas?\s+partes?|ciertas?\s+partes?|partes?\s+importantes?|palabras?\s+claves?|frases?\s+claves?|donde\s+(?:yo\s+)?quier[oa]|resaltad[oa]s?)\b/i.test(p);
+
   // Fallback broad matching if not targeted:
-  if (!titleColor) {
+  if (!titleColor && !isSelectiveBoldRequest) {
     if (/\bceleste[s]?\b|color\s+celeste|en\s+celeste/i.test(p)) titleColor = "#0284c7";
     else if (/\b(?:de\s+)?azul(?:es)?\b|color\s+azul|en\s+azul/i.test(p)) titleColor = "#0066cc";
     else if (/\brojo[as]?\b|color\s+rojo|en\s+rojo/i.test(p)) titleColor = "#dc2626";
@@ -183,67 +196,183 @@ export function detectPromptColors(prompt: string): { titleColor?: string; bodyC
     else if (/\bnaranja\b/i.test(p)) titleColor = "#ea580c";
   }
 
-  if (!bodyColor) {
-    if (/(?:respuesta|texto|cuerpo|letras?)\s+(?:en\s+|de\s+)?negr[oas]+/i.test(p) || /\ben\s+negr[oas]+/i.test(p)) bodyColor = "#000000";
-    else if (/(?:respuesta|texto)\s+(?:en\s+|de\s+)?azul/i.test(p)) bodyColor = "#0066cc";
-    else if (/(?:respuesta|texto)\s+(?:en\s+|de\s+)?rojo/i.test(p)) bodyColor = "#dc2626";
-    else if (/(?:respuesta|texto)\s+(?:en\s+|de\s+)?amarill[oas]/i.test(p)) bodyColor = "#ca8a04";
+  if (!bodyColor && !isSelectiveBoldRequest) {
+    if (/(?:respuestas?|explicaci[oó]n)\s+(?:en\s+|de\s+)?(?:color\s+|letras?\s+)?negr[oas]+/i.test(p)) bodyColor = "#000000";
+    else if (/(?:respuestas?|explicaci[oó]n)\s+(?:en\s+|de\s+)?azul/i.test(p)) bodyColor = "#0066cc";
+    else if (/(?:respuestas?|explicaci[oó]n)\s+(?:en\s+|de\s+)?rojo/i.test(p)) bodyColor = "#dc2626";
+    else if (/(?:respuestas?|explicaci[oó]n)\s+(?:en\s+|de\s+)?amarill[oas]/i.test(p)) bodyColor = "#ca8a04";
   }
 
-  return { titleColor, bodyColor };
+  return { titleColor, bodyColor, bodyBold };
+}
+
+export function sanitizeAiHtml(html: string): string {
+  if (!html) return "";
+  let res = String(html).trim();
+  res = res.replace(/^```(?:html)?\s*/i, "").replace(/\s*```$/i, "").trim();
+
+  // Safely unescape double-escaped formatting tags ONLY (never unescape script/iframe/svg/img)
+  res = res
+    .replace(/&lt;(\/?(?:p|strong|b|em|i|u|ul|ol|li|br)(?:\s*\/)?)&gt;/gi, "<$1>")
+    .replace(/&lt;(strong|b|span|p)\s+style=(?:&quot;|")([^"&<>]+)(?:&quot;|")&gt;/gi, (_m, tag, styleVal) => {
+      const safeStyle = String(styleVal)
+        .split(";")
+        .map((part) => part.trim())
+        .filter((part) => /^(?:color|font-weight|font-style|text-decoration)\s*:\s*[#a-z0-9\s(),.%-]+$/i.test(part))
+        .join("; ");
+      return safeStyle ? `<${tag} style="${safeStyle};">` : `<${tag}>`;
+    })
+    .replace(/&lt;\/(span|strong|b|p)&gt;/gi, "</$1>");
+
+  // Strip dangerous XSS tags/attributes unconditionally
+  res = res
+    .replace(/<(script|iframe|object|embed|style|svg)[^>]*>[\s\S]*?<\/\1>/gi, "")
+    .replace(/<(?:script|iframe|object|embed|style|svg)[^>]*\/?>/gi, "")
+    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
+    .replace(/javascript\s*:/gi, "");
+
+  // Fix malformed nested <p> tags or <p> accidentally placed inside <strong>/<span>
+  res = res
+    .replace(/<(strong|b|span)([^>]*)>\s*<p[^>]*>/gi, "<p><$1$2>")
+    .replace(/<\/p>\s*<\/(strong|b|span)>/gi, "</$1></p>")
+    .replace(/<p[^>]*>\s*<p[^>]*>/gi, "<p>")
+    .replace(/<\/p>\s*<\/p>/gi, "</p>")
+    .replace(/<p[^>]*>\s*<\/p>/gi, "");
+
+  return res.trim();
+}
+
+export function isEchoingAdminPrompt(outputText: string, adminPrompt?: string): boolean {
+  const rawPrompt = String(adminPrompt || "").trim();
+  if (!rawPrompt || rawPrompt.length < 18) return false;
+  const normalizeForEcho = (value: string) =>
+    String(value || "")
+      .replace(/<[^>]+>/g, " ")
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-z0-9\s]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  const outNorm = normalizeForEcho(outputText);
+  const promptNorm = normalizeForEcho(rawPrompt);
+  if (!outNorm || !promptNorm) return false;
+  if (outNorm === promptNorm) return true;
+  if (promptNorm.length >= 24 && outNorm.includes(promptNorm.slice(0, Math.min(promptNorm.length, 60)))) return true;
+  if (outNorm.length >= 24 && promptNorm.includes(outNorm)) return true;
+  const outWords = outNorm.split(" ").filter((w) => w.length >= 3);
+  const promptWordsSet = new Set(promptNorm.split(" ").filter((w) => w.length >= 3));
+  if (outWords.length >= 4 && promptWordsSet.size >= 4) {
+    const overlap = outWords.filter((w) => promptWordsSet.has(w)).length;
+    if (overlap / outWords.length >= 0.72) return true;
+  }
+  return false;
 }
 
 export function applyPromptColorStyles(html: string, prompt?: string): string {
-  if (!html || !prompt) return html;
-  const { titleColor, bodyColor } = detectPromptColors(prompt);
-  if (!titleColor && !bodyColor) return html;
+  if (!html) return html;
 
-  let res = html;
+  // Sanitize broken/escaped HTML first and convert markdown **bold** or __bold__
+  let res = sanitizeAiHtml(html)
+    .replace(/\*\*([^*\n]+)\*\*/g, '<strong style="color: #000000; font-weight: 700;">$1</strong>')
+    .replace(/__([^_\n]+)__/g, '<strong style="color: #000000; font-weight: 700;">$1</strong>');
+
+  // Ensure every <strong> or <b> without an explicit color defaults to #000000 and font-weight: 700
+  res = res.replace(/<(strong|b)(?:\s+style="([^"]*)")?>([\s\S]*?)<\/\1>/gi, (_m, tag, existingStyle, content) => {
+    const styleStr = String(existingStyle || "").trim();
+    const hasColor = /\bcolor\s*:/i.test(styleStr);
+    const hasWeight = /\bfont-weight\s*:/i.test(styleStr);
+    const parts = [styleStr.replace(/;+\s*$/, "")].filter(Boolean);
+    if (!hasColor) parts.push("color: #000000");
+    if (!hasWeight) parts.push("font-weight: 700");
+    return `<${tag} style="${parts.join("; ")};">${content}</${tag}>`;
+  });
+
+  if (!prompt) return sanitizeAiHtml(res);
+  const { titleColor, bodyColor, bodyBold } = detectPromptColors(prompt);
+  if (!titleColor && !bodyColor && !bodyBold) return sanitizeAiHtml(res);
 
   // 1. Title/Question/Heading Color Styling
   if (titleColor) {
     if (/<(strong|b)[\s>]/i.test(res)) {
-      res = res.replace(/<(strong|b)(?:\s+style="([^"]*)")?>(.*?)<\/\1>/gi, (match, tag, existingStyle, content) => {
-        const cleanStyle = (existingStyle || "").replace(/color\s*:\s*[^;]+;?/gi, "").trim();
-        const newStyle = cleanStyle ? `color: ${titleColor}; ${cleanStyle}` : `color: ${titleColor};`;
+      res = res.replace(/<(strong|b)(?:\s+style="([^"]*)")?>([\s\S]*?)<\/\1>/gi, (_match, tag, existingStyle, content) => {
+        const cleanStyle = (existingStyle || "")
+          .replace(/color\s*:\s*[^;]+;?/gi, "")
+          .replace(/font-weight\s*:\s*[^;]+;?/gi, "")
+          .trim()
+          .replace(/;+\s*$/, "");
+        const newStyle = cleanStyle
+          ? `color: ${titleColor}; font-weight: 700; ${cleanStyle};`
+          : `color: ${titleColor}; font-weight: 700;`;
         return `<${tag} style="${newStyle}">${content}</${tag}>`;
       });
     } else {
-      res = res.replace(/(<p[^>]*>)?(¿[^?]+\?|(?:\d+\.|\*|-)?\s*[A-ZÁÉÍÓÚÑ][^?\n\r]+?\?)/gi, (match, pTag, question) => {
-        return `${pTag || ""}<strong style="color: ${titleColor};">${question}</strong>`;
+      res = res.replace(/(<p[^>]*>)?(\u00bf[^?<>]+\?|(?:\d+\.|\*|-)?\s*[A-Z\u00c1\u00c9\u00cd\u00d3\u00da\u00d1][^?<>\n\r]+?\?)/gi, (_match, pTag, question) => {
+        return `${pTag || ""}<strong style="color: ${titleColor}; font-weight: 700;">${question}</strong>`;
       });
     }
   }
 
-  // 2. Body/Answer/Explanation Color Styling
-  if (bodyColor) {
+  // 2. Body/Answer/Explanation Color Styling (strictly scoped inside a single <p>...</p>)
+  if (bodyColor || bodyBold) {
+    const bodyStyleStr = `${bodyColor ? `color: ${bodyColor};` : ""}${bodyBold ? " font-weight: 700;" : ""}`.trim();
     if (/<br\s*\/?>/i.test(res)) {
-      res = res.replace(/(<p[^>]*>[\s\S]*?<br\s*\/?>)([\s\S]*?)(<\/p>)/gi, (match, before, answer, after) => {
+      res = res.replace(/(<p[^>]*>(?:(?!<\/p>)[\s\S])*?<br\s*\/?>)((?:(?!<\/p>)[\s\S])*?)(<\/p>)/gi, (_match, before, answer, after) => {
         const cleanAnswer = answer.replace(/<span\s+style="color\s*:\s*[^"]*"[^>]*>([\s\S]*?)<\/span>/gi, "$1").trim();
-        return `${before}<span style="color: ${bodyColor};">${cleanAnswer}</span>${after}`;
+        return `${before}<span style="${bodyStyleStr}">${cleanAnswer}</span>${after}`;
       });
     } else if (/<(?:strong|b)[\s>]/i.test(res)) {
-      res = res.replace(/(<p[^>]*>[\s\S]*?<\/(?:strong|b)>)([\s\S]*?)(<\/p>)/gi, (match, before, answer, after) => {
+      res = res.replace(/(<p[^>]*>(?:(?!<\/p>)[\s\S])*?<\/(?:strong|b)>)((?:(?!<\/p>)[\s\S])*?)(<\/p>)/gi, (match, before, answer, after) => {
         if (!answer.trim()) return match;
         const cleanAnswer = answer.replace(/<span\s+style="color\s*:\s*[^"]*"[^>]*>([\s\S]*?)<\/span>/gi, "$1").trim();
-        return `${before} <span style="color: ${bodyColor};">${cleanAnswer}</span>${after}`;
+        return `${before} <span style="${bodyStyleStr}">${cleanAnswer}</span>${after}`;
       });
     } else {
-      res = res.replace(/(<p[^>]*>)([\s\S]*?)(<\/p>)/gi, (match, before, content, after) => {
+      res = res.replace(/(<p[^>]*>)((?:(?!<\/p>)[\s\S])*?)(<\/p>)/gi, (match, before, content, after) => {
         if (/<(?:strong|b)[^>]*>.*<\/(?:strong|b)>/i.test(content)) {
           return match;
         }
-        return `${before}<span style="color: ${bodyColor};">${content}</span>${after}`;
+        return `${before}<span style="${bodyStyleStr}">${content}</span>${after}`;
       });
     }
   }
 
-  return res;
+  return sanitizeAiHtml(res);
+}
+
+export function extractFaqQuestionCount(prompt?: string): number | null {
+  if (!prompt) return null;
+  const p = prompt.toLowerCase();
+  const wordMap: Record<string, number> = {
+    un: 1, una: 1, uno: 1,
+    dos: 2,
+    tres: 3,
+    cuatro: 4,
+    cinco: 5,
+    seis: 6,
+    siete: 7,
+    ocho: 8,
+    nueve: 9,
+    diez: 10,
+  };
+  const wordMatch = p.match(/\b(un|una|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez)\s*(?:preguntas?(?:\s+frecuentes?)?|faq|consultas?)\b/i);
+  if (wordMatch && wordMatch[1] && wordMap[wordMatch[1]]) {
+    return wordMap[wordMatch[1]];
+  }
+  const digitMatch = p.match(/\b(\d+)\s*(?:preguntas?(?:\s+frecuentes?)?|faq|consultas?)\b/i);
+  if (digitMatch && digitMatch[1]) {
+    return parseInt(digitMatch[1], 10);
+  }
+  const broadMatch = p.trim().match(/^(1\d|[1-9])$/);
+  if (broadMatch && broadMatch[1]) {
+    return parseInt(broadMatch[1], 10);
+  }
+  return null;
 }
 
 export function enforceFaqCountAndFilter(html: string, prompt?: string): string {
-  if (!html || !prompt) return html;
-  const requestedCount = extractRequestedCount(prompt);
+  if (!html || !prompt || !/\bfaq\b|preguntas?\s+(?:frecuentes?|y\s+respuestas?|con\s+respuestas?)/i.test(prompt)) return html;
+  const requestedCount = extractFaqQuestionCount(prompt);
   if (!requestedCount || requestedCount <= 0) return html;
 
   const UI_TRASH_REGEX =
@@ -310,6 +439,9 @@ export function extractParagraphCount(prompt?: string): number | null {
 export function enforceDescriptionParagraphCount(descHtml: string, prompt?: string): string {
   if (!descHtml) return "";
   const count = extractParagraphCount(prompt);
+  if (!count || count <= 0) {
+    return enforceParagraphWordLimit(descHtml, prompt);
+  }
 
   // Normalize any <h1>..<h6> headings followed by <p> into <p><strong>Heading</strong><br/>Body</p>
   let resHtml = descHtml.replace(
@@ -458,49 +590,84 @@ export function extractParagraphWordLimit(prompt?: string): number | null {
   return null;
 }
 
+function trimHtmlWordsPreservingTags(htmlFragment: string, maxWords: number): string {
+  const tokens = htmlFragment.match(/<[^>]+>|[^<]+/g) || [];
+  let wordsKept = 0;
+  const openTags: string[] = [];
+  let out = "";
+
+  for (const token of tokens) {
+    if (token.startsWith("<")) {
+      const closeMatch = token.match(/^<\/\s*([a-z0-9]+)/i);
+      const openMatch = token.match(/^<\s*([a-z0-9]+)/i);
+      const isSelfClosing = /\/\s*>$/.test(token) || /^<\s*br\b/i.test(token);
+
+      if (closeMatch) {
+        const tagName = closeMatch[1].toLowerCase();
+        const lastIdx = openTags.lastIndexOf(tagName);
+        if (lastIdx !== -1) {
+          openTags.splice(lastIdx, 1);
+          out += token;
+        }
+      } else if (wordsKept < maxWords) {
+        out += token;
+        if (openMatch && !isSelfClosing) {
+          openTags.push(openMatch[1].toLowerCase());
+        }
+      }
+      continue;
+    }
+
+    if (wordsKept >= maxWords) continue;
+
+    const words = token.trim().split(/\s+/).filter(Boolean);
+    if (words.length === 0) {
+      out += token;
+      continue;
+    }
+
+    const remaining = maxWords - wordsKept;
+    if (words.length <= remaining) {
+      out += token;
+      wordsKept += words.length;
+    } else {
+      const leadingSpace = /^\s/.test(token) ? " " : "";
+      let sliced = words.slice(0, remaining).join(" ");
+      sliced = sliced
+        .replace(/[\s,:;|\-–—.]+$/, "")
+        .replace(/\b(?:y|e|o|u|de|del|en|con|para|por|a|al|sin|sobre|hacia|desde|hasta|un|una|el|la|los|las|sus|su)\s*$/i, "")
+        .replace(/[\s,:;|\-–—.]+$/, "")
+        .trim();
+      out += `${leadingSpace}${sliced}`;
+      wordsKept = maxWords;
+    }
+  }
+
+  while (openTags.length > 0) {
+    const tag = openTags.pop();
+    out += `</${tag}>`;
+  }
+
+  out = out.trim();
+  const plainEnd = out.replace(/<[^>]+>/g, "").trim();
+  if (plainEnd && !/[.!?]$/.test(plainEnd)) {
+    out += ".";
+  }
+  return out;
+}
+
 export function enforceParagraphWordLimit(html: string, prompt?: string): string {
   if (!html) return "";
   const maxWords = extractParagraphWordLimit(prompt);
   if (!maxWords || maxWords <= 0) return html;
 
   return html.replace(/<p([^>]*)>([\s\S]*?)<\/p>/gi, (match, attrs, inner) => {
-    // Check inner text words
     const plainText = inner.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
     const words = plainText.split(/\s+/).filter(Boolean);
     if (words.length <= maxWords) return match;
 
-    // Check if there is a heading like <strong ...>...</strong> or <b ...>...</b> or <span ...>...</span>
-    const headingMatch = inner.match(/^(\s*<(?:strong|b|span)(?:\s+style="[^"]*")?[^>]*>[\s\S]*?<\/(?:strong|b|span)>\s*[:\-–]?\s*)([\s\S]*)$/i);
-    if (headingMatch) {
-      const headingTag = headingMatch[1].trim();
-      const headingPlain = headingTag.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-      const headingWordCount = headingPlain.split(/\s+/).filter(Boolean).length;
-      const remainingWords = Math.max(3, maxWords - headingWordCount);
-
-      const restPlain = headingMatch[2].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-      const restWords = restPlain.split(/\s+/).filter(Boolean);
-      let trimmedRest = restWords.slice(0, remainingWords).join(" ");
-      trimmedRest = trimmedRest
-        .replace(/[\s,:;|\-–—.]+$/, "")
-        .replace(/\b(?:y|e|o|u|de|del|en|con|para|por|a|al|sin|sobre|hacia|desde|hasta|un|una|el|la|los|las|sus|su)\s*$/i, "")
-        .replace(/[\s,:;|\-–—.]+$/, "")
-        .trim();
-      if (trimmedRest && !trimmedRest.endsWith(".")) {
-        trimmedRest += ".";
-      }
-      return `<p${attrs}>${headingTag} ${trimmedRest}</p>`;
-    }
-
-    let trimmed = words.slice(0, maxWords).join(" ");
-    trimmed = trimmed
-      .replace(/[\s,:;|\-–—.]+$/, "")
-      .replace(/\b(?:y|e|o|u|de|del|en|con|para|por|a|al|sin|sobre|hacia|desde|hasta|un|una|el|la|los|las|sus|su)\s*$/i, "")
-      .replace(/[\s,:;|\-–—.]+$/, "")
-      .trim();
-    if (trimmed && !trimmed.endsWith(".")) {
-      trimmed += ".";
-    }
-    return `<p${attrs}>${trimmed}</p>`;
+    const trimmedInner = trimHtmlWordsPreservingTags(inner, maxWords);
+    return `<p${attrs}>${trimmedInner}</p>`;
   });
 }
 
@@ -1002,8 +1169,10 @@ export async function executeModelCall(
   maxOutputTokens: number = 1000
 ): Promise<{ rawText: string; providerUsed: string }> {
   const customKey = String(apiKeyParam || "").trim();
+  const isValidGeminiKey = /^AIza[0-9A-Za-z_-]{20,}$/.test(customKey);
+  const isValidOpenAiKey = /^sk-(?:proj-)?[0-9A-Za-z_-]{20,}$/.test(customKey);
   const rawGemini =
-    (customKey && (customKey.startsWith("AIza") || !customKey.startsWith("sk-")) ? customKey : "") ||
+    (isValidGeminiKey ? customKey : "") ||
     process.env.GEMINI_API_KEY ||
     process.env.GEMINI_KEY ||
     process.env.GOOGLE_API_KEY ||
@@ -1013,7 +1182,7 @@ export async function executeModelCall(
   const geminiKey = rawGemini.trim();
 
   const rawOpenai =
-    (customKey && customKey.startsWith("sk-") ? customKey : "") ||
+    (isValidOpenAiKey ? customKey : "") ||
     process.env.OPENAI_API_KEY ||
     process.env.OPENAI_KEY ||
     process.env.NEXT_PUBLIC_OPENAI_API_KEY ||
@@ -1028,7 +1197,8 @@ export async function executeModelCall(
     if (!geminiKey) throw new Error("GEMINI_API_KEY no disponible.");
 
     const callModel = async (model: string): Promise<string | null> => {
-      // Do not cap maxOutputTokens to low values on Gemini 2.5 thinking models, or JSON gets truncated mid-stream!
+      // Allow generous output tokens so multi-section custom blocks (e.g., Orientación para tu viaje) never get truncated.
+      const effectiveMaxTokens = Math.max(maxOutputTokens || 4096, 4096);
       const payload: any = {
         contents: [
           {
@@ -1039,6 +1209,7 @@ export async function executeModelCall(
         generationConfig: {
           temperature: 0.85,
           responseMimeType: "application/json",
+          maxOutputTokens: Math.min(effectiveMaxTokens, 8192),
         },
       };
 
@@ -1048,7 +1219,7 @@ export async function executeModelCall(
           {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            signal: AbortSignal.timeout(16000),
+            signal: AbortSignal.timeout(28000),
             body: JSON.stringify(payload),
           }
         );
@@ -1056,14 +1227,14 @@ export async function executeModelCall(
         if (res.status === 400) {
           const fallbackPayload = {
             contents: payload.contents,
-            generationConfig: { temperature: 0.85 },
+            generationConfig: { temperature: 0.85, maxOutputTokens: Math.min(effectiveMaxTokens, 8192) },
           };
           res = await fetch(
             `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`,
             {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              signal: AbortSignal.timeout(14000),
+              signal: AbortSignal.timeout(22000),
               body: JSON.stringify(fallbackPayload),
             }
           );
@@ -1096,12 +1267,12 @@ export async function executeModelCall(
       }
     }
 
-    // 2. Probar candidatos actuales de Gemini (gemini-2.5-flash y gemini-2.5-flash-lite primero)
+    // 2. Probar candidatos actuales de Gemini (gemini-2.0-flash primero)
     const candidateModels = [
-      "gemini-2.5-flash",
-      "gemini-2.5-flash-lite",
       "gemini-2.0-flash",
       "gemini-2.0-flash-lite",
+      "gemini-1.5-flash",
+      "gemini-1.5-flash-8b",
     ];
 
     let lastErr: any = null;
@@ -1176,6 +1347,7 @@ export async function executeModelCall(
             ],
             response_format: { type: "json_object" },
             temperature: 0.75,
+            max_tokens: Math.min(Math.max(maxOutputTokens || 4096, 4096), 8192),
           }),
           signal: AbortSignal.timeout(28000),
         });
@@ -1185,6 +1357,10 @@ export async function executeModelCall(
           if (raw) return raw;
         } else {
           const errDetail = await res.text().catch(() => "");
+          if (/insufficient_quota|credit_balance_exhausted/i.test(errDetail)) {
+            lastErr = new Error("OPENAI_INSUFFICIENT_QUOTA: La cuenta de OpenAI no tiene créditos disponibles.");
+            break;
+          }
           lastErr = new Error(`OpenAI ${model} (HTTP ${res.status}): ${errDetail || res.statusText}`);
         }
       } catch (e: any) {
@@ -1204,6 +1380,9 @@ export async function executeModelCall(
           const raw = await executeGemini();
           return { rawText: raw, providerUsed: "gemini" };
         }
+        if (/OPENAI_INSUFFICIENT_QUOTA|insufficient_quota|credit_balance_exhausted/i.test(String(err?.message || ""))) {
+          throw new Error("La clave de OpenAI configurada no tiene créditos disponibles (insufficient_quota). Cambiá el motor a 'Automático (Recomendado)' / 'Google Gemini' o recargá saldo en OpenAI.");
+        }
         throw err;
       }
     } else if (geminiKey) {
@@ -1222,6 +1401,9 @@ export async function executeModelCall(
             const raw = await executeOpenAI();
             return { rawText: raw, providerUsed: "openai" };
           } catch (openAiErr: any) {
+            if (/OPENAI_INSUFFICIENT_QUOTA|insufficient_quota|credit_balance_exhausted/i.test(String(openAiErr?.message || ""))) {
+              throw geminiErr;
+            }
             throw new Error(`Gemini falló [${geminiErr.message}] y OpenAI falló [${openAiErr.message}]`);
           }
         }
@@ -1420,27 +1602,45 @@ REGLAS MANDATORIAS DE REFORMULACIÓN:
 4. Cumple rigurosamente con todas las directivas de formato, cantidad de párrafos, estilo y exclusiones pedidas por el administrador.`
     : "";
 
-  const systemPrompt = `Eres un redactor publicitario senior y especialista en marketing para Travelgrin.
-Tu objetivo primordial es redactar la DESCRIPCIÓN PRINCIPAL de la publicación cumpliendo fielmente la directiva editorial del administrador.
+  const hasCustomPrompt = Boolean(prompt);
+
+  const systemPrompt = hasCustomPrompt
+    ? `Tu tarea es redactar la descripción en español siguiendo EXCLUSIVAMENTE y al 100% el prompt provisto por el usuario, basándote únicamente en la información real extraída del sitio web.
+Devuelve EXCLUSIVAMENTE un objeto JSON válido con este formato:
+{
+  "description": "<p>...</p>"
+}
+
+REGLAS TÉCNICAS:
+1. EL PROMPT DEL USUARIO REEMPLAZA CUALQUIER PROMPT BASE: No uses ninguna estructura fija ni subtítulos predeterminados del sistema. Sigue únicamente la estructura, subtítulos, secciones, bloques, párrafos, extensión, tono y estilo definidos en el prompt del usuario.
+2. Si el prompt del usuario pide partes, títulos, subtítulos o frases en negrita / letra negra gruesa, envuelve exactamente esas partes con <strong style="color: #000000; font-weight: 700;">...</strong>.
+3. Devuelve HTML válido (<p>, <strong>, <br/>, <ul>, <li>) dentro de "description", redactado en español y basado únicamente en los datos reales del sitio web (sin inventar datos que no estén en el texto extraído).`
+    : `Eres un redactor publicitario senior y especialista en marketing para Travelgrin.
+Tu objetivo primordial es redactar la DESCRIPCIÓN PRINCIPAL de la publicación en español basándote en los datos reales del sitio web.
 Tu tarea es devolver EXCLUSIVAMENTE un objeto JSON válido con este formato:
 {
   "description": "<p>Primer párrafo en español...</p><p>Segundo párrafo en español...</p>"
 }
 
-REGLAS DE MÁXIMA PRIORIDAD:
-1. AUTORIDAD EDITORIAL SUPREMA: La directiva del administrador es la regla NÚMERO UNO:
-   - Si el administrador pide una cantidad exacta de párrafos (ej: "2 párrafos", "5 párrafos"), REDACTA EXACTAMENTE ESA CANTIDAD DE PÁRRAFOS en HTML <p>...</p>.
-   - FORMATO, SUBTÍTULOS Y COLORES EXACTOS: Si el administrador pide subtítulos con su explicación o pide colores (ej: "con los títulos en letras azules y su explicación", "letras rojas", etc.), aplica el estilo inline EXACTO pedido: si pide azul usa <p><strong style="color: #0066cc;">Subtítulo:</strong> Explicación persuasiva...</p>, si pide rojo usa style="color: #dc2626;", si pide amarillo usa style="color: #ca8a04;". Si no especifica color pero pide subtítulos, usa <p><strong>Subtítulo:</strong> Explicación...</p>.
-   - REGLA ESTRICTA DE LÍMITE DE PALABRAS Y DESARROLLO DE CONTENIDO: Si el administrador pide un límite de palabras por párrafo (ej: "con un máximo de 50 palabras en cada párrafo", "un límite de 50 palabras", "hasta 50 palabras"): DESARROLLA Y EXPLAYA el contenido de cada párrafo con información real, clara, descriptiva y persuasiva para aproximarte al límite solicitado (ej: entre 40 y 50 palabras por párrafo), de modo que sea un párrafo bien desarrollado y sustancial. NUNCA devuelvas párrafos mínimos o telegráficos de 15 o 20 palabras si el límite es 50 palabras. Y NUNCA SUPERES bajo ninguna circunstancia la cantidad máxima de palabras fijada por el administrador en ningún párrafo.
-   - Si el administrador pide tono de marketing, enfoque de conversión, SEO, empatía, o incluir emojis o íconos, APLÍCALO AL 100% sin censurar ni alterar lo pedido.
-2. CERO PLANTILLAS RÍGIDAS: Queda TERMINANTEMENTE PROHIBIDO usar plantillas fijas o esquemas prearmados. Cada publicación debe redactarse a medida según la actividad real de la entidad y las instrucciones del administrador.
-3. REGLA DE IDIOMA: Redacta EXCLUSIVAMENTE en ESPAÑOL. No traduzcas a inglés, portugués ni italiano durante el scraping.
-4. Formato HTML limpio: Estructura el texto en etiquetas <p>...</p>, <strong>...</strong>, <br/>.
-5. Fidelidad factual: Basa el contenido en los servicios, infraestructura, propuestas y datos reales de "${entityName}".
-6. Formato estricto: Devuelve únicamente el objeto JSON sin texto fuera del JSON.`;
+REGLAS:
+1. Redacta una descripción clara, profesional y atractiva en párrafos HTML <p>...</p> basada estrictamente en los servicios, propuesta y datos reales de "${entityName}".
+2. CERO PLANTILLAS RÍGIDAS: No uses subtítulos fijos prearmados.
+3. Redacta EXCLUSIVAMENTE en ESPAÑOL.
+4. Devuelve únicamente el objeto JSON sin texto fuera del JSON.`;
 
-  const userPrompt = `=== DIRECTIVA EDITORIAL DEL ADMINISTRADOR (MÁXIMA PRIORIDAD) ===
-"${prompt || "Escribir una descripción profesional en párrafos HTML <p> en tercera persona explicando qué ofrece, su alcance y vías oficiales."}"${variationDirective}
+  const userPrompt = hasCustomPrompt
+    ? `${prompt}${variationDirective}
+
+=== DATOS REALES EXTRAÍDOS DEL SITIO WEB ===
+- Nombre oficial: "${entityName}"
+- Ubicación: "${locationText || "No informada"}"
+- Encabezados principales: ${(context.headings || []).slice(0, 15).join(" | ") || "N/A"}
+- Servicios detectados: ${(context.servicesList || []).slice(0, 12).join(" | ") || "N/A"}
+- Contenido extraído de la web:
+${(context.paragraphs || []).slice(0, 12).join("\n\n") || (context.mainText?.slice(0, 3500) || context.metaDescription || "N/A")}
+${context.mainText ? `\n- Texto adicional del sitio:\n${context.mainText.slice(0, 3500)}` : ""}
+- Contacto y canales: ${(context.socialLinks || []).map((s) => `${s.label}: ${s.url}`).join(" | ") || "N/A"}`
+    : `Escribir una descripción profesional en párrafos HTML <p> explicando qué ofrece "${entityName}", su alcance y vías oficiales.${variationDirective}
 
 === DATOS REALES DE REFERENCIA DEL SITIO WEB ===
 - Nombre oficial: "${entityName}"
@@ -1449,9 +1649,7 @@ REGLAS DE MÁXIMA PRIORIDAD:
 - Servicios detectados: ${(context.servicesList || []).slice(0, 10).join(" | ") || "N/A"}
 - Párrafos de información extraídos de la web:
 ${(context.paragraphs || []).slice(0, 8).join("\n\n") || (context.mainText?.slice(0, 2000) || context.metaDescription || "N/A")}
-- Contacto y canales: ${(context.socialLinks || []).map((s) => `${s.label}: ${s.url}`).join(" | ") || "N/A"}
-
-GENERA LA DESCRIPCIÓN CUMPLIENDO ESTRICTAMENTE LA DIRECTIVA DEL ADMINISTRADOR.`;
+- Contacto y canales: ${(context.socialLinks || []).map((s) => `${s.label}: ${s.url}`).join(" | ") || "N/A"}`;
 
   console.log(`\n[AI-AGENT-DEBUG: DescriptionAgent]`);
   console.log(`1. URL: ${context.url}`);
@@ -1604,7 +1802,7 @@ export async function runCustomBlockAgent(
     /faq|preguntas?\s+frecuentes?|dudas?|consultas?/i.test(bTitle) ||
     /preguntas?\s+(?:y|con)\s+respuestas?|faq/i.test(bPrompt);
 
-  const requestedCount = extractRequestedCount(bPrompt) || (isFaq ? 10 : 0);
+  const requestedCount = isFaq ? (extractFaqQuestionCount(bPrompt) || 10) : 0;
 
   const mainDescSection = context.mainDescription && context.mainDescription.trim()
     ? `\n=== DESCRIPCIÓN PRINCIPAL DE LA PUBLICACIÓN (CONTEXTO EDITORIAL DE REFERENCIA) ===\n${context.mainDescription.replace(/<[^>]+>/g, " ").slice(0, 1500)}\n`
@@ -1626,7 +1824,7 @@ INSTRUCCIONES CLAVE PARA EL AJUSTE:
     : "";
 
   const countDirective = requestedCount > 0
-    ? `DEBES GENERAR EXACTAMENTE ${requestedCount} ${isFaq ? "preguntas y sus correspondientes respuestas" : "puntos / párrafos"}. NI UNO MÁS NI UNO MENOS.`
+    ? `DEBES GENERAR EXACTAMENTE ${requestedCount} preguntas y sus correspondientes respuestas. NI UNA MÁS NI UNA MENOS.`
     : "";
 
   const systemPrompt = `Eres un redactor editorial experto para Travelgrin.
@@ -1638,11 +1836,13 @@ Tu tarea es devolver EXCLUSIVAMENTE un objeto JSON válido con este formato:
 }
 
 REGLAS DE MÁXIMA PRIORIDAD:
-1. AUTORIDAD EDITORIAL SUPREMA: Cumple fielmente y al pie de la letra la directiva del administrador para este bloque:
-   - ${countDirective || "Si el administrador pide una cantidad exacta (ej: '2 preguntas'), GENERA EXACTAMENTE esa cantidad (ni más ni menos)."}
+1. AUTORIDAD EDITORIAL SUPREMA Y COMPLETITUD TOTAL: Cumple fielmente y al pie de la letra la directiva del administrador para este bloque:
+   - ${countDirective || "DESARROLLA TODAS LAS SECCIONES, SUBTÍTULOS Y APARTADOS solicitados en el prompt de principio a fin. ESTÁ TERMINANTEMENTE PROHIBIDO acortar, resumir o dejar incompletas las secciones del bloque."}
    - TÍTULO TEMÁTICO: El título '${bTitle}' define la temática central del bloque si el prompt del administrador solo indica formato, estilo o colores (ej: si el título es "Preguntas Frecuentes" y el prompt dice "2 preguntas en rojo y su respuesta en negro", genera 2 preguntas frecuentes reales con sus respuestas sobre la entidad).
    - CONTEXTO ANTERIOR: Si el administrador pide que tengas en cuenta la descripción o bloques anteriores, revísalos e integra la información manteniendo total coherencia.
-   - FORMATO Y COLORES: Si pide colores específicos (ej: "preguntas en rojo y su respuesta en negro" o "de azul el título"), aplica el estilo en línea exacto: <p><strong style="color: #dc2626;">¿Pregunta en rojo?</strong><br/><span style="color: #000000;">Respuesta en negro...</span></p>. Si no pide color, usa formato estándar (<p><strong>¿Pregunta?</strong><br/>Respuesta...</p>).
+   - FORMATO, COLORES Y LETRA NEGRA GRUESA / NEGRITA EXACTA:
+     * Si el administrador pide que ciertas partes (las preguntas, las respuestas, subtítulos, palabras clave o fragmentos específicos) vayan en "letra negra gruesa", "letras negras gruesas", "letra gruesa", "negrita", "negro grueso", "bold" o "resaltado", envuelve EXACTAMENTE esas partes solicitadas con <strong style="color: #000000; font-weight: 700;">...</strong> (y deja en texto normal lo que no deba ir grueso).
+     * Si pide colores específicos (ej: "preguntas en rojo y su respuesta en negro" o "de azul el título"), aplica el estilo en línea exacto: <p><strong style="color: #dc2626; font-weight: 700;">¿Pregunta en rojo?</strong><br/><span style="color: #000000;">Respuesta en negro...</span></p>. Si no pide otro color, usa <p><strong style="color: #000000; font-weight: 700;">¿Pregunta?</strong><br/>Respuesta...</p>.
    - EMOJIS O ÍCONOS: Si pide incluir emojis, viñetas o símbolos, inclúyelos con libertad.
 2. CERO BASURA DE FORMULARIOS: ESTÁ ESTRICTAMENTE PROHIBIDO copiar botones de navegación, menús o wizards de filtros interactivos de la web (como '¿Qué estás buscando?' o '¿Cuál va a ser tu próximo paso?'). Formula preguntas informativas reales sobre carreras, servicios, admisiones, requisitos, horarios o atención de la entidad.
 3. REGLA DE IDIOMA: Redacta EXCLUSIVAMENTE en ESPAÑOL. No traduzcas a inglés, portugués ni italiano.
@@ -1658,11 +1858,12 @@ ${mainDescSection}${previousBlocksSection}${currentBlockSection}
 === DATOS REALES DE REFERENCIA DEL SITIO WEB ===
 - Nombre oficial: "${entityName}"
 - Ubicación: "${locationText || "No informada"}"
-- Encabezados principales: ${(context.headings || []).slice(0, 10).join(" | ") || "N/A"}
-- Servicios detectados: ${(context.servicesList || []).slice(0, 8).join(" | ") || "N/A"}
-- Párrafos destacados: ${(context.paragraphs || []).slice(0, 6).join("\n") || (context.metaDescription || "")}
+- Encabezados principales: ${(context.headings || []).slice(0, 20).join(" | ") || "N/A"}
+- Servicios detectados: ${(context.servicesList || []).slice(0, 15).join(" | ") || "N/A"}
+- Párrafos destacados: ${(context.paragraphs || []).slice(0, 15).join("\n") || (context.metaDescription || "")}
+${context.mainText ? `- Texto adicional del sitio:\n${context.mainText.slice(0, 4500)}` : ""}
 
-GENERA EL CONTENIDO EN HTML DENTRO DEL JSON CUMPLIENDO ESTRICTAMENTE LA DIRECTIVA DEL ADMINISTRADOR.`;
+GENERA EL CONTENIDO COMPLETO EN HTML DENTRO DEL JSON CUMPLIENDO ESTRICTAMENTE TODAS LAS SECCIONES DE LA DIRECTIVA DEL ADMINISTRADOR SIN CORTAR NI OMITIR NINGUNA.`;
 
   console.log(`\n[AI-AGENT-DEBUG: CustomBlockAgent - ${bTitle}]`);
   console.log(`1. Block Prompt: "${bPrompt || "(Sin prompt específico)"}"`);
@@ -1673,7 +1874,7 @@ GENERA EL CONTENIDO EN HTML DENTRO DEL JSON CUMPLIENDO ESTRICTAMENTE LA DIRECTIV
       userPrompt,
       context.apiKey,
       context.provider || "auto",
-      1200
+      4096
     );
 
     console.log(`2. Provider Used: ${providerUsed}`);
@@ -2948,6 +3149,14 @@ export interface UnifiedPublicationOutput {
   extraDescriptions: ExtraDescriptionBlock[];
   providerInfo: string;
   providerInfoI18n: I18nRecord;
+  activityCity?: string;
+  activityCountry?: string;
+  applicationDeadline?: string;
+  offerPrice?: string;
+  offerCurrency?: string;
+  offerPricePeriod?: string;
+  receivingCountriesMode?: "all" | "only" | "except";
+  receivingCountries?: string[];
   detectedPublisherName?: string;
   detectedAddress?: string;
   detectedCity?: string;
@@ -3037,20 +3246,32 @@ HIERARQUÍA DE AUTORIDAD EDITORIAL (REGLAS SUPREMAS):
      * REGLA ESTRICTA DE RESTRICCIÓN NEGATIVA DE NOMBRE: Si el administrador pide que el título NO contenga el nombre de la institución (ej: 'que no contenga el nombre de la institucion', 'sin el nombre', 'no incluir el nombre', 'sin mencionar la institucion'), ESTÁ TERMINANTEMENTE PROHIBIDO incluir '${entityName}' o el nombre de la institución en el título. Genera ÚNICAMENTE el titular o eslogan publicitario/comercial de alto impacto, enfocado directamente en la propuesta de valor sin mencionar a la entidad.
      * Si NO pidió omitir el nombre, puedes integrar el nombre de la institución si encaja armónicamente con la propuesta atractiva de valor, o enfocar el titular comercialmente según lo pedido.
      * JAMÁS devuelvas las palabras de la instrucción como parte del título (ej: si pide "Especialista en marketing y haz un título...", NO escribas "Especialista en marketing..." en el título). NUNCA devuelvas solo el nombre seco si se pidió impacto.
-   - DESCRIPCIÓN PRINCIPAL: Si el administrador proporcionó una directiva para la descripción ("${descPrompt}"), TIENE MÁXIMA AUTORIDAD EDITORIAL. Debes cumplir fielmente con el estilo, enfoque, estructura, párrafos o indicaciones solicitadas sin usar esquemas rígidos ni plantillas. Si el administrador pide una cantidad exacta de párrafos (ej: "2 párrafos", "5 párrafos"), REDACTA EXACTAMENTE ESA CANTIDAD DE PÁRRAFOS en HTML <p>...</p>. FORMATO, SUBTÍTULOS Y COLORES EXACTOS: Si el administrador pide subtítulos con su explicación o pide colores (ej: "letras azules", "rojo", etc.), aplica el estilo inline EXACTO pedido: si pide azul usa style="color: #0066cc;", si pide rojo usa style="color: #dc2626;", si pide amarillo usa style="color: #ca8a04;". Si el administrador pide títulos o subtítulos para cada párrafo, colócalos SIEMPRE dentro de la misma etiqueta <p> del párrafo usando <p><strong>Título del párrafo</strong><br/>Desarrollo completo y muy detallado del párrafo...</p> (nunca pongas el título en un <p> separado del cuerpo). Si pide que la descripción sea muy detallada sobre qué trata la institución, qué ofrece y la mayoría de las cosas que tienen, detalla exhaustivamente sus facultades/áreas, carreras o servicios, programas, becas, investigación, extensión, sedes e instalaciones reales. CERO PLANTILLAS O FORMULAS GENÉRICAS.
-     * REGLA ESTRICTA DE LÍMITE DE PALABRAS EN CADA PÁRRAFO: Si el administrador pide un límite de palabras en cada párrafo (ej: "máximo 50 palabras en cada párrafo", "un límite de 50 palabras", "hasta 50 palabras", "menos de 50 palabras"): CUMPLE ESTRICTAMENTE Y NO SUPERES esa cantidad en ningún párrafo. Además, DESARROLLA Y EXPLAYA el contenido con riqueza de vocabulario para acercarte al límite solicitado (ej: si pide hasta 50 palabras por párrafo, redacta párrafos sustanciales y explicativos de entre 38 y 50 palabras cada uno; NO escribas párrafos telegráficos o pobres de solo 15-20 palabras). Cuenta las palabras con exactitud antes de emitir la respuesta.
-     * CADA PÁRRAFO DEBE TENER UN CONTENIDO ÚNICO Y DIFERENTE. ESTÁ TOTALMENTE PROHIBIDO REPETIR ORACIONES O FRASES GENÉRICAS ENTRE PÁRRAFOS. Si pide emojis, íconos o estilo específico, aplícalo libremente. CERO PLANTILLAS RÍGIDAS. Si la entidad es una universidad o institución educativa, habla EXCLUSIVAMENTE de su propuesta académica, carreras, campus y admisiones; JAMÁS menciones hospitales a menos que sea un centro de salud.
-   - BLOQUES PERSONALIZADOS: Genera cada bloque solicitado en el array "customBlocks".
+   - DESCRIPCIÓN PRINCIPAL ('description'): ${
+     descPrompt
+       ? `EL PROMPT DEL ADMINISTRADOR REEMPLAZA CUALQUIER PROMPT BASE DE DESCRIPCIÓN. Sigue EXCLUSIVAMENTE este prompt para redactar y estructurar el campo "description" en HTML (<p>, <strong>, <br/>, <ul>, <li>): "${descPrompt}". No agregues subtítulos fijos ni estructuras que no estén pedidas en ese prompt.`
+       : `Redacta una descripción profesional y detallada en párrafos HTML <p>...</p> sobre qué trata la institución, qué ofrece y sus servicios reales sin usar plantillas genéricas.`
+   }
+   - BLOQUES PERSONALIZADOS: Genera cada bloque solicitado en el array "customBlocks" DE FORMA COMPLETA Y SIN RECORTES.
+     * COMPLETITUD OBLIGATORIA: Desarrolla TODAS las secciones, subtítulos, puntos y apartados pedidos en la directiva de cada bloque de principio a fin. NO abrevies, NO cortes el bloque tras 1 o 2 secciones ni omitas apartados del prompt.
      * TÍTULO TEMÁTICO: El Título del bloque define la temática central si el prompt solo especifica formato, estilo o colores (ej: si el título es "Preguntas Frecuentes", el contenido DEBE ser de preguntas frecuentes sobre los servicios y ofertas reales del sitio).
      * CONTEXTO Y CONTINUIDAD: Si el administrador pide tener en cuenta la descripción o bloques anteriores, revísalos e integra la información manteniendo total coherencia.
      * PREGUNTAS FRECUENTES Y CANTIDAD: Formula preguntas inteligentes y respuestas claras sobre los servicios del sitio en formato HTML. Respeta RIGUROSAMENTE la CANTIDAD de preguntas pedidas (ej: si pide "2 preguntas", genera EXACTAMENTE 2 preguntas y 2 respuestas, NI UNA MÁS NI UNA MENOS).
      * PROHIBIDO WIZARDS/BOTONES: ESTÁ ESTRICTAMENTE PROHIBIDO tomar botones o etiquetas de filtros/wizards de formularios de la web (como "¿Qué estás buscando?", "¿Cuál va a ser tu próximo paso?").
-     * COLORES Y FORMATO: Si el administrador pide colores específicos (ej: "preguntas en rojo y su respuesta en negro" o "de azul el título"), APLICA EL ESTILO EN LÍNEA: <p><strong style="color: #dc2626;">¿Pregunta en rojo?</strong><br/><span style="color: #000000;">Respuesta en negro...</span></p>. Si pide emojis o íconos, inclúyelos libremente.
+     * COLORES, LETRA NEGRA GRUESA / NEGRITA Y FORMATO: Si el administrador pide "letra negra gruesa", "letras negras gruesas", "letra gruesa", "negrita", "negro grueso" o "bold" en partes específicas (preguntas, respuestas, títulos, frases o palabras clave), envuelve EXACTAMENTE y ÚNICAMENTE las partes solicitadas en <strong style="color: #000000; font-weight: 700;">...</strong>. Si pide otros colores específicos (ej: "preguntas en rojo y su respuesta en negro" o "de azul el título"), APLICA EL ESTILO EN LÍNEA: <p><strong style="color: #dc2626; font-weight: 700;">¿Pregunta en rojo?</strong><br/><span style="color: #000000;">Respuesta en negro...</span></p>. Si pide emojis o íconos, inclúyelos libremente.
    - INFORMACIÓN DEL OFERENTE ('providerInfo'): Resumen institucional conciso de 1 o 2 oraciones (máximo 40 palabras) pero MUY rico, concreto y personalizado, basado EXCLUSIVAMENTE en los servicios y características reales de la entidad. En cada scraping, redacta una descripción institucional única y fresca sin usar jamás plantillas genéricas como "es un establecimiento y prestador de servicios en..." ni mencionar términos de otros sectores (nunca menciones cuerpo médico o atención sanitaria si no es un centro de salud).
 2. CERO PLANTILLAS RÍGIDAS FIJAS: No uses esquemas estáticos repetitivos. Cada publicación debe redactarse a medida según la actividad real de la entidad y las instrucciones del administrador.
 3. Fidelidad factual, Sedes y Reputación Real en Google Maps:
    - Basa los textos en los servicios, ofertas, propuestas y datos reales de la web de "${entityName}".
    - 'detectedFoundingYear': Año real y verdadero en que se fundó la institución o comenzó sus actividades históricas SOLO si se menciona explícitamente en el texto del sitio web analizado o si es un hecho institucional histórico comprobado de esa misma institución (ej: "1987", "1969", "1903", "1995", "1821"). Si no existe un año real de fundación comprobado de la entidad en la web, DEBES DEVOLVER OBLIGATORIAMENTE "0". TOTALMENTE PROHIBIDO inventar años, TOTALMENTE PROHIBIDO usar años de fundación de ciudades o provincias, y TOTALMENTE PROHIBIDO tomar el año de copyright del pie de página de la web (como "2024", "2025" o "2026").
+   - Fecha de referencia: ${new Date().toLocaleDateString("es-AR", { timeZone: "America/Argentina/Buenos_Aires" })}. Devuelve applicationDeadline en YYYY-MM-DD cuando la fuente indique el cierre de postulación de esta oferta.
+   - Devuelve activityCity y activityCountry exclusivamente para el lugar explícito de la actividad. Ignora sedes, contactos y Google Maps para estos campos. Usa cadena vacía cuando falte evidencia.
+    - PRECIO Y PERÍODO (REGLA ESTRICTA): Devuelve "offerPrice" ÚNICAMENTE con el importe numérico real si está publicado explícitamente en la web (y "offerCurrency" con su código ISO, ej: ARS, USD, EUR; y "offerPricePeriod" con uno de: "one_time", "hour", "day", "week", "month", "year" o "" si no especifica). Si en la web NO aparece ningún precio numérico concreto, DEBES devolver "offerPrice": "Precio a convenir", "offerCurrency": "" y "offerPricePeriod": "".
+    - PAÍSES QUE RECIBE / FILTRO POR PASAPORTE (REGLA ESTRICTA): Devuelve "receivingCountriesMode" ("all" | "only" | "except") y "receivingCountries" (array de países en español).
+      * Si la web indica explícitamente que aplica a nacionalidades/pasaportes específicos (ej: "ciudadanos del Mercosur", "solo ciudadanos de España, Italia y Francia", "países con convenio Working Holiday: ..."), devuelve "receivingCountriesMode": "only" y lista esos países exactos en "receivingCountries".
+      * Si la web indica explícitamente que excluye ciertas nacionalidades (ej: "para extranjeros no residentes en Argentina"), devuelve "receivingCountriesMode": "except" y el/los país(es) excluidos (ej: ["Argentina"]).
+      * Si la web NO especifica ninguna restricción de nacionalidad o pasaporte, devuelve OBLIGATORIAMENTE "receivingCountriesMode": "all" y "receivingCountries": []. NUNCA inventes listas de países sin evidencia explícita.
+    - REQUISITOS PARA AVANZAR (REGLA DE EXCLUSIÓN MUTUA): Si en 'categorySelections' marcas "Requiere documentación", "Requiere idioma", "Requiere pago o inversión" o cualquier otro requisito concreto, ESTÁ PROHIBIDO marcar también "Sin requisitos previos".
+    - NOMBRE DEL OFERENTE Y CIUDAD EN TRÁMITES GUBERNAMENTALES: NUNCA pongas solo el nombre del país (ej: "Argentina") como 'detectedPublisherName'; usa el nombre del organismo o entidad real (ej: "Dirección Nacional de Migraciones"). Si un trámite es nacional u online sin sede única de actividad, deja "activityCity": "".
    - 'detectedRating': Calificación promedio numérica EXACTA de 1.0 a 5.0 que tiene el establecimiento en Google Maps de su SEDE PRINCIPAL (Casa Central / Sede Matriz). Si viene informada en los datos reales de referencia ("Calificación verificada"), DEVUÉLVELA EXACTAMENTE SIN CAMBIARLA (ej: "4.0"). Si no viene informada pero conoces la valoración verídica en Google Maps de la sede principal de esta institución, indícala con exactitud. Si la institución realmente no posee ficha o no tiene valoraciones en Google Maps, pon "0". NUNCA inventes puntuaciones arbitrarias.
    - 'detectedReviewCount': Cantidad EXACTA de reseñas / comentarios reales en Google Maps de esa sede principal. Si viene informada en los datos reales de referencia ("Reseñas verificadas"), DEVUÉLVELA EXACTAMENTE SIN CAMBIARLA (ej: "1401", "776"). Si no viene informada pero conoces la cantidad de opiniones en Google Maps de su sede principal, indícala. Si realmente no posee comentarios en Google Maps, pon "0". NUNCA inventes números redondos ficticios como 500 o 200.
    - 'detectedAddress': Dirección física EXACTA y completa de la SEDE PRINCIPAL actual según Google Maps (calle, número y ciudad, ej: "Rosario de Sta. Fe 231 Piso 5, Córdoba"). NUNCA tomes direcciones antiguas o sedes históricas anteriores mencionadas en noticias o publicaciones viejas si la institución se mudó o tiene informada una dirección actual en Google Maps / pie de página.
@@ -3090,6 +3311,14 @@ HIERARQUÍA DE AUTORIDAD EDITORIAL (REGLAS SUPREMAS):
     }
   ],
   "providerInfo": "Resumen institucional conciso y rico en español de 1 o 2 oraciones (tomando lo mejor de la descripción sin plantillas genéricas)",
+  "activityCity": "",
+  "activityCountry": "",
+  "offerPrice": "Precio a convenir",
+  "offerPricePeriod": "",
+  "receivingCountriesMode": "all",
+  "receivingCountries": [],
+  "offerCurrency": "",
+  "applicationDeadline": "",
   "detectedPublisherName": "Nombre real de la marca, empresa, agencia o institución (ej: 'Regus', 'Universidad Nacional de Cuyo', 'Hospital Italiano'). JAMÁS pongas un eslogan descriptivo o título de página como 'Espacios de trabajo flexibles en Argentina'",
   "detectedAddress": "De los Latinos 8555, X5008 Córdoba",
   "detectedFoundingYear": "0",
@@ -3159,13 +3388,22 @@ GENERA EL OBJETO JSON COMPLETO CUMPLIENDO ESTRICTAMENTE TODAS LAS DIRECTIVAS EDI
   console.log(`- Custom Blocks: ${customBlocksList.length}`);
 
   try {
-    const { rawText, providerUsed } = await executeModelCall(
-      systemPrompt,
-      userPrompt,
-      context.apiKey,
-      context.provider || "auto",
-      4000
-    );
+    const [unifiedCall, dedicatedDescRes] = await Promise.all([
+      executeModelCall(
+        systemPrompt,
+        userPrompt,
+        context.apiKey,
+        context.provider || "auto",
+        8192
+      ),
+      descPrompt
+        ? runDescriptionAgent(context, descPrompt).catch((e) => {
+            console.warn("[UnifiedPublicationAgent] Dedicated description agent warning:", e?.message);
+            return null;
+          })
+        : Promise.resolve(null),
+    ]);
+    const { rawText, providerUsed } = unifiedCall;
 
     const parsed = extractJson(rawText);
     if (!parsed) {
@@ -3183,6 +3421,7 @@ GENERA EL OBJETO JSON COMPLETO CUMPLIENDO ESTRICTAMENTE TODAS LAS DIRECTIVAS EDI
     // Si el usuario dio un prompt de título pero el modelo devolvió textualmente el título crudo de la web o el nombre:
     const rawWebTitle = cleanTitleString(context.rawPageTitle || "");
     const isModelEcho = Boolean(
+      isEchoingAdminPrompt(cleanTitle, titlePrompt) ||
       titlePrompt &&
       (!cleanTitle ||
        cleanTitle.includes("|") ||
@@ -3226,7 +3465,14 @@ GENERA EL OBJETO JSON COMPLETO CUMPLIENDO ESTRICTAMENTE TODAS LAS DIRECTIVAS EDI
     };
 
     // 2. DESCRIPCIÓN PRINCIPAL
-    let rawDesc = String(parsed.description || parsed.descriptionI18n?.es || parsed.descripcion || parsed.contenido || "").trim();
+    let rawDesc =
+      (dedicatedDescRes?.success && dedicatedDescRes.data?.description
+        ? dedicatedDescRes.data.description
+        : String((typeof parsed.description === "object" ? parsed.description?.contenido : parsed.description) || parsed.descriptionI18n?.es || parsed.descripcion || parsed.contenido || "")
+      ).trim();
+    if (!rawDesc || /^sin[\s_-]*datos$/i.test(rawDesc.replace(/<[^>]+>/g, "").trim()) || parsed.description?.estado === "sin_datos") {
+      throw new Error("SIN_DATOS_DESCRIPTION");
+    }
     if (!rawDesc.includes("<p>") && rawDesc) {
       rawDesc = rawDesc
         .split(/\n\s*\n+/)
@@ -3238,11 +3484,21 @@ GENERA EL OBJETO JSON COMPLETO CUMPLIENDO ESTRICTAMENTE TODAS LAS DIRECTIVAS EDI
     if (!rawDesc || rawDesc.length < 10) {
       throw new Error("Descripción unificada vacía o inválida.");
     }
+    rawDesc = sanitizeAiHtml(rawDesc);
+    if (descPrompt && isEchoingAdminPrompt(rawDesc, descPrompt)) {
+      try {
+        const retryDesc = await runDescriptionAgent(context, descPrompt);
+        if (retryDesc?.success && retryDesc.data?.description && !isEchoingAdminPrompt(retryDesc.data.description, descPrompt)) {
+          rawDesc = sanitizeAiHtml(retryDesc.data.description);
+        }
+      } catch {}
+    }
     if (descPrompt && rawDesc) {
       rawDesc = enforceDescriptionParagraphCount(rawDesc, descPrompt);
       rawDesc = enforceParagraphWordLimit(rawDesc, descPrompt);
       rawDesc = applyPromptColorStyles(rawDesc, descPrompt);
     }
+    rawDesc = sanitizeAiHtml(rawDesc);
     const descriptionI18n: I18nRecord = {
       es: rawDesc,
       en: "",
@@ -3277,9 +3533,17 @@ GENERA EL OBJETO JSON COMPLETO CUMPLIENDO ESTRICTAMENTE TODAS LAS DIRECTIVAS EDI
           .join("\n");
       }
 
-      const isSinDatosBody = !bodyHtml || bodyHtml.length < 20 || /sin[-_\s]*datos/i.test(bodyHtml) || bodyHtml === "SIN_DATOS";
-      if (isSinDatosBody) {
-        console.log(`[UnifiedPublicationAgent] Bloque personalizado "${bTitle}" no trajo resultado suficiente (${bodyHtml.length} chars). Invocando CustomBlockAgent con contexto previo...`);
+      const plainBodyLen = bodyHtml.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().length;
+      const bodySectionCount = (bodyHtml.match(/<(?:p|h[2-6]|li)\b/gi) || []).length;
+      const promptLen = (cb.prompt || "").trim().length;
+      const looksAbbreviatedForDetailedPrompt =
+        promptLen >= 140 && (plainBodyLen < 500 || bodySectionCount <= 2);
+
+      bodyHtml = sanitizeAiHtml(bodyHtml);
+      const isPromptEchoedBlock = Boolean(cb.prompt && isEchoingAdminPrompt(bodyHtml, cb.prompt));
+      const isSinDatosBody = isPromptEchoedBlock || !bodyHtml || bodyHtml.length < 20 || /sin[-_\s]*datos/i.test(bodyHtml) || bodyHtml === "SIN_DATOS";
+      if (isSinDatosBody || looksAbbreviatedForDetailedPrompt) {
+        console.log(`[UnifiedPublicationAgent] Bloque personalizado "${bTitle}" ${isSinDatosBody ? "sin datos" : `parece recortado (${plainBodyLen} chars, ${bodySectionCount} bloques)`}. Invocando CustomBlockAgent dedicado...`);
         try {
           const indiv = await runCustomBlockAgent(
             {
@@ -3290,8 +3554,10 @@ GENERA EL OBJETO JSON COMPLETO CUMPLIENDO ESTRICTAMENTE TODAS LAS DIRECTIVAS EDI
             cb.title,
             cb.prompt
           );
-          if (indiv && indiv.body && indiv.body.trim().length >= 20) {
-            bodyHtml = indiv.body.trim();
+          const indivBody = indiv?.body?.trim() || "";
+          const indivPlainLen = indivBody.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().length;
+          if (indivBody.length >= 20 && (isSinDatosBody || indivPlainLen > plainBodyLen)) {
+            bodyHtml = indivBody;
           }
         } catch (indivErr: any) {
           console.warn(`[UnifiedPublicationAgent] Error en fallback dedicado para "${bTitle}":`, indivErr?.message);
@@ -3308,8 +3574,8 @@ GENERA EL OBJETO JSON COMPLETO CUMPLIENDO ESTRICTAMENTE TODAS LAS DIRECTIVAS EDI
         }
       }
 
-      bodyHtml = enforceFaqCountAndFilter(bodyHtml, cb.prompt);
-      bodyHtml = applyPromptColorStyles(bodyHtml, cb.prompt);
+      bodyHtml = enforceFaqCountAndFilter(sanitizeAiHtml(bodyHtml), cb.prompt);
+      bodyHtml = sanitizeAiHtml(applyPromptColorStyles(bodyHtml, cb.prompt));
 
       extraDescriptions.push({
         title: bTitle,
@@ -3643,6 +3909,37 @@ GENERA EL OBJETO JSON COMPLETO CUMPLIENDO ESTRICTAMENTE TODAS LAS DIRECTIVAS EDI
         extraDescriptions,
         providerInfo: pInfo,
         providerInfoI18n,
+        activityCity: String(parsed.activityCity || "").trim(),
+        activityCountry: String(parsed.activityCountry || "").trim(),
+        applicationDeadline: String(parsed.applicationDeadline || "").trim(),
+        offerPrice: /\d/.test(String(parsed.offerPrice || "")) ? String(parsed.offerPrice).trim() : "Precio a convenir",
+        offerCurrency: /\d/.test(String(parsed.offerPrice || "")) ? String(parsed.offerCurrency || "").trim() : "",
+        offerPricePeriod: (() => {
+          if (!/\d/.test(String(parsed.offerPrice || ""))) return "";
+          const rawPeriod = String(parsed.offerPricePeriod || parsed.pricePeriod || "").trim().toLowerCase();
+          if (["one_time", "hour", "day", "week", "month", "year"].includes(rawPeriod)) return rawPeriod;
+          if (/mes|mensual|month/.test(rawPeriod)) return "month";
+          if (/a[ñn]o|anual|year/.test(rawPeriod)) return "year";
+          if (/semana|semanal|week/.test(rawPeriod)) return "week";
+          if (/d[ií]a|diario|day/.test(rawPeriod)) return "day";
+          if (/hora|hour/.test(rawPeriod)) return "hour";
+          if (/[uú]nico|one|total|tr[aá]mite/.test(rawPeriod)) return "one_time";
+          return "";
+        })(),
+        ...(() => {
+          const rawRecMode = String(parsed.receivingCountriesMode || "").trim().toLowerCase();
+          const recList = Array.isArray(parsed.receivingCountries)
+            ? parsed.receivingCountries.map((c: any) => String(c || "").trim()).filter(Boolean)
+            : [];
+          const mode: "all" | "only" | "except" =
+            (rawRecMode === "only" || rawRecMode === "except") && recList.length > 0
+              ? rawRecMode
+              : "all";
+          return {
+            receivingCountriesMode: mode,
+            receivingCountries: mode === "all" ? [] : recList,
+          };
+        })(),
         detectedPublisherName: cleanTitleString(String(parsed.detectedPublisherName || "").trim()) || undefined,
         detectedAddress: cleanTitleString(String(parsed.detectedAddress || "").trim()) || undefined,
         detectedCity: cleanTitleString(String(parsed.city || "").trim()) || undefined,

@@ -51,32 +51,66 @@ const USD_RATES: Record<CurrencyCode, number> = {
   RUB: 90,
 };
 
-const SYMBOLS: Record<CurrencyCode, string> = {
-  USD: "USD",
-  ARS: "ARS",
-  EUR: "EUR",
-  BRL: "BRL",
-  CLP: "CLP",
-  COP: "COP",
-  MXN: "MXN",
-  PEN: "PEN",
-  UYU: "UYU",
-  JPY: "JPY",
-  RUB: "RUB",
+export const CURRENCY_SIGNS: Record<CurrencyCode, string> = {
+  USD: "$",
+  ARS: "$",
+  EUR: "€",
+  BRL: "R$",
+  CLP: "$",
+  COP: "$",
+  MXN: "$",
+  PEN: "S/",
+  UYU: "$U",
+  JPY: "¥",
+  RUB: "₽",
 };
 
-export function parseAmount(value: string | null | undefined): number | null {
+export function getCurrencySign(currency: CurrencyCode | string | null | undefined): string {
+  const code = String(currency ?? "").trim().toUpperCase() as CurrencyCode;
+  return CURRENCY_SIGNS[code] ?? "$";
+}
+
+export function formatCurrencyOptionLabel(currency: string): string {
+  const code = String(currency ?? "").trim().toUpperCase() as CurrencyCode;
+  const sign = CURRENCY_SIGNS[code];
+  return sign ? `${code} (${sign})` : code;
+}
+
+export function parseAmount(value: string | number | null | undefined): number | null {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
   if (!value) return null;
-  const raw = String(value).trim();
-  if (!raw) return null;
-  const decimalMatch = raw.match(/^(\d+)[.,](\d{1,3})$/);
-  if (decimalMatch) {
-    const asNumber = Number(`${decimalMatch[1]}.${decimalMatch[2]}`);
-    return Number.isFinite(asNumber) ? asNumber : null;
+  const cleaned = String(value).replace(/[^\d.,]/g, "").trim();
+  if (!cleaned) return null;
+
+  const hasDot = cleaned.includes(".");
+  const hasComma = cleaned.includes(",");
+
+  let normalized = cleaned;
+  if (hasDot && hasComma) {
+    const lastDot = cleaned.lastIndexOf(".");
+    const lastComma = cleaned.lastIndexOf(",");
+    if (lastComma > lastDot) {
+      normalized = cleaned.replace(/\./g, "").replace(",", ".");
+    } else {
+      normalized = cleaned.replace(/,/g, "");
+    }
+  } else if (hasComma) {
+    const parts = cleaned.split(",");
+    if (parts.length === 2 && parts[1].length >= 1 && parts[1].length <= 2) {
+      normalized = `${parts[0]}.${parts[1]}`;
+    } else {
+      normalized = cleaned.replace(/,/g, "");
+    }
+  } else if (hasDot) {
+    const parts = cleaned.split(".");
+    if (parts.length === 2 && parts[1].length >= 1 && parts[1].length <= 2) {
+      normalized = `${parts[0]}.${parts[1]}`;
+    } else {
+      normalized = cleaned.replace(/\./g, "");
+    }
   }
-  const digits = raw.replace(/[^\d]/g, "");
-  if (!digits) return null;
-  const amount = Number(digits);
+
+  const amount = Number(normalized);
   return Number.isFinite(amount) ? amount : null;
 }
 
@@ -108,8 +142,13 @@ export function formatCurrency(
   currency: CurrencyCode,
   locale = "es-AR"
 ) {
-  const formatted = new Intl.NumberFormat(locale).format(amount);
-  return `${SYMBOLS[currency]} ${formatted}`;
+  const hasDecimals = Math.abs(amount % 1) > 1e-9;
+  const formatted = new Intl.NumberFormat(locale, {
+    minimumFractionDigits: hasDecimals ? 2 : 0,
+    maximumFractionDigits: 2,
+  }).format(amount);
+  const sign = getCurrencySign(currency);
+  return `${currency} ${sign}${formatted}`;
 }
 
 export function getDisplayPrice(
