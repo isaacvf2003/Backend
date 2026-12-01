@@ -228,11 +228,28 @@ function extractJsonObject(raw: string): Record<string, unknown> | null {
   return null;
 }
 
-async function callOpenAiAssistant(systemPrompt: string, userPrompt: string): Promise<string | null> {
-  const apiKey = cleanText(process.env.OPENAI_API_KEY, 300);
+type ChatHistoryItem = {
+  role: "user" | "assistant";
+  content: string;
+};
+
+async function callOpenAiCompatible(
+  baseUrl: string,
+  apiKey: string,
+  model: string,
+  systemPrompt: string,
+  history: ChatHistoryItem[],
+  userPrompt: string,
+): Promise<string | null> {
   if (!apiKey) return null;
   try {
-    const res = await fetch("https://api.openai.com/v1/chat/completions", {
+    const endpoint = `${baseUrl.replace(/\/$/, "")}/chat/completions`;
+    const messages = [
+      { role: "system", content: systemPrompt },
+      ...history.slice(-8).map((m) => ({ role: m.role, content: m.content })),
+      { role: "user", content: userPrompt },
+    ];
+    const res = await fetch(endpoint, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -240,13 +257,10 @@ async function callOpenAiAssistant(systemPrompt: string, userPrompt: string): Pr
       },
       signal: AbortSignal.timeout(14000),
       body: JSON.stringify({
-        model: "gpt-4o-mini",
-        temperature: 0.7,
+        model,
+        temperature: 0.65,
         response_format: { type: "json_object" },
-        messages: [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: userPrompt },
-        ],
+        messages,
       }),
     });
     if (!res.ok) return null;
@@ -258,9 +272,52 @@ async function callOpenAiAssistant(systemPrompt: string, userPrompt: string): Pr
   }
 }
 
-async function callGeminiAssistant(systemPrompt: string, userPrompt: string): Promise<string | null> {
-  const apiKey = cleanText(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY, 300);
+async function callOpenAiAssistant(
+  systemPrompt: string,
+  history: ChatHistoryItem[],
+  userPrompt: string,
+): Promise<string | null> {
+  const apiKey = cleanText(
+    process.env.OPENAI_API_KEY || process.env.OPENAI_KEY || process.env.NEXT_PUBLIC_OPENAI_API_KEY,
+    300,
+  );
+  if (apiKey) {
+    const out = await callOpenAiCompatible("https://api.openai.com/v1", apiKey, "gpt-4o-mini", systemPrompt, history, userPrompt);
+    if (out) return out;
+  }
+  const searchKey = cleanText(process.env.AI_SEARCH_API_KEY, 300);
+  const searchProvider = cleanText(process.env.AI_SEARCH_PROVIDER, 40).toLowerCase();
+  if (searchKey && searchProvider !== "gemini") {
+    const baseUrl = cleanText(process.env.AI_SEARCH_BASE_URL, 200) || "https://api.openai.com/v1";
+    const model = cleanText(process.env.AI_SEARCH_MODEL, 80) || "gpt-4o-mini";
+    const out = await callOpenAiCompatible(baseUrl, searchKey, model, systemPrompt, history, userPrompt);
+    if (out) return out;
+  }
+  return null;
+}
+
+async function callGeminiAssistant(
+  systemPrompt: string,
+  history: ChatHistoryItem[],
+  userPrompt: string,
+): Promise<string | null> {
+  const searchProvider = cleanText(process.env.AI_SEARCH_PROVIDER, 40).toLowerCase();
+  const apiKey = cleanText(
+    process.env.GEMINI_API_KEY ||
+      process.env.GEMINI_KEY ||
+      process.env.GOOGLE_API_KEY ||
+      process.env.GOOGLE_GEMINI_API_KEY ||
+      process.env.NEXT_PUBLIC_GEMINI_API_KEY ||
+      (searchProvider === "gemini" ? process.env.AI_SEARCH_API_KEY : ""),
+    300,
+  );
   if (!apiKey) return null;
+  const historyTranscript = history.length
+    ? `\nRecent conversation:\n${history
+        .slice(-8)
+        .map((m) => `${m.role === "user" ? "Provider" : "Assistant"}: ${m.content}`)
+        .join("\n")}\n`
+    : "";
   const models = ["gemini-2.0-flash", "gemini-2.5-flash", "gemini-1.5-flash"];
   for (const model of models) {
     try {
@@ -271,9 +328,9 @@ async function callGeminiAssistant(systemPrompt: string, userPrompt: string): Pr
           headers: { "Content-Type": "application/json" },
           signal: AbortSignal.timeout(11000),
           body: JSON.stringify({
-            contents: [{ role: "user", parts: [{ text: `${systemPrompt}\n\n${userPrompt}` }] }],
+            contents: [{ role: "user", parts: [{ text: `${systemPrompt}${historyTranscript}\n${userPrompt}` }] }],
             generationConfig: {
-              temperature: 0.7,
+              temperature: 0.65,
               responseMimeType: "application/json",
             },
           }),
@@ -290,6 +347,41 @@ async function callGeminiAssistant(systemPrompt: string, userPrompt: string): Pr
     }
   }
   return null;
+}
+
+async function callAnthropicAssistant(
+  systemPrompt: string,
+  history: ChatHistoryItem[],
+  userPrompt: string,
+): Promise<string | null> {
+  const apiKey = cleanText(process.env.ANTHROPIC_API_KEY, 300);
+  if (!apiKey) return null;
+  try {
+    const res = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": apiKey,
+        "anthropic-version": "2023-06-01",
+      },
+      signal: AbortSignal.timeout(14000),
+      body: JSON.stringify({
+        model: "claude-3-5-haiku-latest",
+        max_tokens: 1400,
+        system: systemPrompt,
+        messages: [
+          ...history.slice(-8).map((m) => ({ role: m.role, content: m.content })),
+          { role: "user", content: userPrompt },
+        ],
+      }),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const textBlock = Array.isArray(data?.content) ? data.content.find((b: any) => b?.type === "text") : null;
+    return typeof textBlock?.text === "string" && textBlock.text.trim() ? textBlock.text : null;
+  } catch {
+    return null;
+  }
 }
 
 const FIELD_ALIASES: Record<string, AssistantFieldKey> = {
@@ -527,6 +619,85 @@ function buildSmartFallback(params: {
     }
   };
 
+  if (mode === "chat") {
+    const msgLower = hint.toLowerCase().normalize("NFD").replace(/\p{Diacritic}/gu, "");
+    const isShortGreeting = /^(hola|buenas|buen dia|buenas tardes|buenas noches|hey|hi|hello|que tal|como estas)[!.,\s?]*$/.test(msgLower);
+    if (isShortGreeting) {
+      return {
+        reply: "¡Hola! Contame qué ofrecés o qué parte de tu publicación querés mejorar (por ejemplo: título, descripción, qué incluye, pasos o preguntas frecuentes) y te armo una propuesta lista para aplicar con tu OK.",
+        suggestions: [],
+      };
+    }
+
+    if (/calific|puedo publicar|sirve para|aceptan|requisitos para publicar/.test(msgLower)) {
+      return {
+        reply: "En TravelGrin califican propuestas reales para viajeros con propósito (estudios, migraciones y visas, trabajo, alojamiento, salud, negocios o acompañamiento en destino), tanto si ofrecés el servicio directo como si sos intermediario verificado. Si me contás brevemente qué ofrecés, te digo cómo encajarlo y te redacto un borrador.",
+        suggestions: [],
+      };
+    }
+
+    if (/precio|cuanto sale|cuanto cuesta|destacado|gratis|plan|pago|cupon/.test(msgLower) && !/(agrega|pone|cambia|mejora|redacta|escribi)/.test(msgLower)) {
+      return {
+        reply: "Podés publicar gratis (visible 60 días con 1 foto y datos clave) o elegir Destacado (aparece primero, 120 días, galería hasta 5 fotos, logo, múltiples sedes, pasos y FAQs). Antes de pasar al pago siempre ves una Vista Previa completa para revisar todo.",
+        suggestions: [],
+      };
+    }
+
+    // Detect specific field(s) mentioned in natural language
+    const detectedFields: AssistantFieldKey[] = [];
+    if (/\btitulo\b|\btitle\b/.test(msgLower)) detectedFields.push("publicationTitle");
+    if (/\bdescripcion\b|\bresumen\b|\bcontanos\b|\btexto principal\b/.test(msgLower)) detectedFields.push("description");
+    if (/\bno incluye\b|\bexcluye\b|\bexcluido\b/.test(msgLower)) detectedFields.push("notIncluded");
+    if (/(?<!\bno )\bincluye\b|\bque ofrece\b|\bservicios incluidos\b/.test(msgLower)) detectedFields.push("included");
+    if (/\bsobre nosotros\b|\bsobre el oferente\b|\bquienes somos\b|\btrayectoria\b|\bmi marca\b/.test(msgLower)) detectedFields.push("providerDescription");
+    if (/\bduracion\b|\bfechas?\b|\bcuando empieza\b|\binicios?\b/.test(msgLower)) detectedFields.push("durationSchedule");
+    if (/\bbeneficio\b|\bdescuento\b|\bdiferencial\b|\bventaja\b/.test(msgLower)) detectedFields.push("highlightBenefit");
+    if (/\bpasos?\b|\bcomo empezar\b|\bproceso\b/.test(msgLower)) detectedFields.push("howToStartSteps");
+    if (/\bfaq\b|\bpreguntas?\b|\bfrecuentes\b/.test(msgLower)) detectedFields.push("faqs");
+
+    if (detectedFields.length > 0) {
+      const uniqueDetected = Array.from(new Set(detectedFields)).filter((f) =>
+        ctx.step === "basic" ? f === "publicationTitle" || f === "description" : true,
+      );
+      if (uniqueDetected.length > 0) {
+        return {
+          reply: `Entendido. Te armé una propuesta según lo que me pediste para ${uniqueDetected.map((f) => `"${labels[f]}"`).join(" y ")}. Si te gusta, tocá "Aplicar cambio":`,
+          suggestions: uniqueDetected.slice(0, 4).map(makeField),
+        };
+      }
+    }
+
+    // If user wrote a description/pitch or refinement instruction (e.g. "hacelo mas corto", "ofrezco asesorias de visa en España")
+    const isShortenRequest = /mas corto|acorta|resumi|breve|conciso/.test(msgLower);
+    if (isShortenRequest && baseDesc) {
+      const shortened = baseDesc.length > 220 ? `${baseDesc.slice(0, 210).trim().replace(/[,\s]+$/, "")}.` : baseDesc;
+      return {
+        reply: "Te preparé una versión más corta y directa de tu descripción. Si te convence, tocá \"Aplicar cambio\":",
+        suggestions: [
+          {
+            field: "description",
+            label: labels.description,
+            reason: "Versión más breve y fácil de leer.",
+            value: shortened,
+          },
+        ],
+      };
+    }
+
+    const fallbackTarget: AssistantFieldKey =
+      targetField && ALLOWED_FIELDS.has(targetField as AssistantFieldKey)
+        ? (targetField as AssistantFieldKey)
+        : "description";
+    const chosen: AssistantFieldKey[] =
+      ctx.step === "basic" && !ctx.publicationTitle
+        ? ["publicationTitle", "description"]
+        : [fallbackTarget];
+    return {
+      reply: `¡Perfecto! Con lo que me contaste te armé esta propuesta para ${chosen.map((f) => `"${labels[f]}"`).join(" y ")}. Revisala y tocá "Aplicar cambio" si querés usarla:`,
+      suggestions: chosen.map(makeField),
+    };
+  }
+
   if (mode === "review_all" || mode === "from_website" || targetField === "all") {
     const missingOrWeak: AssistantFieldKey[] = [];
     if (!ctx.publicationTitle || ctx.publicationTitle.trim().length < 18) missingOrWeak.push("publicationTitle");
@@ -595,6 +766,16 @@ export async function POST(request: Request) {
     const mode = cleanText(body.mode, 30) || "improve_field";
     const targetField = cleanText(body.targetField ?? body.fieldTarget, 40) || "description";
     const userMessage = cleanText(body.userMessage, 1200);
+    const chatHistory: ChatHistoryItem[] = Array.isArray(body.chatHistory)
+      ? body.chatHistory
+          .filter((item) => item && typeof item === "object")
+          .map((item: any): ChatHistoryItem => ({
+            role: item.role === "user" ? "user" : "assistant",
+            content: cleanText(item.content, 500),
+          }))
+          .filter((item) => Boolean(item.content))
+          .slice(-8)
+      : [];
 
     const rawCtx = (body.formContext && typeof body.formContext === "object" ? body.formContext : {}) as Record<string, unknown>;
     const ctx: FormContextInput = {
@@ -651,25 +832,29 @@ export async function POST(request: Request) {
           ];
 
     const systemPrompt = [
-      `You are TravelGrin's expert publication assistant helping a service provider write an attractive, honest, clear listing in ${langName}.`,
+      `You are TravelGrin's warm, smart conversational publication assistant helping a service provider in ${langName}.`,
+      `You MUST truly read and understand the provider's message and conversation history.`,
       `Return ONLY valid JSON with this exact shape:`,
-      `{"reply":"short helpful message in ${langName}","suggestions":[{"field":"<field>","reason":"short reason in ${langName}","value":<string | string[] | [{question,answer}]>}]}`,
+      `{"reply":"natural helpful reply in ${langName} answering the provider directly","suggestions":[{"field":"<field>","reason":"short reason in ${langName}","value":<string | string[] | [{question,answer}]>}]}`,
       `Allowed field names for this step: ${allowedFieldsForStep.join(", ")}.`,
       `Rules:`,
       `- NEVER invent fake certifications, fake prices, or fake legal guarantees not implied by the provider's info.`,
       `- Respect max lengths: publicationTitle <= 95 chars, description <= 480 chars, included <= 480 chars, notIncluded <= 480 chars, providerDescription <= 580 chars, durationSchedule <= 180 chars, highlightBenefit <= 180 chars.`,
-      `- For "howToStartSteps", value MUST be an array of exactly 3 short clear strings.`,
+      `- For "howToStartSteps", value MUST be an array of 3 short clear strings.`,
       `- For "faqs", value MUST be an array of 3 to 4 objects {"question":"...","answer":"..."}.`,
       `- If mode is "improve_field", return 1 suggestion for the requested targetField.`,
       `- If mode is "review_all" or "from_website", return 2 to 5 high-impact suggestions for missing or improvable fields.`,
-      `- If mode is "chat", follow the provider's instruction and return suggestions ONLY for the field(s) the provider asked to create or change (1 to 4 suggestions). If they only asked a question without requesting edits, suggestions can be [].`,
+      `- If mode is "chat":`,
+      `  * If the provider greets you or asks a question (e.g. about eligibility, plans, how TravelGrin works, advice), answer clearly and helpfully in "reply" and set "suggestions": [].`,
+      `  * If the provider describes their service or asks you to write, change, shorten, expand, or fix specific field(s) (e.g. "cambiá el título a...", "hacelo más corto", "agregá que incluye traslado", "armame 3 FAQs"), understand the exact intent and return 1 to 4 targeted "suggestions" ONLY for the relevant field(s).`,
+      `  * Never ignore what the provider wrote; always reference their exact request in "reply".`,
     ].join("\n");
 
     const userPrompt = JSON.stringify(
       {
         mode,
         targetField,
-        userInstruction: userMessage || "(no extra instruction; use current form context)",
+        userMessage: userMessage || "(no extra instruction; use current form context)",
         currentForm: ctx,
         ...(websiteExcerpt ? { websiteExcerpt } : {}),
       },
@@ -677,19 +862,26 @@ export async function POST(request: Request) {
       2,
     );
 
-    let generatedWith: "openai" | "gemini" | "smart-fallback" = "smart-fallback";
+    let generatedWith: "openai" | "gemini" | "anthropic" | "smart-fallback" = "smart-fallback";
     let parsedAi: Record<string, unknown> | null = null;
 
-    const openAiRaw = await callOpenAiAssistant(systemPrompt, userPrompt);
+    const openAiRaw = await callOpenAiAssistant(systemPrompt, chatHistory, userPrompt);
     if (openAiRaw) {
       parsedAi = extractJsonObject(openAiRaw);
       if (parsedAi) generatedWith = "openai";
     }
     if (!parsedAi) {
-      const geminiRaw = await callGeminiAssistant(systemPrompt, userPrompt);
+      const geminiRaw = await callGeminiAssistant(systemPrompt, chatHistory, userPrompt);
       if (geminiRaw) {
         parsedAi = extractJsonObject(geminiRaw);
         if (parsedAi) generatedWith = "gemini";
+      }
+    }
+    if (!parsedAi) {
+      const anthropicRaw = await callAnthropicAssistant(systemPrompt, chatHistory, userPrompt);
+      if (anthropicRaw) {
+        parsedAi = extractJsonObject(anthropicRaw);
+        if (parsedAi) generatedWith = "anthropic";
       }
     }
 
