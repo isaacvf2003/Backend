@@ -437,6 +437,12 @@ function load(file) {
   assert.ok(allowedHosts.includes('travelgrin-frontend-virid.vercel.app'), 'Turnstile allowlist must include FRONTEND_URL hostname');
   assert.ok(allowedHosts.includes('travelgrin20.vercel.app'), 'Turnstile allowlist must include API_CORS_ORIGINS hostnames');
   assert.ok(allowedHosts.includes('www.travelgrin.com'), 'Turnstile allowlist must keep production hostnames');
+  delete process.env.TURNSTILE_SECRET_KEY;
+  delete process.env.TURNSTILE_REQUIRED;
+  assert.equal((await checkoutAccess.verifySubmissionChallengeDetailed('')).ok, true, 'Missing TURNSTILE_SECRET_KEY must not block submissions unless TURNSTILE_REQUIRED=true');
+  process.env.TURNSTILE_REQUIRED = 'true';
+  assert.deepEqual(await checkoutAccess.verifySubmissionChallengeDetailed(''), { ok: false, reason: 'missing_secret' });
+  delete process.env.TURNSTILE_REQUIRED;
 
   const checkoutAccessSource = fs.readFileSync(path.join(root, 'app/api/_lib/checkoutAccess.ts'), 'utf8');
   assert.ok(checkoutAccessSource.includes('NULLIF("whatStop", \'\')'), 'isVerifiedPartner must read whatStop status column');

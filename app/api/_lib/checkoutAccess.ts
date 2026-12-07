@@ -74,12 +74,20 @@ export type TurnstileCheckResult =
   | { ok: true }
   | { ok: false; reason: "missing_secret" | "missing_token" | "provider_rejected" | "hostname_mismatch" | "network_error" };
 
+let warnedMissingTurnstileSecret = false;
+
 export async function verifySubmissionChallengeDetailed(token: unknown): Promise<TurnstileCheckResult> {
   const key = process.env.TURNSTILE_SECRET_KEY?.trim();
   if (!key) {
-    if (process.env.NODE_ENV !== "production") return { ok: true };
-    console.error("[turnstile] TURNSTILE_SECRET_KEY is missing in production environment");
-    return { ok: false, reason: "missing_secret" };
+    if (process.env.TURNSTILE_REQUIRED === "true") {
+      console.error("[turnstile] TURNSTILE_SECRET_KEY is missing while TURNSTILE_REQUIRED=true");
+      return { ok: false, reason: "missing_secret" };
+    }
+    if (!warnedMissingTurnstileSecret) {
+      warnedMissingTurnstileSecret = true;
+      console.warn("[turnstile] TURNSTILE_SECRET_KEY not configured; skipping server-side Turnstile verification");
+    }
+    return { ok: true };
   }
   if (typeof token !== "string" || !token || token.length > 2048) {
     return { ok: false, reason: "missing_token" };
