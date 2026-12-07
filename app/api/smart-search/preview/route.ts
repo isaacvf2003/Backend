@@ -2,7 +2,6 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/app/lib/prisma";
 import { rateLimitShared, rateLimitSharedGlobal, withConcurrencyLimit } from "@/app/api/_lib/security";
 import { runLiveSmartSearchPreview } from "@/app/lib/aiSmartSearch";
-import { publicationMatchesPassport } from "@/app/lib/passportFilter";
 import { sanitizeSuggestionText } from "@/app/lib/smartSearchScraping";
 
 export const dynamic = "force-dynamic";
@@ -61,7 +60,8 @@ export async function POST(req: Request) {
     }
 
     const allPublications = await loadActivePublicationsForPreview();
-    const publications = allPublications.filter((pub) => publicationMatchesPassport(pub, passportCountry));
+    // Eligibility is evaluated only after interpreting the written passport/destination.
+    const publications = allPublications;
     const locked = await withConcurrencyLimit("smart-search-preview-ai", 6, () =>
       runLiveSmartSearchPreview(publications, q, {
         locale,

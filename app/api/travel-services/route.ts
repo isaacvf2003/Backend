@@ -1,13 +1,20 @@
+import { ensureMailDelivery, queueReceipt, deliverReceipt } from "@/app/api/_lib/mailDelivery";
+import { isVerifiedPartner, setCheckoutAccess, verifiedPortalEmail, verifySubmissionChallenge } from "@/app/api/_lib/checkoutAccess";
+import { resolveFeaturedPlanPriceByCountry } from "@/app/api/_lib/featuredPlanPricing";
+import { bindPromoReservation, ensurePromoRedemptionsTable, reservePromoRedemption, type PromoCodeRecord } from "@/app/api/_lib/promoCodes";
+import { ensureTravelServicePaymentsTable } from "@/app/api/_lib/travelServiceBilling";
+import { rateLimitShared, rateLimitSharedGlobal, isValidEmail as validSubmissionEmail } from "@/app/api/_lib/security";
 import { prisma } from '@/app/lib/prisma'
 import { NextResponse } from 'next/server'
-import { sendNeedsInfoEmail, sendPublicationChangeStatusEmail, sendRejectedEmail, sendTravelServiceReceivedEmail, sendTravelServiceStatusEmail } from '@/app/api/_lib/adminMail';
+import { sendNeedsInfoEmail, sendPublicationChangeStatusEmail, sendRejectedEmail, sendTravelServiceStatusEmail } from '@/app/api/_lib/adminMail';
 import { getTravelServiceHistorySourceById, upsertDashboardServiceHistory } from '@/app/api/_lib/dashboardHistory';
 import { checkPromoCodeValidity, findPromoCodeByCode, normalizePromoCode, promoCodeStatus } from '@/app/api/_lib/promoCodes';
 import { createProviderPortalMagicLink, createProviderPortalResumeMagicLink, getFrontendBaseUrl, getProviderPortalProfileName } from '@/app/api/_lib/providerPortal';
-import { getLatestTravelServicePaymentByServiceId } from '@/app/api/_lib/travelServiceBilling';
+import { createCompletedTravelServicePayment, getLatestTravelServicePaymentByServiceId } from '@/app/api/_lib/travelServiceBilling';
 import { normalizeProviderPaymentStatusForService } from '@/app/api/_lib/travelServicePaymentFlow';
 import { ensureSameOriginRequest } from '@/app/api/_lib/auth';
 import { requireAdmin } from '@/app/api/_lib/guard';
+import { rateLimit } from '@/app/api/_lib/security';
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -65,11 +72,12 @@ function parseExtraData(value: unknown): Record<string, unknown> {
 function shouldExposeInAdmin(extra: Record<string, unknown>) {
   const adminArchived = extra.adminArchived === true || String(extra.adminArchivedAt ?? "").trim() !== "";
   if (adminArchived) return false;
-  if (String(extra.requestKind ?? "").trim().toLowerCase() === "edit_publication") return true;
+  if (String(extra.requestKind ?? "").trim().toLowerCase() === "edit_publication") return true; // Existing publication edits do not require another payment.
   const plan = String(extra.publicationPlan ?? "basic_free").trim().toLowerCase();
   if (plan !== "featured" && plan !== "monthly") return true;
   const paymentStatus = String(extra.paymentStatus ?? "").trim().toLowerCase();
-  return paymentStatus === "paid";
+  if (paymentStatus === "paid") return true;
+  return false;
 }
 
 function addUtcDays(base: Date, days: number) {
@@ -579,6 +587,113 @@ export async function GET() {
     if (guard.error) return guard.error;
 
     const schema = await detectServiceSchema();
+
+    // Auto-heal any stuck free promo submissions (e.g. status 'pendiente_pago' with $0 promo)
+    try {
+      const stuckRows = await prisma.$queryRawUnsafe<Array<{ id: string; whatSearching: string | null; email: string | null }>>(`
+        SELECT id, ${q(schema.searchingCol)} as "whatSearching", email
+        FROM ${q('travel_services')}
+        WHERE LOWER(COALESCE(${q(schema.statusCol)}, '')) = 'pendiente_pago'
+      `);
+      for (const row of stuckRows) {
+        const extra = parseExtraData(row.whatSearching);
+        const code = String(extra.promoCode ?? extra.promo_code ?? "").trim();
+        const promoMeta = extra.promoMeta && typeof extra.promoMeta === "object" ? (extra.promoMeta as Record<string, unknown>) : null;
+        let isFree = false;
+        let effectiveDuration = Number(extra.planDurationDays ?? 120);
+
+        if (code) {
+          const promo = await findPromoCodeByCode(code);
+          if (promo && (promo.customPrice === 0 || promo.discountPercent === 100)) {
+            isFree = true;
+            if (promo.durationDays && promo.durationDays > 0) {
+              effectiveDuration = promo.durationDays;
+            }
+          }
+        }
+
+        if (!isFree && promoMeta) {
+          const disc = Number(promoMeta.discountPercent ?? 0);
+          const customP = promoMeta.customPrice !== null && promoMeta.customPrice !== undefined ? Number(promoMeta.customPrice) : null;
+          if (disc === 100 || customP === 0) {
+            isFree = true;
+            if (Number(promoMeta.durationDays) > 0) {
+              effectiveDuration = Number(promoMeta.durationDays);
+            }
+          }
+        }
+
+        if (!isFree && (extra.paymentStatus === "paid" || extra.isFreePromo === true)) {
+          isFree = true;
+        }
+
+        // Also check if title or plan says 180 days
+        const requestedPlanStr = String(extra.requestedPlan ?? extra.publicationPlan ?? "").toLowerCase();
+        if (requestedPlanStr.includes("180") && effectiveDuration < 180) {
+          effectiveDuration = 180;
+        }
+
+        if (isFree) {
+          const patchedExtra = {
+            ...extra,
+            paymentStatus: "paid",
+            discountedPlanAmount: 0,
+            planDurationDays: effectiveDuration,
+            requestedPlan: extra.publicationPlan === "monthly" ? "Plan mensual" : `Destacado ${effectiveDuration} días`,
+            planType: extra.publicationPlan === "monthly" ? "featured_monthly" : "featured_120d",
+            statusUpdatedAt: new Date().toISOString(),
+          };
+
+          await prisma.$executeRawUnsafe(`
+            UPDATE ${q('travel_services')}
+            SET ${q(schema.statusCol)} = 'pendiente',
+                ${q(schema.searchingCol)} = $2,
+                ${q('updatedAt')} = NOW()
+            WHERE id = $1
+          `, row.id, JSON.stringify(patchedExtra));
+
+          await prisma.$executeRawUnsafe(`
+            UPDATE travel_service_payments
+            SET status = 'paid',
+                amount = 0,
+                currency = COALESCE(currency, 'USD'),
+                provider = 'promo_code',
+                promo_code = COALESCE(NULLIF($2, ''), promo_code),
+                plan_type = $3,
+                requested_plan = $4,
+                paid_at = NOW(),
+                updated_at = NOW()
+            WHERE service_id = $1
+          `, row.id, code, patchedExtra.planType, patchedExtra.requestedPlan);
+
+          // If no payment record existed, create one
+          const existingPayments = await prisma.$queryRawUnsafe<Array<{ id: string }>>(
+            `SELECT id FROM travel_service_payments WHERE service_id = $1 LIMIT 1`,
+            row.id,
+          );
+          if (!existingPayments.length) {
+            await prisma.$executeRawUnsafe(`
+              INSERT INTO travel_service_payments (
+                id, service_id, payer_email, amount, currency, status, provider, promo_code, payment_type, plan_type, requested_plan, paid_at, created_at, updated_at
+              ) VALUES (
+                $1, $2, $3, 0, 'USD', 'paid', 'promo_code', $4, 'one_time', $5, $6, NOW(), NOW(), NOW()
+              )
+            `, crypto.randomUUID(), row.id, row.email || "", code || null, patchedExtra.planType, patchedExtra.requestedPlan);
+          }
+
+          const createdHistory = await getTravelServiceHistorySourceById(row.id);
+          if (createdHistory) {
+            await syncTravelServiceHistorySafely({
+              ...createdHistory,
+              lifecycleStatus: "pendiente",
+              isDeleted: false,
+            });
+          }
+        }
+      }
+    } catch (e) {
+      console.error("[travel-services GET auto-heal] Error healing stuck promo services:", e);
+    }
     const rows = await prisma.$queryRawUnsafe<Array<Record<string, unknown>>>(`
       SELECT
         id,
@@ -701,31 +816,55 @@ export async function GET() {
 
 export async function POST(request: Request) {
   try {
-    const body = await request.json()
+    const limited = await rateLimitShared(request, "travel_service_post", 8, 60_000);
+    if (limited) return limited;
+    const globalLimited = await rateLimitSharedGlobal("travel_service_post_global", 150, 60_000);
+    if (globalLimited) return globalLimited;
+    const body = await request.json();
     const id = crypto.randomUUID();
     const schema = await detectServiceSchema();
-    const publicationPlan = String(body.publicationPlan ?? "basic_free").trim().toLowerCase();
-    const initialStatus = publicationPlan === "featured" || publicationPlan === "monthly"
-      ? "pendiente_pago"
-      : String(body.status ?? "pendiente");
-    const explicitExpirationRaw = String(body.expirationAt ?? body.expiration ?? "").trim();
-    const explicitExpiration = explicitExpirationRaw ? new Date(explicitExpirationRaw) : null;
-    const requestedPromoCode = normalizePromoCode(String(body.promoCode ?? ""));
-    const rawPlanAmount = Number(body.planAmount ?? 0);
-    const planAmount = Number.isFinite(rawPlanAmount) && rawPlanAmount > 0 ? rawPlanAmount : 0;
-    let isPartnerPromoApplicant = body.isIntermediario === true || body.isPartner === true;
-    const portalOwnerEmail = normalizeEmail(body.portalOwnerEmail ?? body.email ?? "");
+    const rawPlan = String(body.publicationPlan ?? "basic_free").trim().toLowerCase();
+    if (!["basic_free", "featured"].includes(rawPlan)) return NextResponse.json({ ok: false, error: "Plan no disponible." }, { status: 400 });
+    const publicationPlan: string = rawPlan;
+    const requestedPromoCode = publicationPlan === "featured" ? normalizePromoCode(String(body.promoCode ?? "")) : "";
+    const verifiedEmail = await verifiedPortalEmail();
+    if (!verifiedEmail && !await verifySubmissionChallenge(body.turnstileToken)) return NextResponse.json({ ok: false, error: "No se pudo validar el control de seguridad. Actualízalo y vuelve a intentar." }, { status: 403 });
     const submittedViaPortal = body.submittedViaPortal === true;
-    const persistedEmail = submittedViaPortal && isValidEmail(portalOwnerEmail)
-      ? portalOwnerEmail
-      : String(body.email ?? '').trim();
+    if (submittedViaPortal && !verifiedEmail) return NextResponse.json({ ok: false, error: "Inicia sesión en el portal para continuar." }, { status: 401 });
+    const persistedEmail = verifiedEmail || String(body.email ?? "").trim().toLowerCase();
+    if (!validSubmissionEmail(persistedEmail)) return NextResponse.json({ ok: false, error: "Correo inválido." }, { status: 400 });
+    const portalOwnerEmail = verifiedEmail;
+    const sourceServiceId = String(body.sourceServiceId ?? "").trim();
+    const sourcePublicationId = String(body.sourcePublicationId ?? "").trim();
+    const requestKind = String(body.requestKind ?? "new_publication").trim() || "new_publication";
+    if (!["new_publication", "renew_free", "renew_featured_120d", "upgrade_featured_120d", "downgrade_free", "edit_publication"].includes(requestKind)) return NextResponse.json({ ok: false, error: "Tipo de solicitud no disponible." }, { status: 400 });
+    if (sourceServiceId || sourcePublicationId || requestKind !== "new_publication") {
+      if (!verifiedEmail || (!sourceServiceId && !sourcePublicationId)) return NextResponse.json({ ok: false, error: "Solicitud vinculada no autorizada." }, { status: 403 });
+      if (sourceServiceId) {
+        const source = await prisma.travelService.findUnique({ where: { id: sourceServiceId }, select: { email: true } });
+        if (!source || source.email.trim().toLowerCase() !== verifiedEmail) return NextResponse.json({ ok: false, error: "Solicitud vinculada no autorizada." }, { status: 403 });
+      }
+      if (sourcePublicationId) {
+        const source = await prisma.publication.findUnique({ where: { id: sourcePublicationId }, select: { fields: true } });
+        const fields = source?.fields && typeof source.fields === "object" && !Array.isArray(source.fields) ? source.fields as Record<string, unknown> : {};
+        if (String(fields.providerEmail ?? "").trim().toLowerCase() !== verifiedEmail) return NextResponse.json({ ok: false, error: "Publicación vinculada no autorizada." }, { status: 403 });
+      }
+    }
+    if (/monthly/i.test(requestKind)) return NextResponse.json({ ok: false, error: "Los planes mensuales no están disponibles." }, { status: 400 });
+    const billingCountry = String(body.country ?? body.destinationCountry ?? "").trim();
+    const rule = publicationPlan === "featured" ? await resolveFeaturedPlanPriceByCountry(billingCountry, "featured_120d") : null;
+    if (rule && (rule.id === "fallback" || !Number.isFinite(rule.amount) || rule.amount <= 0)) return NextResponse.json({ ok: false, error: "El destacado no tiene un precio activo para este país." }, { status: 409 });
+    const planAmount = rule?.amount ?? 0;
+    const planCurrency = rule?.currency ?? "USD";
+    const isPartnerPromoApplicant = body.isIntermediario === true;
+    const verifiedPartner = requestedPromoCode ? await isVerifiedPartner(persistedEmail) : false;
     let promoMeta: Record<string, unknown> | null = null;
-    let effectivePlanDurationDays = Number.isFinite(Number(body.planDurationDays)) && Number(body.planDurationDays) > 0
-      ? Math.round(Number(body.planDurationDays))
-      : 120;
+    let validatedPromo: PromoCodeRecord | null = null;
+    let effectivePlanDurationDays = rule?.durationDays ?? 60;
+    let isFreePromo = false;
 
     if ((publicationPlan === "featured" || publicationPlan === "monthly") && requestedPromoCode) {
-      const promoResult = await checkPromoCodeValidity(requestedPromoCode, { isPartner: isPartnerPromoApplicant, email: persistedEmail });
+      const promoResult = await checkPromoCodeValidity(requestedPromoCode, { isPartner: verifiedPartner, email: persistedEmail });
       if (!promoResult.valid || !promoResult.promo) {
         return NextResponse.json(
           {
@@ -739,18 +878,39 @@ export async function POST(request: Request) {
       }
       const promo = promoResult.promo;
 
-      if (promo.scope === "partners") {
-        isPartnerPromoApplicant = true;
-      }
+      validatedPromo = promo;
       if (promo.durationDays !== null && promo.durationDays > 0) {
         effectivePlanDurationDays = promo.durationDays;
       }
 
       let finalAmount = 0;
+      let originalAmount = planAmount > 0 ? planAmount : null;
       if (promo.customPrice !== null && promo.customPrice >= 0) {
-        finalAmount = promo.customPrice;
-      } else if (planAmount > 0) {
-        finalAmount = Number((planAmount * (1 - promo.discountPercent / 100)).toFixed(2));
+        originalAmount = promo.customPrice;
+        if (promo.discountPercent === 100 || promo.customPrice === 0) {
+          finalAmount = 0;
+        } else if (promo.discountPercent > 0) {
+          finalAmount = Number((promo.customPrice * (1 - promo.discountPercent / 100)).toFixed(2));
+        } else {
+          finalAmount = promo.customPrice;
+        }
+      } else {
+        const effectiveBase = planAmount;
+        originalAmount = effectiveBase;
+        if (promo.discountPercent === 100) {
+          finalAmount = 0;
+        } else if (promo.discountPercent > 0) {
+          finalAmount = Number((effectiveBase * (1 - promo.discountPercent / 100)).toFixed(2));
+        } else {
+          finalAmount = effectiveBase;
+        }
+      }
+
+      if (finalAmount <= 0 || promo.discountPercent === 100 || (promo.customPrice !== null && promo.customPrice === 0)) {
+        isFreePromo = true;
+        finalAmount = 0;
+      } else {
+        isFreePromo = false;
       }
 
       promoMeta = {
@@ -760,10 +920,18 @@ export async function POST(request: Request) {
         customPrice: promo.customPrice,
         durationDays: promo.durationDays,
         scope: promo.scope,
-        originalAmount: planAmount > 0 ? planAmount : null,
-        finalAmount: planAmount > 0 ? finalAmount : null,
+        originalAmount,
+        finalAmount,
       };
     }
+
+    const isPaidPlanNeedingCheckout =
+      (publicationPlan === "featured" || publicationPlan === "monthly") &&
+      !isFreePromo;
+
+    const initialStatus = isPaidPlanNeedingCheckout
+      ? "pendiente_pago"
+      : "pendiente";
 
     const categoryRaw = Array.isArray(body.category) ? body.category[0] ?? '' : body.category ?? '';
     const typeProfileRaw = Array.isArray(body.typeProfile) ? body.typeProfile[0] ?? '' : body.typeProfile ?? '';
@@ -804,33 +972,16 @@ export async function POST(request: Request) {
       currency: body.currency ?? "",
       priceByCurrency: body.priceByCurrency ?? [],
       priceNegotiable: body.priceNegotiable === true,
-      pricePeriod: text(body.pricePeriod, 40) || "month",
-      filterOptionIds: arrayOfText(body.filterOptionIds, 60, 120),
-      filterOptionLabels:
-        body.filterOptionLabels && typeof body.filterOptionLabels === "object" && !Array.isArray(body.filterOptionLabels)
-          ? body.filterOptionLabels
-          : {},
-      applicationDeadline: text(body.applicationDeadline, 40),
-      providerDescription: text(body.providerDescription ?? body.providerInfo, 1500),
-      durationSchedule: text(body.durationSchedule, 300),
-      highlightBenefit: text(body.highlightBenefit, 300),
-      howToStartSteps: arrayOfText(body.howToStartSteps, 6, 300),
-      faqs: arrayOfObjects(body.faqs, 8)
-        .map((entry) => {
-          const item = entry as Record<string, unknown>;
-          return {
-            question: text(item.question, 220),
-            answer: text(item.answer, 600),
-          };
-        })
-        .filter((item) => item.question || item.answer),
       promoCode: requestedPromoCode,
       promoMeta,
       category: body.category ?? [],
       typeProfile: body.typeProfile ?? [],
       publicationPlan,
       planDurationDays: effectivePlanDurationDays,
-      requestKind: String(body.requestKind ?? "").trim(),
+      paymentStatus: isFreePromo ? "paid" : (isPaidPlanNeedingCheckout ? "pending" : (publicationPlan === "basic_free" ? "not_applicable" : "pending")),
+      paymentType: publicationPlan === "monthly" ? "monthly" : (publicationPlan === "featured" ? "one_time" : ""),
+      planType: publicationPlan === "monthly" ? "featured_monthly" : (publicationPlan === "featured" ? "featured_120d" : ""),
+      requestKind,
       previousPlan: String(body.previousPlan ?? "").trim(),
       requestedPlan:
         publicationPlan === "featured"
@@ -838,11 +989,11 @@ export async function POST(request: Request) {
           : publicationPlan === "monthly"
             ? "Plan mensual"
             : (String(body.requestedPlan ?? "").trim() || "Gratis 60 días"),
-      sourceServiceId: String(body.sourceServiceId ?? "").trim(),
-      sourcePublicationId: String(body.sourcePublicationId ?? "").trim(),
-      planAmount: body.planAmount ?? 0,
-      planCurrency: body.planCurrency ?? "USD",
-      discountedPlanAmount: promoMeta?.finalAmount ?? body.discountedPlanAmount ?? 0,
+      sourceServiceId,
+      sourcePublicationId,
+      planAmount,
+      planCurrency,
+      discountedPlanAmount: promoMeta ? Number(promoMeta.finalAmount ?? 0) : null,
       acceptedTerms: body.acceptedTerms === true,
       submittedViaPortal,
       portalOwnerEmail,
@@ -854,11 +1005,15 @@ export async function POST(request: Request) {
       matchAlertSentPublicationIds: Array.isArray(body.matchAlertSentPublicationIds) ? body.matchAlertSentPublicationIds : [],
       interestSource: String(body.interestSource ?? "").trim(),
       approvedAt: null,
-      expirationAt: explicitExpiration && !Number.isNaN(explicitExpiration.getTime())
-        ? explicitExpiration.toISOString()
-        : addUtcDays(new Date(), effectivePlanDurationDays).toISOString(),
+      promoCodeCounted: isFreePromo,
+      expirationAt: addUtcDays(new Date(), effectivePlanDurationDays).toISOString(),
     };
 
+    if (isFreePromo) {
+      await ensurePromoRedemptionsTable();
+      await ensureTravelServicePaymentsTable();
+    }
+    await ensureMailDelivery();
     await prisma.$transaction(async (tx) => {
       await tx.$executeRawUnsafe(`
         INSERT INTO ${q('travel_services')} (
@@ -883,17 +1038,34 @@ export async function POST(request: Request) {
         String(body.website ?? ''),
       );
 
-      if ((publicationPlan === "featured" || publicationPlan === "monthly") && promoMeta && requestedPromoCode) {
-        await tx.$executeRawUnsafe(
-          `
-            UPDATE promo_codes
-            SET used_count = used_count + 1,
-                updated_at = NOW()
-            WHERE code = $1
-          `,
-          requestedPromoCode,
-        );
+      if (isFreePromo && validatedPromo) {
+        await reservePromoRedemption(tx, validatedPromo, id, persistedEmail, verifiedPartner);
       }
+
+      if (isFreePromo) {
+        const completedPayment = await createCompletedTravelServicePayment({
+          serviceId: id,
+          payerEmail: persistedEmail,
+          amount: 0,
+          currency: planCurrency,
+          promoCode: requestedPromoCode,
+          provider: "promo_code",
+          paymentType: publicationPlan === "monthly" ? "monthly" : "one_time",
+          planType: publicationPlan === "monthly" ? "featured_monthly" : "featured_120d",
+          requestKind: String(body.requestKind ?? "").trim() || undefined,
+          previousPlan: String(body.previousPlan ?? "").trim() || undefined,
+          requestedPlan:
+            publicationPlan === "featured"
+              ? `Destacado ${effectivePlanDurationDays} días`
+              : publicationPlan === "monthly"
+                ? "Plan mensual"
+                : undefined,
+          sourceServiceId: String(body.sourceServiceId ?? "").trim() || undefined,
+          raw: { promoCode: requestedPromoCode, promoMeta, freePromo: true },
+        }, tx);
+        if (validatedPromo) await bindPromoReservation(tx, validatedPromo.id, id, completedPayment.externalReference);
+      }
+      if (persistedEmail && !isPaidPlanNeedingCheckout) await queueReceipt(tx, id, {email:persistedEmail, locale:String(body.locale ?? "es"), recipientName:String(body.name ?? "").trim(), isFeaturedPayment:publicationPlan==="featured" || publicationPlan==="monthly",isFreePromo});
     });
 
     const createdHistory = await getTravelServiceHistorySourceById(id);
@@ -904,24 +1076,15 @@ export async function POST(request: Request) {
       });
     }
 
-    const isPaidPlanNeedingCheckout =
-      (publicationPlan === "featured" || publicationPlan === "monthly") &&
-      initialStatus !== "aprobado" &&
-      (!promoMeta || (promoMeta && Number(promoMeta.finalAmount ?? 0) > 0));
+    if (persistedEmail && !isPaidPlanNeedingCheckout) await deliverReceipt(id).catch(() => null);
 
-    if (persistedEmail && !isPaidPlanNeedingCheckout) {
-      await sendTravelServiceReceivedEmail({
-        email: persistedEmail,
-        locale: String(body.locale ?? "es"),
-        recipientName: String(body.name ?? "").trim(),
-        isFeaturedPayment: publicationPlan === "featured" || publicationPlan === "monthly",
-      }).catch(() => null);
-    }
-
-    return NextResponse.json({ ok: true, id }, { status: 201 })
+    const response = NextResponse.json({ ok: true, id, isFreePromo, paymentStatus: isFreePromo ? "paid" : (isPaidPlanNeedingCheckout ? "pending" : "") }, { status: 201 });
+    if (publicationPlan === "featured") setCheckoutAccess(response, id, persistedEmail);
+    return response;
   } catch (error) {
+    if (error instanceof Error && error.message === "PROMO_NOT_AVAILABLE") return NextResponse.json({ ok: false, error: "El cupón ya no está disponible." }, { status: 409 });
     return NextResponse.json(
-      { error: 'Error creating travel service', details: error instanceof Error ? error.message : 'unknown', ok: false },
+      { error: 'No se pudo registrar la solicitud. Vuelve a intentarlo.', ok: false },
       { status: 500 }
     )
   }

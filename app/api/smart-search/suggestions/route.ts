@@ -1,3 +1,4 @@
+import { publicationMatchesPassport } from "@/app/lib/passportFilter";
 import { NextResponse } from "next/server";
 import { prisma } from "@/app/lib/prisma";
 import { rateLimitShared } from "@/app/api/_lib/security";
@@ -53,6 +54,7 @@ export async function GET(req: Request) {
     const q = sanitizeSuggestionText(url.searchParams.get("q") ?? "", 200);
     const locale = sanitizeSuggestionText(url.searchParams.get("locale") ?? "es", 5).toLowerCase();
     const destinationCountry = sanitizeSuggestionText(url.searchParams.get("destinationCountry") ?? "", 60);
+    const passportCountry = sanitizeSuggestionText(url.searchParams.get("passportCountry") ?? "", 60);
     const rotateRaw = Number(url.searchParams.get("rotate") ?? "0");
     const rotateSeed = Number.isFinite(rotateRaw) ? Math.trunc(rotateRaw) : 0;
     const defaultLimit = q ? 8 : 48;
@@ -61,7 +63,7 @@ export async function GET(req: Request) {
       ? Math.min(Math.max(Math.trunc(limitRaw), 1), 60)
       : defaultLimit;
 
-    const publications = await loadActivePublicationsForSuggestions();
+    const publications = (await loadActivePublicationsForSuggestions()).filter(pub => !passportCountry || publicationMatchesPassport(pub, passportCountry));
     const items = buildRotatingTitleSuggestions(publications, {
       locale,
       query: q,
@@ -70,7 +72,7 @@ export async function GET(req: Request) {
       limit,
     });
 
-    const cacheHeader = !q
+    const cacheHeader = !q && !passportCountry
       ? "public, max-age=180, s-maxage=600, stale-while-revalidate=900"
       : "no-store";
 
