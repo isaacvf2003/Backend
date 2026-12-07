@@ -175,6 +175,13 @@ function load(file) {
   assert.ok(attempts[0].includes('generativelanguage'));
   assert.ok(attempts[1].includes('api.openai.com'));
   console.log('PASS: Gemini invalid JSON shape falls back to OpenAI');
+  const splitExports = {};
+  new Function('exports', 'process', 'fetch', 'reserveAiBudget', adapterCode)(splitExports,
+    {env: {GEMINI_API_KEY: 'fixture'}},
+    async () => Response.json({candidates: [{content: {parts: [{thought: true, text: 'internal'}, {text: '{"kind":"draft",'}, {text: '"text":"Oferta real"}'}]}}]}),
+    async () => true);
+  assert.equal((await splitExports.callUniversalSearchLLM('test', {provider:'auto', validate: v => v.kind === 'draft'})).text, 'Oferta real');
+
   assert.equal(reservations, 2);
   quotaAllowed = false;
   assert.equal(await adapterExports.callUniversalSearchLLM('budget denied', { provider: 'gemini' }), null);
@@ -216,13 +223,13 @@ function load(file) {
   const budgetSource = fs.readFileSync(path.join(root, 'app/lib/aiBudget.ts'), 'utf8').replace('import { prisma } from \"@/app/lib/prisma\";', '');
   const budgetCode = ts.transpileModule(budgetSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   const budgetFor = (env, fakePrisma) => { const out = {}; new Function('exports', 'process', 'prisma', budgetCode)(out, {env}, fakePrisma); return out; };
-  const qaEnv = { VERCEL_ENV: 'production', VERCEL_PROJECT_PRODUCTION_URL: 'backend-mu-snowy-24.vercel.app', FRONTEND_URL: 'https://travelgrin-frontend-virid.vercel.app' };
+  const qaEnv = { AI_QA_RESERVED_TOKEN_TOP_UP: '1000000', AI_QA_TOP_UP_EXPIRES_AT: '2026-12-08T18:00:00Z' };
   const qa = budgetFor(qaEnv, {});
   assert.equal(qa.qaBudgetTopUp(qaEnv, new Date('2026-12-08T17:59:59Z')), 1000000);
   assert.equal(qa.qaBudgetTopUp(qaEnv, new Date('2026-12-08T18:00:00Z')), 0);
-  assert.equal(qa.qaBudgetTopUp({ ...qaEnv, VERCEL_PROJECT_PRODUCTION_URL: 'example.vercel.app' }, new Date('2026-12-07T18:00:00Z')), 0);
-  assert.equal(qa.qaBudgetTopUp({ ...qaEnv, FRONTEND_URL: 'https://www.travelgrin.com' }, new Date('2026-12-07T18:00:00Z')), 0);
-  assert.equal(qa.qaBudgetTopUp({ ...qaEnv, VERCEL_ENV: 'preview' }, new Date('2026-12-07T18:00:00Z')), 0);
+  assert.equal(qa.qaBudgetTopUp({}, new Date('2026-12-07T18:00:00Z')), 0);
+  assert.equal(qa.qaBudgetTopUp({...qaEnv, AI_QA_RESERVED_TOKEN_TOP_UP: '1000001'}, new Date('2026-12-07T18:00:00Z')), 0);
+  assert.equal(qa.qaBudgetTopUp({...qaEnv, AI_QA_TOP_UP_EXPIRES_AT: 'invalid'}, new Date('2026-12-07T18:00:00Z')), 0);
   const budgetReasons = [];
   const failingDb = { $executeRaw: async () => { throw new Error('private db details'); } };
   assert.equal(await budgetFor({ AI_PAID_DISABLED: 'true' }, failingDb).reserveAiBudget('test', 100, x => budgetReasons.push(x)), false);
