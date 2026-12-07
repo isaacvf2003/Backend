@@ -1108,13 +1108,16 @@ export async function callUniversalSearchLLM(prompt: string, config?: AIProvider
 
   // 2. Google Gemini Provider (default primary when GEMINI_API_KEY is available)
   if ((providerPref === "auto" || providerPref === "gemini") && geminiKey) {
-    const geminiModels = customModel && (providerPref === "gemini" || /^gemini-/i.test(customModel))
-      ? [customModel]
-      : [process.env.GEMINI_SEARCH_MODEL || "gemini-2.5-flash"];
+    const preferredModel = customModel && (providerPref === "gemini" || /^gemini-/i.test(customModel))
+      ? customModel
+      : (process.env.GEMINI_SEARCH_MODEL || "gemini-3.5-flash-lite");
+    // Retry one supported model only for a missing model, not for rate limits or other failures.
+    const geminiModels = [...new Set([preferredModel, "gemini-3.5-flash-lite"])];
     for (const model of geminiModels) {
       if (!await reserveAiBudget(prompt, maxOutputTokens, reason => diagnostic("gemini", `budget_${reason}`))) return null;
-    const controller = new AbortController();
+      const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
+      let tryNextModel = false;
       try {
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`;
         const res = await fetch(url, {
@@ -1134,6 +1137,7 @@ export async function callUniversalSearchLLM(prompt: string, config?: AIProvider
           diagnostic("gemini", "invalid_response");
         } else {
           diagnostic("gemini", "http_error", res.status);
+          tryNextModel = res.status === 404;
         }
       } catch (error) {
         diagnostic("gemini", error instanceof Error && error.name === "AbortError" ? "timeout" : "request_failed");
@@ -1141,6 +1145,7 @@ export async function callUniversalSearchLLM(prompt: string, config?: AIProvider
       } finally {
         clearTimeout(timer);
       }
+      if (!tryNextModel) break;
     }
   }
 
