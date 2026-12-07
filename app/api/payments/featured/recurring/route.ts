@@ -1,3 +1,4 @@
+import { requireAdmin } from "@/app/api/_lib/guard";
 import { NextResponse } from "next/server";
 import { prisma } from "@/app/lib/prisma";
 import { createDlocalGoRecurringCharge } from "@/app/api/_lib/dlocalgo";
@@ -206,6 +207,12 @@ async function processRecurringCharge(candidate: RecurringCandidate) {
 }
 
 export async function POST(req: Request) {
+  // Monthly subscriptions are not launched. No public or scheduled charge is permitted.
+  if (process.env.TRAVELGRIN_MONTHLY_ENABLED !== "true") {
+    return NextResponse.json({ ok: false, error: "Los planes mensuales aún no están disponibles." }, { status: 403 });
+  }
+  const { error } = await requireAdmin(req);
+  if (error) return error;
   try {
     const body = await req.json().catch(() => ({}));
     const requestedServiceId = String(body?.serviceId ?? "").trim();

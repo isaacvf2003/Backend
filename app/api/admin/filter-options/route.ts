@@ -1,3 +1,4 @@
+import { DELETE as deleteById } from "@/app/api/admin/filter-options/[id]/route";
 import { NextResponse } from "next/server";
 import { prisma } from "@/app/lib/prisma";
 import { isPriceGroupId } from "@/app/lib/ensurePriceBlock";
@@ -56,26 +57,7 @@ export async function POST(req: Request) {
 }
 
 export async function DELETE(req: Request) {
-  try {
-    await ensureSameOriginRequest();
-  } catch {
-    return NextResponse.json({ ok: false, error: "Origen no autorizado." }, { status: 403 });
-  }
-  const { error } = await requireAdmin();
-  if (error) return error;
-
-  const url = new URL(req.url);
-  const id = url.searchParams.get("id");
-  if (!id) return NextResponse.json({ ok: false, error: "Missing id" }, { status: 400 });
-
-  const option = await prisma.filterOption.findUnique({ where: { id }, select: { groupId: true } });
-  if (!option) return NextResponse.json({ ok: false, error: "Option not found" }, { status: 404 });
-  if (await isPriceGroupId(option.groupId)) {
-    return NextResponse.json({ ok: false, error: "Las categorías del bloque Precio son obligatorias y no se pueden eliminar." }, { status: 400 });
-  }
-
-  // delete children first
-  await prisma.filterOption.deleteMany({ where: { parentId: id } });
-  await prisma.filterOption.delete({ where: { id } });
-  return NextResponse.json({ ok: true });
+  const id = new URL(req.url).searchParams.get("id")?.trim();
+  if (!id) return NextResponse.json({ok:false,error:"Falta id."},{status:400});
+  return deleteById(req,{params:Promise.resolve({id})});
 }

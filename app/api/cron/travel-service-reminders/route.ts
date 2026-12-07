@@ -1,3 +1,7 @@
+import { deliverMailEvent, retryReceipts } from "@/app/api/_lib/mailDelivery";
+import { prunePublicationMetricDedup } from "@/app/api/_lib/publicationMetrics";
+import { createRenewalLinks } from "@/app/api/_lib/providerRenewalLinks";
+import { reconcilePromoReservations } from "@/app/api/_lib/reconcilePromoReservations";
 import { NextResponse } from "next/server";
 import { prisma } from "@/app/lib/prisma";
 import { sendTravelServiceExpiryReminderEmail } from "@/app/api/_lib/adminMail";
@@ -46,20 +50,23 @@ function getBaseUrl(req: Request) {
     "",
   ).trim();
   if (envBase) return envBase.replace(/\/$/, "");
-  const origin = req.headers.get("origin");
-  return String(origin ?? "").replace(/\/$/, "");
+  return "https://www.travelgrin.com";
 }
 
 export async function GET(req: Request) {
   try {
     const cronSecret = String(process.env.CRON_SECRET ?? "").trim();
-    if (cronSecret) {
+    if (!cronSecret) return NextResponse.json({ ok: false, error: "Tarea programada no configurada." }, { status: 503 });
+    {
       const auth = String(req.headers.get("authorization") ?? "");
       const vercelToken = String(req.headers.get("x-vercel-cron-auth-token") ?? "");
       const ok = auth === `Bearer ${cronSecret}` || vercelToken === cronSecret;
       if (!ok) return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
     }
 
+    const receiptDelivery = await retryReceipts().catch(() => ({sent:0,failed:1}));
+    await prunePublicationMetricDedup().catch(() => null);
+    const couponReconciliation = await reconcilePromoReservations().catch(() => ({ checked: 0, errors: 1 }));
     const baseUrl = getBaseUrl(req);
     if (!baseUrl) return NextResponse.json({ ok: false, error: "Missing frontend base URL" }, { status: 500 });
 
@@ -81,7 +88,8 @@ export async function GET(req: Request) {
       if (!["aprobado", "approved", "active", "activo"].includes(status)) continue;
 
       const planType = String(extra.publicationPlan ?? "basic_free").toLowerCase();
-      const durationCalendarDays = planType === "featured" ? 120 : 60;
+      const configuredDays = Number(extra.planDurationDays ?? 120);
+      const durationCalendarDays = planType === "featured" && Number.isSafeInteger(configuredDays) && configuredDays > 0 ? configuredDays : 60;
       const explicitExpiry = String(extra.expirationAt ?? extra.featuredExpiresAt ?? "").trim();
       const baseDate = new Date(String(extra.approvedAt ?? row.createdAt));
       const fallbackExpiry = new Date(baseDate);
@@ -98,10 +106,35 @@ export async function GET(req: Request) {
       const serviceId = String(row.id);
       const locale = String(extra.locale ?? "es");
       const publicationName = String(extra.name ?? extra.profileName ?? "").trim() || null;
-      const keepFreeUrl = `${baseUrl}/?featuredPayment=keep_free&serviceId=${encodeURIComponent(serviceId)}`;
-      const featuredOneTimeUrl = `${baseUrl}/featured-payment-launch?serviceId=${encodeURIComponent(serviceId)}&planType=featured_120d&state=renew`;
+      const linkedId = String(extra.sourcePublicationId ?? "").trim();
+      const fallbackUrl = new URL("/panel-oferente", baseUrl).toString();
+      let keepFreeUrl = fallbackUrl;
+      let featuredOneTimeUrl = fallbackUrl;
+      try {
+        const matching = await prisma.$queryRaw<Array<{ id: string; expiration: Date | null }>>`
+          SELECT id, expiration FROM publications WHERE LOWER(TRIM(COALESCE(fields->>'providerEmail',''))) = ${email.trim().toLowerCase()}
+            AND status IN ('active','expired')
+            AND (fields->>'sourceServiceId' = ${serviceId} OR fields->>'relatedSubmissionId' = ${serviceId}
+              OR fields->>'serviceId' = ${serviceId} OR id = ${serviceId}
+              OR (id = ${linkedId} AND ${linkedId} <> ''))
+        `;
+        // Ambiguous legacy associations still get a reminder, with authenticated portal access instead.
+        if (matching.length === 1 && matching[0].expiration && Math.abs(new Date(matching[0].expiration).getTime() - expiresAt.getTime()) <= 60000) {
+          const links = await createRenewalLinks(email, serviceId, matching[0].id);
+          const localized = (link: string) => {
+            const url = new URL(link);
+            url.searchParams.set("locale", ["es","en","pt","it"].includes(locale) ? locale : "es");
+            return url.toString();
+          };
+          keepFreeUrl = localized(links.renew_free);
+          featuredOneTimeUrl = localized(links.renew_featured);
+        }
+      } catch {
+        // Do not suppress a valid expiry notification if token generation fails.
+      }
 
-      await sendTravelServiceExpiryReminderEmail({
+      try {
+      const delivery = await deliverMailEvent(`expiry:${serviceId}:${reminderKey}:${email.toLowerCase()}`, "expiry", () => sendTravelServiceExpiryReminderEmail({
         email,
         locale,
         publicationName,
@@ -109,24 +142,28 @@ export async function GET(req: Request) {
         recipientName: String(extra.name ?? "").trim(),
         keepFreeUrl,
         featuredOneTimeUrl,
-      }).catch(() => null);
+      }));
+      if (delivery !== "sent") continue;
+      } catch {
+        // Retry during the next existing cron run; never mark a failed send as delivered.
+        continue;
+      }
 
-      extra.lastReminderKey = reminderKey;
-      extra.lastReminderAt = new Date().toISOString();
+      const reminderPatch = { lastReminderKey: reminderKey, lastReminderAt: new Date().toISOString() };
       await prisma.$executeRawUnsafe(
         `
           UPDATE travel_services
-          SET "whatSearching" = $2,
+          SET "whatSearching" = (COALESCE(NULLIF("whatSearching", ''), '{}')::jsonb || $2::jsonb)::text,
               "updatedAt" = NOW()
-          WHERE id = $1
+          WHERE id = $1 AND LOWER(email) = LOWER($3) AND "whatSearching" IS NOT DISTINCT FROM $4
         `,
         serviceId,
-        JSON.stringify(extra),
+        JSON.stringify(reminderPatch), email, row.whatSearching,
       );
       sent += 1;
     }
 
-    return NextResponse.json({ ok: true, scanned, sent });
+    return NextResponse.json({ ok: true, scanned, sent, couponReconciliation, receiptDelivery });
   } catch (error) {
     return NextResponse.json({ ok: false, error: error instanceof Error ? error.message : "unknown" }, { status: 500 });
   }

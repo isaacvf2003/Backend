@@ -1,3 +1,4 @@
+import { categoryUsage } from "@/app/api/_lib/taxonomyIntegrity";
 import { NextResponse } from "next/server";
 import prisma from "@/app/lib/prisma";
 import { isPriceGroupId } from "@/app/lib/ensurePriceBlock";
@@ -217,7 +218,9 @@ export async function POST(req: Request) {
     const parentCategory = parentId
       ? await prisma.category.findUnique({ where: { id: parentId }, select: { blockId: true } })
       : null;
+    if(parentId && !parentCategory) return badRequest("Categoría padre no encontrada.");
     const resolvedBlockId = parentCategory?.blockId ?? blockId;
+    if(resolvedBlockId && !await prisma.filterGroup.findUnique({where:{id:resolvedBlockId},select:{id:true}})) return badRequest("Bloque no encontrado.");
 
     const inheritedTaxonomyType = await resolveInheritedTaxonomyType(parentId, resolvedBlockId);
     const taxonomyType = !rawTaxonomyType
@@ -225,7 +228,7 @@ export async function POST(req: Request) {
       : rawTaxonomyType;
 
     const existing = await prisma.category.findFirst({
-      where: { description, parentId },
+      where: { description: {equals:description,mode:"insensitive"}, parentId, blockId:resolvedBlockId },
       select: { id: true },
     });
     if (existing) {
@@ -296,7 +299,16 @@ export async function DELETE(req: Request) {
       );
     }
 
-    await prisma.category.delete({ where: { id } });
+    const deleted = await prisma.$transaction(async tx=>{
+      const usage=await categoryUsage(tx,[id]);
+      if(usage.publications||usage.applications||await tx.category.count({where:{parentId:id}})) return false;
+      const current=await tx.category.findUnique({where:{id}});
+      if(!current) return false;
+      if(current.blockId && await tx.filterOption.count({where:{groupId:current.blockId,label:{equals:current.description,mode:"insensitive"}}})) return false;
+      await tx.category.delete({where:{id}});
+      return true;
+    },{isolationLevel:"Serializable",timeout:30000});
+    if(!deleted) return NextResponse.json({ok:false,error:"La categoría tiene referencias. Ocúltala o reasigna sus asociaciones antes de eliminarla."},{status:409});
     return NextResponse.json({ ok: true });
   } catch (e: any) {
     return NextResponse.json(

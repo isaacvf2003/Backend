@@ -1,3 +1,4 @@
+import { budgetedAiFetch } from "@/app/lib/aiBudget";
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/app/api/_lib/guard";
 import {
@@ -39,7 +40,7 @@ async function fetchWithTimeout(url: string, opts: RequestInit = {}, ms: number 
   const controller = new AbortController();
   const id = setTimeout(() => controller.abort(), ms);
   try {
-    const res = await fetch(url, { ...opts, signal: controller.signal });
+    const res = await budgetedAiFetch(url, { ...opts, signal: controller.signal });
     clearTimeout(id);
     return res;
   } catch (e) {
@@ -270,6 +271,7 @@ export async function POST(req: Request) {
       ? body.targetLangs.map((l: string) => String(l).toLowerCase())
       : ["en", "pt", "it", "es"].filter((l) => l !== sourceLang);
     const isHtml = Boolean(body.isHtml);
+    const fixMaturity = (value: string, lang: string) => lang === "it" && sourceLang === "es" && /(?:^|[>\s])Madurez\s*:/i.test(text) ? value.replace(/\bScadenza(?=\s*:)/gi, "Maturità") : value;
 
     if (!text) {
       const emptyObj: Record<string, string> = {};
@@ -293,20 +295,21 @@ export async function POST(req: Request) {
       process.env.GEMINI_KEY ||
       process.env.GOOGLE_API_KEY ||
       process.env.GOOGLE_GEMINI_API_KEY ||
-      process.env.NEXT_PUBLIC_GEMINI_API_KEY ||
+
       "";
 
     const openaiKey =
       (isValidOpenAiKey ? customApiKey : "") ||
       process.env.OPENAI_API_KEY ||
       process.env.OPENAI_KEY ||
-      process.env.NEXT_PUBLIC_OPENAI_API_KEY ||
+
       "";
 
     const { text: protectedInputText, emojis: inputEmojis } = protectEmojisForTranslation(text);
 
     const prompt = `Eres un traductor profesional experto en localización de contenidos web para Travelgrin.
 Traduce el siguiente texto de idioma origen "${sourceLang}" a los siguientes idiomas objetivo: ${targetLangs.join(", ")}.
+Respeta exactamente el significado, los nombres propios y las mayúsculas de los títulos. No corrijas palabras válidas por otras de significado distinto (estética no es estática). En una evaluación institucional, Madurez se traduce al italiano como Maturità, nunca Scadenza.
 
 ${
   isHtml
@@ -357,7 +360,7 @@ Ejemplo de formato:
             const out: Record<string, string> = {};
             for (const l of targetLangs) {
               const val = restoreProtectedEmojis(String(parsed[l] || protectedInputText), inputEmojis);
-              out[l] = cleanTranslationMarkup(normalizeDescriptionHeaders(val, l), isHtml);
+              out[l] = fixMaturity(cleanTranslationMarkup(normalizeDescriptionHeaders(val, l), isHtml), l);
             }
             return NextResponse.json({ success: true, translations: out });
           }
@@ -401,7 +404,7 @@ Ejemplo de formato:
           const out: Record<string, string> = {};
           for (const l of targetLangs) {
             const val = restoreProtectedEmojis(String(parsed[l] || protectedInputText), inputEmojis);
-            out[l] = cleanTranslationMarkup(normalizeDescriptionHeaders(val, l), isHtml);
+            out[l] = fixMaturity(cleanTranslationMarkup(normalizeDescriptionHeaders(val, l), isHtml), l);
           }
           return NextResponse.json({ success: true, translations: out });
         }
@@ -416,9 +419,9 @@ Ejemplo de formato:
       targetLangs.map(async (tl) => {
         try {
           const trans = await translateParagraphOrText(text, sourceLang, tl, isHtml);
-          translationsOut[tl] = cleanTranslationMarkup(trans || text, isHtml);
+          translationsOut[tl] = fixMaturity(cleanTranslationMarkup(trans || text, isHtml), tl);
         } catch {
-          translationsOut[tl] = cleanTranslationMarkup(normalizeDescriptionHeaders(text, tl), isHtml);
+          translationsOut[tl] = fixMaturity(cleanTranslationMarkup(normalizeDescriptionHeaders(text, tl), isHtml), tl);
         }
       })
     );

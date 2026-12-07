@@ -1,3 +1,5 @@
+import { deliverMailEvent } from "@/app/api/_lib/mailDelivery";
+import { createHash } from "node:crypto";
 import { NextResponse } from "next/server";
 import { prisma } from "@/app/lib/prisma";
 import { sendTravelInterestMatchesEmail } from "@/app/api/_lib/adminMail";
@@ -45,8 +47,7 @@ function getBaseUrl(req: Request) {
     "",
   ).trim();
   if (envBase) return envBase.replace(/\/$/, "");
-  const origin = req.headers.get("origin");
-  return String(origin ?? "").replace(/\/$/, "");
+  return "https://www.travelgrin.com";
 }
 
 function safeAbsoluteUrl(baseUrl: string, rawPath: string) {
@@ -142,7 +143,8 @@ function buildMoreUrl(params: {
 export async function GET(req: Request) {
   try {
     const cronSecret = String(process.env.CRON_SECRET ?? "").trim();
-    if (cronSecret) {
+    if (!cronSecret) return NextResponse.json({ ok: false, error: "Tarea programada no configurada." }, { status: 503 });
+    {
       const auth = String(req.headers.get("authorization") ?? "");
       const vercelToken = String(req.headers.get("x-vercel-cron-auth-token") ?? "");
       const ok = auth === `Bearer ${cronSecret}` || vercelToken === cronSecret;
@@ -251,7 +253,8 @@ export async function GET(req: Request) {
         passportCountry,
       });
 
-      await sendTravelInterestMatchesEmail({
+      const batchKey = createHash("sha256").update(JSON.stringify(matches.map((p: any)=>String(p.id)).sort())).digest("hex");
+      const delivery = await deliverMailEvent(`matches:${service.id}:${batchKey}`, "matches", () => sendTravelInterestMatchesEmail({
         email,
         locale,
         recipientName: String(extra.name ?? "").trim(),
@@ -267,7 +270,8 @@ export async function GET(req: Request) {
           imageUrl: Array.isArray(publication.images) ? String(publication.images[0] ?? "").trim() : "",
           country: String(publication.country ?? "").trim(),
         })),
-      });
+      }));
+      if (delivery !== "sent") continue;
 
       extra.matchAlertSentPublicationIds = Array.from(
         new Set([
@@ -280,12 +284,12 @@ export async function GET(req: Request) {
       await prisma.$executeRawUnsafe(
         `
           UPDATE travel_services
-          SET "whatSearching" = $2,
+          SET "whatSearching" = (COALESCE(NULLIF("whatSearching", ''), '{}')::jsonb || $2::jsonb)::text,
               "updatedAt" = NOW()
-          WHERE id = $1
+          WHERE id = $1 AND "whatSearching" IS NOT DISTINCT FROM $3
         `,
         String(service.id),
-        JSON.stringify(extra),
+        JSON.stringify({ matchAlertSentPublicationIds: extra.matchAlertSentPublicationIds, lastMatchAlertAt: extra.lastMatchAlertAt }), service.whatSearching,
       );
 
       sent += 1;

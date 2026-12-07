@@ -26,7 +26,6 @@ const ALLOWED_AUTOMATION_ROUTES: ReadonlyArray<{ method: string; path: string }>
   { method: "POST", path: "/api/admin/ai-scrape-publications" },
   { method: "POST", path: "/api/admin/ai-refine-field" },
   { method: "GET", path: "/api/admin/scraper-settings" },
-  { method: "PUT", path: "/api/admin/scraper-settings" },
   { method: "POST", path: "/api/uploads/cloudinary-remote" },
   { method: "POST", path: "/api/uploads/cloudinary-signature" },
   { method: "GET", path: "/api/categories" },

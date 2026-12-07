@@ -1,3 +1,4 @@
+import { DELETE as deleteById } from "@/app/api/admin/filter-groups/[id]/route";
 import { NextResponse } from "next/server";
 import { prisma } from "@/app/lib/prisma";
 import { ensurePriceBlock, isPriceGroupId } from "@/app/lib/ensurePriceBlock";
@@ -97,70 +98,7 @@ export async function POST(req: Request) {
 }
 
 export async function DELETE(req: Request) {
-  try {
-    await ensureSameOriginRequest();
-  } catch {
-    return NextResponse.json({ ok: false, error: "Origen no autorizado." }, { status: 403 });
-  }
-  const { error } = await requireAdmin();
-  if (error) return error;
-
-  const url = new URL(req.url);
-  const id = url.searchParams.get("id");
-  if (!id) return NextResponse.json({ ok: false, error: "Missing id" }, { status: 400 });
-
-  const group = await prisma.filterGroup.findUnique({ where: { id } });
-  if (!group) return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
-  if (await isPriceGroupId(id)) {
-    return NextResponse.json({ ok: false, error: "El bloque Precio es obligatorio y no se puede eliminar." }, { status: 400 });
-  }
-
-  const allGroups = await prisma.filterGroup.findMany({ select: { id: true } });
-  const validGroupIds = new Set(allGroups.map((group) => group.id));
-  const categories = await prisma.category.findMany({
-    select: { id: true, parentId: true, blockId: true, taxonomyType: true },
-  });
-  const categoryIds = new Set(categories.map((category) => category.id));
-  const childrenByParent = new Map<string, string[]>();
-  categories.forEach((category) => {
-    if (!category.parentId) return;
-    childrenByParent.set(category.parentId, [...(childrenByParent.get(category.parentId) ?? []), category.id]);
-  });
-
-  const toDeleteCategoryIds = new Set<string>();
-  const queue = categories.filter((category) => category.blockId === id).map((category) => category.id);
-  while (queue.length) {
-    const currentId = queue.shift()!;
-    if (toDeleteCategoryIds.has(currentId)) continue;
-    toDeleteCategoryIds.add(currentId);
-    (childrenByParent.get(currentId) ?? []).forEach((childId) => queue.push(childId));
-  }
-
-  const orphanByMissingBlock = categories
-    .filter((category) => category.blockId && !validGroupIds.has(category.blockId))
-    .map((category) => category.id);
-  const orphanByMissingParent = categories
-    .filter((category) => category.parentId && !categoryIds.has(category.parentId))
-    .map((category) => category.id);
-  const staleOrphanIds = categories
-    .filter((category) => !category.blockId && !category.parentId && normalizeTaxonomyType(category.taxonomyType) !== "categoria")
-    .map((category) => category.id);
-
-  await prisma.$transaction(async (tx) => {
-    await tx.filterOption.deleteMany({ where: { groupId: id } });
-    const allIds = Array.from(
-      new Set([
-        ...Array.from(toDeleteCategoryIds),
-        ...orphanByMissingBlock,
-        ...orphanByMissingParent,
-        ...staleOrphanIds,
-      ])
-    );
-    if (allIds.length) {
-      await tx.category.deleteMany({ where: { id: { in: allIds } } });
-    }
-    await tx.filterGroup.delete({ where: { id } });
-  });
-
-  return NextResponse.json({ ok: true });
+  const id = new URL(req.url).searchParams.get("id")?.trim();
+  if (!id) return NextResponse.json({ok:false,error:"Falta id."},{status:400});
+  return deleteById(req,{params:Promise.resolve({id})});
 }

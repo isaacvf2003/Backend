@@ -1,8 +1,9 @@
 import { publicPublication } from "@/app/lib/publicPublication";
 import { publicationMatchesPassport } from "@/app/lib/passportFilter";
-import { rankPublishedOffers, expandQueryWithAI } from "@/app/lib/aiSmartSearch";
+import { rankPublishedOffers, expandQueryWithAI, calculateSmartSearchScore, parseContextualIntent, resolveSearchConstraints, matchesSearchConstraints } from "@/app/lib/aiSmartSearch";
 import { publicationListResponse } from "@/app/lib/publicationListMedia";
 import { NextResponse } from "next/server";
+import { createHash } from "node:crypto";
 import { prisma } from "@/app/lib/prisma";
 import { convertAmount, getDefaultCurrencyForCountry, parseAmount, type CurrencyCode } from "@/app/lib/currency";
 import { getAdminFromCookie } from "@/app/api/_lib/auth";
@@ -206,8 +207,7 @@ function collectPublicationDestinations(publications: any[]) {
 }
 const CACHE_TTL = 30000; // 30 seconds
 const publicationsCache = new Map<string, { data: any[]; timestamp: number }>();
-let cachedGroups: { data: any[]; timestamp: number } | null = null;
-let cachedCategories: { data: any[]; timestamp: number } | null = null;
+
 
 export async function GET(req: Request) {
   const admin = await getAdminFromCookie(req);
@@ -241,9 +241,7 @@ export async function GET(req: Request) {
       smartSearchStatus = "rate-limited";
     }
   }
-  const intent = smartQuery ? await expandQueryWithAI(smartQuery, { timeoutMs: 2400 }) : null;
-  const hasQueryLocation = Boolean(intent?.targetCountry || intent?.targetCity || intent?.targetCities?.length);
-  const resolvedDestination = hasQueryLocation ? null : destinationCountry;
+  const resolvedDestination = destinationCountry || null;
   const sort = url.searchParams.get("sort") ?? "relevance";
   const pricePreset = url.searchParams.get("pricePreset");
   const priceMin = url.searchParams.get("priceMin");
@@ -253,26 +251,26 @@ export async function GET(req: Request) {
 
   const nowTime = Date.now();
 
-  let dynamicGroups: any[];
-  if (cachedGroups && nowTime - cachedGroups.timestamp < CACHE_TTL) {
-    dynamicGroups = cachedGroups.data;
-  } else {
-    dynamicGroups = await prisma.filterGroup.findMany({
-      include: { options: true },
-    });
-    cachedGroups = { data: dynamicGroups, timestamp: nowTime };
-  }
-  const dynamicKeys = dynamicGroups.map((g) => g.key).filter((k) => k && k !== "price");
-
-  let categoryTaxonomyTypes: any[];
-  if (cachedCategories && nowTime - cachedCategories.timestamp < CACHE_TTL) {
-    categoryTaxonomyTypes = cachedCategories.data;
-  } else {
-    categoryTaxonomyTypes = await prisma.category.findMany({
-      select: { id: true, description: true, taxonomyType: true, parentId: true, blockId: true },
-    });
-    cachedCategories = { data: categoryTaxonomyTypes, timestamp: nowTime };
-  }
+  // Read the current catalog on each request, including across serverless instances.
+  const [dynamicGroups, categoryTaxonomyTypes] = await Promise.all([
+    prisma.filterGroup.findMany({ orderBy: { id: "asc" }, include: { options: { orderBy: { id: "asc" } } } }),
+    prisma.category.findMany({
+      orderBy: { id: "asc" },
+      select: { id: true, description: true, descriptionI18n: true, taxonomyType: true, parentId: true, blockId: true, isPublicVisible: true, isPrimaryCategory: true },
+    }),
+  ]);
+  const dynamicKeys = dynamicGroups.map(g => g.key).filter(k => k && k !== "price");
+  const taxonomyVersion = createHash("sha256")
+    .update(JSON.stringify([dynamicGroups, categoryTaxonomyTypes]))
+    .digest("hex");
+  const publicGroups = dynamicGroups.filter(g => g.isPublicVisible !== false && g.key !== "price");
+  const taxonomyLabels = Array.from(new Set([
+    ...categoryTaxonomyTypes
+      .filter(c => c.isPublicVisible !== false && (!c.blockId || publicGroups.some(g => g.id === c.blockId)))
+      .map(c => c.description),
+    ...publicGroups.flatMap(g => [g.label, ...g.options.map(o => o.label)]),
+  ].map(label => String(label ?? "").trim()).filter(Boolean)));
+  const intent = requestedSmartQuery ? resolveSearchConstraints(smartQuery ? await expandQueryWithAI(smartQuery, { timeoutMs: 2400, taxonomyVersion, taxonomyLabels }) : parseContextualIntent(requestedSmartQuery),passportCountry,destinationCountry) : null;
   const knownCategoryLabels = categoryTaxonomyTypes.map((category) => String(category.description ?? "")).filter(Boolean);
   const categoryList = splitCsvWithKnownValues(rawCategory, knownCategoryLabels);
   const subcategoryList = splitCsvWithKnownValues(rawSubcategory, knownCategoryLabels);
@@ -608,7 +606,7 @@ export async function GET(req: Request) {
   };
 
   let all: any[];
-  const cacheKey = status || "all";
+  const cacheKey = JSON.stringify([status || "all", taxonomyVersion]);
   const cachedPubs = publicationsCache.get(cacheKey);
 
   if (cachedPubs && nowTime - cachedPubs.timestamp < CACHE_TTL) {
@@ -631,6 +629,7 @@ export async function GET(req: Request) {
         },
       },
     });
+    if (publicationsCache.size >= 32) publicationsCache.delete(publicationsCache.keys().next().value!);
     publicationsCache.set(cacheKey, { data: all, timestamp: nowTime });
   }
 
@@ -747,13 +746,14 @@ export async function GET(req: Request) {
 
     const isSitemapView = url.searchParams.get("view") === "sitemap";
     const effectivePassport = passportCountry || intent?.targetPassport || "";
-    if (!isSitemapView && (!isAdmin || Boolean(effectivePassport))) {
+    if (!isSitemapView && !intent && (!isAdmin || Boolean(effectivePassport))) {
       if (!publicationMatchesPassport(p, effectivePassport)) {
         return false;
       }
     }
 
-    if (resolvedDestination) {
+    if (intent && !matchesSearchConstraints(p,intent,destinationCountry)) return false;
+    if (resolvedDestination && !intent) {
       const target = norm(resolvedDestination);
       const destinations = Array.isArray((p as any).fields?.destinationCountries)
         ? (p as any).fields.destinationCountries.map((d: any) => norm(String(d)))
@@ -787,7 +787,7 @@ export async function GET(req: Request) {
         return false;
       }
     }
-    if (city && !hasQueryLocation) {
+    if (city) {
       const targetCity = norm(city);
       const travelCities = Array.isArray((p as any).fields?.travelDestinations)
         ? (p as any).fields.travelDestinations
@@ -843,7 +843,7 @@ export async function GET(req: Request) {
       if (!ok) return false;
     }
 
-    if (q && !smartQuery) {
+    if (q && !intent) {
       const hay = [
         (p as any).title,
         ...i18nValues((p as any).titleI18n),
@@ -940,25 +940,23 @@ export async function GET(req: Request) {
     return true;
   });
 
+  if (intent && !smartQuery && requestedSmartQuery) {
+    filtered = filtered.map(pub=>({pub,score:calculateSmartSearchScore(pub,requestedSmartQuery,intent,destinationCountry)}))
+      .filter(row=>row.score>0).sort((a,b)=>b.score-a.score).map(row=>row.pub);
+  }
   if (smartQuery && intent) {
-    const aiBudgetMs = 6500;
-    const rankResult = await withConcurrencyLimit("publications_ai_rank", 4, async () => {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        return await Promise.race([
-          rankPublishedOffers(filtered, smartQuery, intent, destinationCountry),
-          new Promise<null>((resolve) => {
-            timer = setTimeout(() => resolve(null), aiBudgetMs);
-          }),
-        ]);
-      } finally {
-        if (timer) clearTimeout(timer);
-      }
-    });
-    if (!rankResult.acquired) {
-      smartSearchStatus = "busy";
-    } else if (rankResult.value === null) {
-      smartSearchStatus = "timeout";
+    const aiBudgetMs = 10000;
+    // Keep the concurrency slot occupied until the actual work finishes, even if the HTTP caller times out.
+    const ranking = withConcurrencyLimit("publications_ai_rank", 4, () => rankPublishedOffers(filtered, smartQuery, intent, destinationCountry));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const rankResult = await Promise.race([
+      ranking,
+      new Promise<{ acquired: true; value: null }>(resolve => { timer = setTimeout(() => resolve({ acquired: true, value: null }), aiBudgetMs); }),
+    ]).finally(() => { if (timer) clearTimeout(timer); });
+    if (!rankResult.acquired || rankResult.value === null) {
+      smartSearchStatus = !rankResult.acquired ? "busy" : "timeout";
+      filtered = filtered.map(pub => ({ pub, score: calculateSmartSearchScore(pub, intent.catalogQuery || smartQuery, intent, destinationCountry) }))
+        .filter(row => row.score > 0).sort((a, b) => b.score - a.score).map(row => row.pub);
     } else {
       const originals = new Map(filtered.map(pub => [pub.id, pub]));
       filtered = rankResult.value.map(({ pub }) => originals.get(pub.id)!);
@@ -1000,7 +998,7 @@ export async function GET(req: Request) {
     items: url.searchParams.get("view") === "sitemap" ? items.map((item) => ({ id: item.id, title: item.title, primaryGroupKey: item.primaryGroupKey, updatedAt: item.updatedAt, createdAt: item.createdAt })) : items,
   }, {
     headers: {
-      "Cache-Control": isAdmin ? "private, no-store" : "public, max-age=15, s-maxage=15, stale-while-revalidate=15",
+      "Cache-Control": isAdmin ? "private, no-store" : "no-store, must-revalidate",
       ...(smartSearchStatus !== "off" ? { "X-Smart-Search": smartSearchStatus } : {}),
     },
   });

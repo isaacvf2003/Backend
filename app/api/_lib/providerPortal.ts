@@ -37,9 +37,7 @@ function normalizeEmail(value: string) {
 function getPortalSecret() {
   const secret = process.env.PROVIDER_PORTAL_JWT_SECRET?.trim() || process.env.ADMIN_JWT_SECRET?.trim();
   if (!secret) {
-    if (process.env.NODE_ENV === "production") {
-      throw new Error("PROVIDER_PORTAL_JWT_SECRET or ADMIN_JWT_SECRET is required in production environment.");
-    }
+    if (process.env.NODE_ENV === "production") throw new Error("Provider portal secret is required");
     return "travelgrin-provider-portal-2026";
   }
   return secret;
@@ -403,33 +401,15 @@ export function verifyProviderPortalResumeToken(token: string) {
 }
 
 export async function consumeProviderPortalMagicLink(rawToken: string) {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(rawToken)) return null;
   await ensureProviderPortalTables();
   const tokenHash = hashMagicToken(rawToken);
-  const rows = await prisma.$queryRawUnsafe<Array<{ email: string; expires_at: Date; used_at: Date | null }>>(
-    `
-      SELECT email, expires_at, used_at
-      FROM provider_portal_magic_links
-      WHERE token_hash = $1
-      LIMIT 1
-    `,
-    tokenHash,
-  );
-  const row = rows[0];
-  if (!row) return null;
-  if (row.used_at) return null;
-  const expiresAt = new Date(row.expires_at);
-  if (Number.isNaN(expiresAt.getTime()) || expiresAt.getTime() < Date.now()) return null;
-
-  await prisma.$executeRawUnsafe(
-    `
-      UPDATE provider_portal_magic_links
-      SET used_at = NOW(),
-          updated_at = NOW()
-      WHERE token_hash = $1
-    `,
-    tokenHash,
-  );
-  return normalizeEmail(row.email);
+  const rows = await prisma.$queryRaw<Array<{ email: string }>>`
+    UPDATE provider_portal_magic_links SET used_at = NOW(), updated_at = NOW()
+    WHERE token_hash = ${tokenHash} AND used_at IS NULL AND expires_at > NOW()
+    RETURNING email
+  `;
+  return rows[0] ? normalizeEmail(rows[0].email) : null;
 }
 
 export function signProviderPortalSession(email: string) {
@@ -440,7 +420,9 @@ export function signProviderPortalSession(email: string) {
 
 export function verifyProviderPortalSession(token: string) {
   try {
-    return jwt.verify(token, getPortalSecret()) as PortalCookiePayload;
+    const payload = jwt.verify(token, getPortalSecret(), { algorithms: ["HS256"] });
+    if (typeof payload !== "object" || payload.kind !== "provider-portal" || typeof payload.email !== "string" || !normalizeEmail(payload.email)) return null;
+    return { kind: "provider-portal", email: normalizeEmail(payload.email) } satisfies PortalCookiePayload;
   } catch {
     return null;
   }

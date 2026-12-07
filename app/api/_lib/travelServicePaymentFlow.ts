@@ -1,15 +1,22 @@
+import { ensurePromoRedemptionsTable, releasePromoReservation } from "@/app/api/_lib/promoCodes";
+import type { Prisma } from "@prisma/client";
 import { prisma } from "@/app/lib/prisma";
 import type { DlocalGoPaymentDetails } from "@/app/api/_lib/dlocalgo";
-import { updateTravelServicePaymentByReference, type TravelServicePaymentRecord, type TravelServicePaymentStatus } from "@/app/api/_lib/travelServiceBilling";
-import { sendTravelServiceReceivedEmail } from "@/app/api/_lib/adminMail";
+import { ensureTravelServicePaymentsTable, updateTravelServicePaymentByReference, type TravelServicePaymentRecord, type TravelServicePaymentStatus } from "@/app/api/_lib/travelServiceBilling";
+import { ensureMailDelivery, queueReceipt, deliverReceipt } from "@/app/api/_lib/mailDelivery";
 
 function parseJsonObject(value: unknown) {
+  if (value && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
   try {
     const parsed = JSON.parse(String(value ?? "{}"));
     return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
   } catch {
     return {};
   }
+}
+
+export function isTerminalUnpaidPayment(raw: string) {
+  return ["cancelled", "canceled", "rejected", "expired"].includes(String(raw ?? "").trim().toLowerCase());
 }
 
 function normalizeProviderPaymentStatus(raw: string): TravelServicePaymentStatus {
@@ -90,9 +97,8 @@ async function detectServiceSchema(): Promise<ServiceSchema> {
   }
 }
 
-async function updateTravelServiceLifecycleStatus(serviceId: string, nextStatus: string) {
-  const schema = await detectServiceSchema();
-  await prisma.$executeRawUnsafe(
+async function updateTravelServiceLifecycleStatus(tx: Prisma.TransactionClient, schema: ServiceSchema, serviceId: string, nextStatus: string) {
+  await tx.$executeRawUnsafe(
     `
       UPDATE travel_services
       SET "${schema.statusCol}" = $2,
@@ -104,8 +110,8 @@ async function updateTravelServiceLifecycleStatus(serviceId: string, nextStatus:
   );
 }
 
-async function updateTravelServicePaymentSnapshot(serviceId: string, patch: Record<string, unknown>) {
-  const currentRows = await prisma.$queryRawUnsafe<Array<{ whatSearching: string | null }>>(
+async function updateTravelServicePaymentSnapshot(tx: Prisma.TransactionClient, serviceId: string, patch: Record<string, unknown>) {
+  const currentRows = await tx.$queryRawUnsafe<Array<{ whatSearching: string | null }>>(
     `
       SELECT "whatSearching"
       FROM travel_services
@@ -116,10 +122,10 @@ async function updateTravelServicePaymentSnapshot(serviceId: string, patch: Reco
   );
   const current = parseJsonObject(currentRows[0]?.whatSearching);
   const next = { ...current, ...patch };
-  await prisma.$executeRawUnsafe(
+  await tx.$executeRawUnsafe(
     `
       UPDATE travel_services
-      SET "whatSearching" = $2::jsonb,
+      SET "whatSearching" = $2,
           "updatedAt" = NOW()
       WHERE id = $1
     `,
@@ -129,75 +135,30 @@ async function updateTravelServicePaymentSnapshot(serviceId: string, patch: Reco
   return next;
 }
 
-async function syncLinkedPublicationExpiry(input: {
-  serviceId: string;
-  sourceServiceId?: string | null;
-  sourcePublicationId?: string | null;
-  expirationIso: string;
-  activate?: boolean;
-  featured?: boolean;
-  planType?: "featured" | "monthly";
+// A confirmed renewal changes only its exact, locked publication, never all publications of an owner.
+async function syncLinkedPublicationExpiry(tx: Prisma.TransactionClient, input: {
+  ownerEmail: string; sourcePublicationId: string; expirationIso: string; planType: "featured" | "monthly";
 }) {
-  const publicationSourceIds = Array.from(
-    new Set(
-      [input.serviceId, String(input.sourceServiceId ?? "").trim()]
-        .map((value) => String(value ?? "").trim())
-        .filter(Boolean),
-    ),
+  const patch = { lastRenewedAt: new Date().toISOString(), expirationAt: input.expirationIso, publicationPlan: input.planType, planType: input.planType, requestedPlan: input.planType === "monthly" ? "featured_monthly" : "featured_120d", needsAdminReview: false, adminReviewReason: null };
+  const changed = await tx.$executeRaw`
+    UPDATE publications SET expiration = ${new Date(input.expirationIso)}, status = 'active', featured = true,
+      fields = COALESCE(fields, '{}'::jsonb) || ${JSON.stringify(patch)}::jsonb, "updatedAt" = NOW()
+    WHERE id = ${input.sourcePublicationId} AND LOWER(TRIM(COALESCE(fields->>'providerEmail',''))) = ${input.ownerEmail}
+      AND status IN ('active','expired')
+  `;
+  if (changed !== 1) throw new Error("RENEWAL_PUBLICATION_CHANGED");
+}
+
+/** The callback is a hint only: all financial facts must match the stored order. */
+export function matchesVerifiedPayment(payment: Pick<TravelServicePaymentRecord, "providerPaymentId" | "externalReference" | "amount" | "currency">, verified: DlocalGoPaymentDetails) {
+  return Boolean(
+    verified.id && payment.externalReference && verified.orderId === payment.externalReference &&
+    (!payment.providerPaymentId || verified.id === payment.providerPaymentId) &&
+    verified.amount !== null && payment.amount !== null &&
+    Number.isFinite(verified.amount) && Number.isFinite(payment.amount) &&
+    Math.round(verified.amount * 100) === Math.round(payment.amount * 100) &&
+    verified.currency && payment.currency && verified.currency.toUpperCase() === payment.currency.toUpperCase()
   );
-  const sourcePublicationId = String(input.sourcePublicationId ?? "").trim();
-  if (!publicationSourceIds.length && !sourcePublicationId) return;
-
-  const renewalPatch = {
-    lastRenewedAt: new Date().toISOString(),
-    expirationAt: input.expirationIso,
-    publicationPlan: input.planType ?? "featured",
-    planType: input.planType ?? "featured",
-    requestedPlan: input.planType === "monthly" ? "featured_monthly" : "featured_120d",
-    needsAdminReview: false,
-    adminReviewReason: null,
-  };
-
-  if (sourcePublicationId) {
-    await prisma.$executeRawUnsafe(
-      `
-        UPDATE publications
-        SET expiration = $2,
-            status = CASE WHEN $3::boolean THEN 'active' ELSE status END,
-            featured = CASE WHEN $3::boolean THEN $4::boolean ELSE featured END,
-            fields = CASE WHEN $3::boolean THEN COALESCE(fields, '{}'::jsonb) || $5::jsonb ELSE fields END,
-            "updatedAt" = NOW()
-        WHERE id = $1
-      `,
-      sourcePublicationId,
-      input.expirationIso,
-      Boolean(input.activate),
-      input.featured !== false,
-      JSON.stringify(renewalPatch),
-    );
-  }
-
-  for (const sourceId of publicationSourceIds) {
-    await prisma.$executeRawUnsafe(
-      `
-        UPDATE publications
-        SET expiration = $2,
-            status = CASE WHEN $3::boolean THEN 'active' ELSE status END,
-            featured = CASE WHEN $3::boolean THEN $4::boolean ELSE featured END,
-            fields = CASE WHEN $3::boolean THEN COALESCE(fields, '{}'::jsonb) || $5::jsonb ELSE fields END,
-            "updatedAt" = NOW()
-        WHERE COALESCE(fields->>'sourceServiceId', '') = $1
-           OR COALESCE(fields->>'relatedSubmissionId', '') = $1
-           OR COALESCE(fields->>'serviceId', '') = $1
-           OR id = $1
-      `,
-      sourceId,
-      input.expirationIso,
-      Boolean(input.activate),
-      input.featured !== false,
-      JSON.stringify(renewalPatch),
-    );
-  }
 }
 
 export async function applyResolvedTravelServicePayment(
@@ -208,130 +169,125 @@ export async function applyResolvedTravelServicePayment(
     source?: "checkout_return" | "webhook" | "recurring";
   },
 ) {
+  if (payment.planType === "featured_monthly" || payment.paymentType === "monthly") {
+    if (process.env.TRAVELGRIN_MONTHLY_ENABLED !== "true") throw new Error("MONTHLY_DISABLED");
+  }
+  if (!matchesVerifiedPayment(payment, providerPayment)) throw new Error("PAYMENT_MISMATCH");
+  if (!payment.serviceId) throw new Error("PAYMENT_SERVICE_NOT_FOUND");
+  const serviceId = payment.serviceId;
   const normalizedStatus = normalizeProviderPaymentStatus(providerPayment.status);
   const isMonthlyPlan = payment.planType === "featured_monthly" || payment.paymentType === "monthly";
   const targetPlan = isMonthlyPlan ? "monthly" : "featured";
-  const returnStatus = String(options?.returnStatus ?? providerPayment.status ?? "").trim() || null;
-  const cancelledByReturn =
-    options?.source === "checkout_return" &&
-    Boolean(returnStatus) &&
-    ["cancel", "cancelled", "canceled", "back"].includes(String(returnStatus).toLowerCase()) &&
-    !["paid", "processing"].includes(normalizedStatus);
-  const storedStatus: TravelServicePaymentStatus = cancelledByReturn
-    ? "cancelled"
-    : normalizedStatus;
-  const paidAt = storedStatus === "paid" ? new Date() : null;
-  let normalizedRequestKind = String(payment.requestKind ?? "").trim().toLowerCase();
-
-  await updateTravelServicePaymentByReference(payment.externalReference ?? "", {
-    status: storedStatus,
-    returnStatus,
-    providerPaymentId: providerPayment.id,
-    merchantCheckoutToken: providerPayment.merchantCheckoutToken,
-    checkoutUrl: providerPayment.redirectUrl,
-    raw: providerPayment.raw,
-    paidAt,
+  const returnStatus = String(providerPayment.status ?? "").trim() || null;
+  const schema = await detectServiceSchema();
+  await ensureTravelServicePaymentsTable();
+  await ensurePromoRedemptionsTable();
+  await ensureMailDelivery();
+  const result = await prisma.$transaction(async tx => {
+    // Lock the service first (same ordering as checkout), then the exact payment.
+    const serviceRows = await tx.$queryRawUnsafe<Array<{ email: string; whatSearching: unknown }>>(
+      'SELECT email, "whatSearching" FROM travel_services WHERE id = $1 FOR UPDATE', serviceId,
+    );
+    if (!serviceRows[0]) throw new Error("PAYMENT_SERVICE_NOT_FOUND");
+    const rows = await tx.$queryRaw<Array<{ status: string; return_status: string | null; paid_at: Date | null; provider_payment_id: string | null; external_reference: string; currency: string | null; amount: unknown }>>`
+      SELECT status, return_status, paid_at, provider_payment_id, external_reference, currency, amount
+      FROM travel_service_payments WHERE id = ${payment.id} AND service_id = ${serviceId} FOR UPDATE
+    `;
+    const stored = rows[0];
+    if (!stored) throw new Error("PAYMENT_NOT_FOUND");
+    if (!matchesVerifiedPayment({ providerPaymentId: stored.provider_payment_id, externalReference: stored.external_reference, amount: stored.amount == null ? null : Number(stored.amount), currency: stored.currency }, providerPayment)) throw new Error("PAYMENT_MISMATCH");
+    if (stored.status === "paid" || stored.paid_at) return { normalizedStatus: "paid" as TravelServicePaymentStatus, changed: false, mail: null };
+    const current = parseJsonObject(serviceRows[0].whatSearching);
+    const terminal = isTerminalUnpaidPayment(returnStatus ?? "");
+    const wasTerminal = isTerminalUnpaidPayment(stored.return_status ?? "");
+    // Do not let stale callbacks mutate a newer checkout or resurrect a released reservation.
+    const newest = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT id FROM travel_service_payments WHERE service_id = ${serviceId}
+      ORDER BY created_at DESC, id DESC LIMIT 1
+    `;
+    const released = await tx.$queryRaw<Array<{ payment_reference: string }>>`
+      SELECT payment_reference FROM promo_redemption_releases WHERE payment_reference = ${stored.external_reference}
+    `;
+    if ((wasTerminal || released.length || newest[0]?.id !== payment.id) && normalizedStatus === "paid") {
+      // Contradictory late payment requires reconciliation, never automatic activation.
+      await tx.$executeRaw`
+        UPDATE travel_service_payments SET raw = COALESCE(raw, '{}'::jsonb) || ${JSON.stringify({ needsManualReconciliation: true, verifiedLatePayment: providerPayment.id })}::jsonb, updated_at = NOW()
+        WHERE id = ${payment.id}
+      `;
+      return { normalizedStatus: "processing" as TravelServicePaymentStatus, changed: false, mail: null };
+    }
+    if (newest[0]?.id !== payment.id || (wasTerminal && !terminal)) return { normalizedStatus: stored.status as TravelServicePaymentStatus, changed: false, mail: null };
+    if (normalizedStatus === stored.status && !terminal) return { normalizedStatus, changed: false, mail: null };
+    const reservationReleased = terminal && Boolean(payment.promoCode)
+      ? await releasePromoReservation(tx, serviceId, stored.external_reference)
+      : false;
+    if (normalizedStatus === stored.status && wasTerminal && !reservationReleased) return { normalizedStatus, changed: false, mail: null };
+    const ownerEmail = String(serviceRows[0].email ?? "").trim().toLowerCase();
+    const paidAt = normalizedStatus === "paid" ? new Date() : null;
+    await updateTravelServicePaymentByReference(stored.external_reference, {
+      status: normalizedStatus, returnStatus, providerPaymentId: providerPayment.id,
+      merchantCheckoutToken: providerPayment.merchantCheckoutToken, checkoutUrl: providerPayment.redirectUrl,
+      raw: providerPayment.raw, paidAt,
+    }, tx);
+    if (normalizedStatus === "paid") {
+      const requestKind = String(payment.requestKind ?? current.requestKind ?? "").trim().toLowerCase();
+      const sourceId = String(payment.sourceServiceId ?? current.sourceServiceId ?? "").trim();
+      const sourcePublicationId = String(current.sourcePublicationId ?? "").trim();
+      // Renew existing publications automatically only after rechecking ownership.
+      let renewalPublication: { id: string; expiration: Date | null; featured: boolean } | null = null;
+      if (requestKind === "renew_featured_120d" && sourcePublicationId && ownerEmail) {
+        const linked = await tx.$queryRaw<Array<{ id: string; expiration: Date | null; featured: boolean }>>`
+          SELECT id, expiration, featured FROM publications WHERE id = ${sourcePublicationId}
+            AND LOWER(COALESCE(fields->>'providerEmail', '')) = ${ownerEmail}
+            AND status IN ('active','expired')
+            AND (NOT ${Boolean(sourceId)} OR fields->>'sourceServiceId' = ${sourceId} OR fields->>'relatedSubmissionId' = ${sourceId} OR fields->>'serviceId' = ${sourceId} OR id = ${sourceId} OR EXISTS (SELECT 1 FROM travel_services s WHERE s.id = ${sourceId} AND s."whatSearching"::jsonb->>'sourcePublicationId' = publications.id))
+          FOR UPDATE
+        `;
+        renewalPublication = linked[0] ?? null;
+        if (sourceId) {
+          const source = await tx.travelService.findUnique({ where: { id: sourceId }, select: { email: true } });
+          if (!source || source.email.trim().toLowerCase() !== ownerEmail) renewalPublication = null;
+        }
+      }
+      const directRenewal = Boolean(renewalPublication);
+      const durationDays = Math.max(1, Math.round(Number(current.planDurationDays ?? 120)));
+      if (!Number.isFinite(durationDays) || durationDays > 36500) throw new Error("INVALID_DURATION");
+      const expiry = resolveNextExpiry({
+        currentExpiryIso: renewalPublication?.expiration?.toISOString() ?? "",
+        paidAt: paidAt!, targetPlan, durationDays,
+        previousPlan: renewalPublication?.featured ? "featured" : "basic_free",
+        requestKind: directRenewal ? requestKind : "", source: options?.source ?? "webhook",
+      });
+      // Legacy checkouts that predate the reservation ledger require manual reconciliation.
+      // Do not increment their coupon counter repeatedly or silently grant an unreserved benefit.
+      const reviewLegacyCoupon = Boolean(payment.promoCode && current.promoCodeCounted !== true);
+      await updateTravelServiceLifecycleStatus(tx, schema, serviceId, directRenewal && !reviewLegacyCoupon ? "aprobado" : "pendiente");
+      await updateTravelServicePaymentSnapshot(tx, serviceId, {
+        paymentStatus: "paid", paymentReturnStatus: returnStatus, paymentType: isMonthlyPlan ? "monthly" : "one_time",
+        planType: payment.planType, planDurationDays: durationDays, publicationPlan: targetPlan,
+        featuredPaidAt: paidAt!.toISOString(), featuredExpiresAt: expiry.toISOString(), expirationAt: expiry.toISOString(),
+        providerPaymentId: providerPayment.id, merchantCheckoutToken: providerPayment.merchantCheckoutToken,
+        paymentReviewedByProviderAt: paidAt!.toISOString(),
+        paymentReadyForAdminReview: !directRenewal || reviewLegacyCoupon,
+        promoNeedsReconciliation: reviewLegacyCoupon,
+      });
+      if (directRenewal && !reviewLegacyCoupon) {
+        await syncLinkedPublicationExpiry(tx, {
+          ownerEmail, sourcePublicationId: renewalPublication!.id, expirationIso: expiry.toISOString(), planType: targetPlan,
+        });
+      }
+      const mail = { email: ownerEmail, locale: String(current.locale ?? "es"), recipientName: String(current.name ?? "").trim(), isFeaturedPayment: true };
+      await queueReceipt(tx, serviceId, mail);
+      return { normalizedStatus, changed: true, mail };
+    }
+    if (normalizedStatus === "failed" || normalizedStatus === "cancelled" || normalizedStatus === "processing") {
+      await updateTravelServiceLifecycleStatus(tx, schema, serviceId, normalizedStatus === "failed" ? "pago_fallido" : normalizedStatus === "cancelled" ? "pago_cancelado" : "pendiente_pago");
+      await updateTravelServicePaymentSnapshot(tx, serviceId, { paymentStatus: normalizedStatus, paymentReturnStatus: returnStatus, providerPaymentId: providerPayment.id, paymentReadyForAdminReview: false, ...(reservationReleased ? { promoCodeCounted: false, promoReservationReleasedAt: new Date().toISOString() } : {}) });
+    }
+    return { normalizedStatus, changed: true, mail: null };
   });
-
-  if (!payment.serviceId) return { normalizedStatus: storedStatus };
-
-  const currentRows = await prisma.$queryRawUnsafe<Array<{ whatSearching: string | null }>>(
-    `
-      SELECT "whatSearching"
-      FROM travel_services
-      WHERE id = $1
-      LIMIT 1
-    `,
-    payment.serviceId,
-  );
-  const current = parseJsonObject(currentRows[0]?.whatSearching);
-  if (!normalizedRequestKind) {
-    normalizedRequestKind = String(current.requestKind ?? "").trim().toLowerCase();
-  }
-  const isDirectRenewalRequest =
-    normalizedRequestKind === "renew_featured_120d" ||
-    normalizedRequestKind === "renew_featured_monthly";
-
-  if (storedStatus === "paid") {
-    const expiry = resolveNextExpiry({
-      currentExpiryIso: String(current.expirationAt ?? current.featuredExpiresAt ?? ""),
-      paidAt: paidAt ?? new Date(),
-      targetPlan,
-      durationDays: Number(current.planDurationDays ?? 120),
-      previousPlan: normalizePortalPlan(payment.previousPlan ?? current.publicationPlan),
-      requestKind: String(payment.requestKind ?? current.requestKind ?? ""),
-      source: options?.source ?? "webhook",
-    });
-    if (options?.source !== "recurring") {
-      await updateTravelServiceLifecycleStatus(payment.serviceId, isDirectRenewalRequest ? "aprobado" : "pendiente");
-    }
-    await updateTravelServicePaymentSnapshot(payment.serviceId, {
-      paymentStatus: "paid",
-      paymentReturnStatus: returnStatus,
-      paymentType: isMonthlyPlan ? "monthly" : "one_time",
-      planType: payment.planType,
-      planDurationDays: Number(current.planDurationDays ?? 120),
-      publicationPlan: targetPlan,
-      featuredPaidAt: (paidAt ?? new Date()).toISOString(),
-      featuredExpiresAt: expiry.toISOString(),
-      expirationAt: expiry.toISOString(),
-      providerPaymentId: providerPayment.id,
-      merchantCheckoutToken: providerPayment.merchantCheckoutToken,
-      paymentReviewedByProviderAt: (paidAt ?? new Date()).toISOString(),
-      paymentReadyForAdminReview: options?.source === "recurring" || isDirectRenewalRequest ? false : true,
-      recurringLastStatus: isMonthlyPlan ? "paid" : String(current.recurringLastStatus ?? ""),
-      recurringLastChargedAt: isMonthlyPlan ? (paidAt ?? new Date()).toISOString() : String(current.recurringLastChargedAt ?? ""),
-      monthlyAutoRenew: isMonthlyPlan ? true : current.monthlyAutoRenew,
-      monthlySubscriptionStatus: isMonthlyPlan ? "active" : current.monthlySubscriptionStatus,
-      monthlySubscriptionCancelledAt: isMonthlyPlan ? null : current.monthlySubscriptionCancelledAt,
-      monthlyCancelAtPeriodEnd: isMonthlyPlan ? false : current.monthlyCancelAtPeriodEnd,
-    });
-    await syncLinkedPublicationExpiry({
-      serviceId: payment.serviceId,
-      sourceServiceId: payment.sourceServiceId,
-      sourcePublicationId: String(current.sourcePublicationId ?? ""),
-      expirationIso: expiry.toISOString(),
-      activate: isDirectRenewalRequest,
-      featured: true,
-      planType: targetPlan,
-    });
-
-    const recipientEmail = String(payment.payerEmail || current.email || "").trim();
-    if (recipientEmail) {
-      await sendTravelServiceReceivedEmail({
-        email: recipientEmail,
-        locale: String(current.locale ?? "es"),
-        recipientName: String(current.name ?? "").trim(),
-        isFeaturedPayment: true,
-      }).catch(() => null);
-    }
-  } else if (storedStatus === "failed" || storedStatus === "cancelled") {
-    if (options?.source !== "recurring") {
-      await updateTravelServiceLifecycleStatus(payment.serviceId, storedStatus === "cancelled" ? "pago_cancelado" : "pago_fallido");
-    }
-    await updateTravelServicePaymentSnapshot(payment.serviceId, {
-      paymentStatus: storedStatus,
-      paymentReturnStatus: returnStatus,
-      providerPaymentId: providerPayment.id,
-      merchantCheckoutToken: providerPayment.merchantCheckoutToken,
-      paymentReadyForAdminReview: false,
-      recurringLastStatus: isMonthlyPlan ? "failed" : String(current.recurringLastStatus ?? ""),
-      recurringLastChargedAt: isMonthlyPlan ? new Date().toISOString() : String(current.recurringLastChargedAt ?? ""),
-    });
-  } else if (storedStatus === "processing") {
-    if (options?.source !== "recurring") {
-      await updateTravelServiceLifecycleStatus(payment.serviceId, "pendiente_pago");
-    }
-    await updateTravelServicePaymentSnapshot(payment.serviceId, {
-      paymentStatus: "processing",
-      paymentReturnStatus: returnStatus,
-      providerPaymentId: providerPayment.id,
-      merchantCheckoutToken: providerPayment.merchantCheckoutToken,
-      paymentReadyForAdminReview: false,
-    });
-  }
-
-  return { normalizedStatus: storedStatus };
+  if (result.mail?.email) await deliverReceipt(serviceId).catch(() => null);
+  return { normalizedStatus: result.normalizedStatus, changed: result.changed };
 }
 
 export function normalizeProviderPaymentStatusForService(raw: string) {

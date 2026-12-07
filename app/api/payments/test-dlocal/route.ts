@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireAdmin } from "@/app/api/_lib/guard";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -11,6 +12,10 @@ function mask(str: string): string {
 }
 
 export async function GET() {
+  if (process.env.NODE_ENV === "production") return NextResponse.json({ ok: false, error: "Not found" }, { status: 404 });
+  const { error } = await requireAdmin();
+  if (error) return error;
+
   const apiKey = String(
     process.env.DLOCALGO_API_KEY ||
     process.env.DLOCAL_API_KEY ||
@@ -45,7 +50,6 @@ export async function GET() {
   };
 
   const endpoints = [
-    "https://api.dlocalgo.com/v1/payments",
     "https://api-sbx.dlocalgo.com/v1/payments",
   ];
 

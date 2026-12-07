@@ -134,6 +134,9 @@ async function sendEmail(params: { to: string; subject: string; html: string }) 
       host: getSmtpHost(),
       port: getSmtpPort(),
       secure: isSmtpSecure(),
+      connectionTimeout: 8000,
+      greetingTimeout: 8000,
+      socketTimeout: 15000,
       auth: {
         user: getSmtpUser(),
         pass: getSmtpPass(),
@@ -150,10 +153,10 @@ async function sendEmail(params: { to: string; subject: string; html: string }) 
   }
 
   const apiKey = getResendApiKey();
-  if (!apiKey) throw new Error("Missing SMTP config or RESEND_API_KEY");
+  if (!apiKey) throw Object.assign(new Error("Mail provider is not configured"), {name:"MailRejected"});
 
   const response = await fetch("https://api.resend.com/emails", {
-    method: "POST",
+    method: "POST", signal: AbortSignal.timeout(15000), redirect: "error",
     headers: {
       Authorization: `Bearer ${apiKey}`,
       "Content-Type": "application/json",
@@ -167,8 +170,7 @@ async function sendEmail(params: { to: string; subject: string; html: string }) 
   });
 
   if (!response.ok) {
-    const body = await response.text().catch(() => "");
-    throw new Error(body || "Email failed");
+    throw Object.assign(new Error("Mail provider rejected request (" + response.status + ")"), {name: response.status >= 400 && response.status < 500 ? "MailRejected" : "MailUncertain"});
   }
 }
 
@@ -320,6 +322,7 @@ export async function sendTravelServiceReceivedEmail(params: {
   locale?: string | null;
   recipientName?: string | null;
   isFeaturedPayment?: boolean;
+  isFreePromo?: boolean;
 }) {
   const locale = normalizeLocale(params.locale);
   const isFeatured = params.isFeaturedPayment === true;
@@ -346,14 +349,17 @@ export async function sendTravelServiceReceivedEmail(params: {
       : "Grazie per la registrazione. Esamineremo il tuo modulo e ti contatteremo presto.",
   } as const;
 
+  const freeSubject = {es:"Recibimos tu solicitud destacada con cupón en TravelGrin",en:"We received your featured request with a coupon",pt:"Recebemos sua solicitação em destaque com cupom",it:"Abbiamo ricevuto la tua richiesta in evidenza con coupon"} as const;
+  const freeMessage = {es:"Tu cupón cubre el importe total. No se realizó ningún cobro. Revisaremos tu solicitud.",en:"Your coupon covers the full amount. No charge was made. We will review your request.",pt:"Seu cupom cobre o valor total. Nenhuma cobrança foi realizada. Vamos revisar sua solicitação.",it:"Il coupon copre l’intero importo. Non è stato effettuato alcun addebito. Esamineremo la richiesta."} as const;
+  const subject = params.isFreePromo ? freeSubject[locale] : subjectMap[locale];
   await sendEmail({
     to: params.email,
-    subject: subjectMap[locale],
+    subject,
     html: renderEmailShell({
       locale,
-      title: subjectMap[locale],
+      title: subject,
       recipientName: params.recipientName,
-      bodyHtml: `<p style="margin:0;font-size:16px;line-height:1.7;color:#334155">${escapeHtml(messageMap[locale])}</p>`,
+      bodyHtml: `<p style="margin:0;font-size:16px;line-height:1.7;color:#334155">${escapeHtml(params.isFreePromo ? freeMessage[locale] : messageMap[locale])}</p>`,
     }),
   });
 }
@@ -501,9 +507,9 @@ export async function sendTravelServiceStatusEmail(params: {
           ${params.featuredOneTimeUrl ? `
             <div style="flex:1;min-width:220px;padding:16px;border-radius:14px;background:#f0fdfa;border:2px solid #0ea5e9">
               <span style="display:inline-block;background:linear-gradient(135deg,#0ea5e9,#2563eb);color:#fff;font-size:10px;font-weight:800;letter-spacing:0.06em;padding:3px 8px;border-radius:999px;margin-bottom:8px">★ RECOMENDADO</span>
-              <div style="font-weight:700;color:#0f172a;font-size:15px;margin-bottom:2px">Plan Destacado (120 días)</div>
+              <div style="font-weight:700;color:#0f172a;font-size:15px;margin-bottom:2px">Plan Destacado</div>
               <div style="font-size:13px;color:#0284c7;margin-bottom:12px">Primeros puestos en búsquedas y contacto directo</div>
-              <a href="${escapeHtml(params.featuredOneTimeUrl)}" style="display:block;text-align:center;background:linear-gradient(135deg,#0ea5e9,#2563eb);color:#fff;text-decoration:none;padding:10px 14px;border-radius:10px;font-weight:700;font-size:14px">Activar Destacado (120 días) →</a>
+              <a href="${escapeHtml(params.featuredOneTimeUrl)}" style="display:block;text-align:center;background:linear-gradient(135deg,#0ea5e9,#2563eb);color:#fff;text-decoration:none;padding:10px 14px;border-radius:10px;font-weight:700;font-size:14px">Activar Destacado →</a>
             </div>
           ` : ""}
           ${params.keepFreeUrl ? `
@@ -544,7 +550,7 @@ export async function sendTravelServiceStatusEmail(params: {
         <p style="font-size:15px;line-height:1.7;margin:8px 0 0;color:#334155">${txt.sign}</p>
       `,
     }),
-  }).catch(() => null);
+  });
 }
 
 export async function sendPublicationChangeStatusEmail(params: {
@@ -654,7 +660,7 @@ export async function sendPublicationChangeStatusEmail(params: {
         ${needsInfoCta}
       `,
     }),
-  }).catch(() => null);
+  });
 }
 
 export async function sendTravelServicePaymentAdminEmail(params: {
@@ -722,22 +728,22 @@ export async function sendTravelServiceExpiryReminderEmail(params: {
         `Tu publicación ${name ? `<strong>${escapeHtml(name)}</strong>` : ""} está programada para caducar el <strong>${escapeHtml(date)}</strong>.`,
       chooseIntro: "Para continuar recibiendo consultas de viajeros en TravelGrin, elegí cómo deseas continuar:",
       featuredBadge: "★ RECOMENDADO",
-      featuredTitle: "Plan Destacado (120 días)",
+      featuredTitle: "Plan Destacado",
       featuredSubtitle: "Máxima visibilidad y contactos directos garantizados",
       featuredFeatures: [
         "Primeros puestos prioritarios en el buscador inteligente y filtros por país",
         "Insignia dorada de \"Destacado\" para mayor confianza de los viajeros",
         "Enlaces directos a tu WhatsApp, sitio web y redes sociales",
-        "120 días de presencia activa ininterrumpida",
+        "Vigencia según la duración indicada al contratar",
       ],
-      featuredCta: "Elegir Plan Destacado (120 días) →",
+      featuredCta: "Elegir Plan Destacado →",
       freeBadge: "GRATIS",
       freeTitle: "Seguir en Plan Gratuito (60 días)",
       freeSubtitle: "Mantené tu publicación visible en el catálogo general",
       freeFeatures: [
         "60 días adicionales de vigencia activa",
         "Presencia en el catálogo general de TravelGrin",
-        "Renovación inmediata con 1 solo clic",
+        "Renovación mediante acceso seguro",
       ],
       freeCta: "Continuar Gratis (60 días)",
       footerNote: "Si no realizás ninguna acción antes del vencimiento, tu publicación se pausará temporalmente hasta que elijas renovarla.",
@@ -748,22 +754,22 @@ export async function sendTravelServiceExpiryReminderEmail(params: {
         `Your publication ${name ? `<strong>${escapeHtml(name)}</strong>` : ""} is scheduled to expire on <strong>${escapeHtml(date)}</strong>.`,
       chooseIntro: "To continue receiving traveler inquiries on TravelGrin, choose how you want to continue:",
       featuredBadge: "★ RECOMMENDED",
-      featuredTitle: "Featured Plan (120 days)",
+      featuredTitle: "Featured Plan",
       featuredSubtitle: "Maximum visibility and direct traveler contacts",
       featuredFeatures: [
         "Top priority placement in smart search and destination filters",
         "Golden \"Featured\" trust badge for higher conversions",
         "Direct links to your WhatsApp, website, and social channels",
-        "120 continuous days of active visibility",
+        "Active visibility for the duration shown at checkout",
       ],
-      featuredCta: "Choose Featured (120 days) →",
+      featuredCta: "Choose Featured →",
       freeBadge: "FREE",
       freeTitle: "Keep Free Plan (60 days)",
       freeSubtitle: "Keep your publication listed in the general directory",
       freeFeatures: [
         "60 additional days of active presence",
         "Listed in TravelGrin general catalog",
-        "Instant 1-click renewal",
+        "Renewal through secure access",
       ],
       freeCta: "Continue Free (60 days)",
       footerNote: "If no action is taken before expiration, your publication will be paused until you choose to renew.",
@@ -774,22 +780,22 @@ export async function sendTravelServiceExpiryReminderEmail(params: {
         `Sua publicação ${name ? `<strong>${escapeHtml(name)}</strong>` : ""} está programada para expirar em <strong>${escapeHtml(date)}</strong>.`,
       chooseIntro: "Para continuar recebendo contatos de viajantes na TravelGrin, escolha como deseja continuar:",
       featuredBadge: "★ RECOMENDADO",
-      featuredTitle: "Plano Destacado (120 dias)",
+      featuredTitle: "Plano Destacado",
       featuredSubtitle: "Visibilidade máxima e contatos diretos garantidos",
       featuredFeatures: [
         "Primeiras posições prioritárias na busca inteligente e filtros por país",
         "Selo dourado de \"Destaque\" para transmitir máxima confiança",
         "Links diretos para seu WhatsApp, site e redes sociais",
-        "120 dias de presença ativa ininterrupta",
+        "Vigência conforme a duração informada na contratação",
       ],
-      featuredCta: "Escolher Destacado (120 dias) →",
+      featuredCta: "Escolher Destacado →",
       freeBadge: "GRÁTIS",
       freeTitle: "Continuar no Plano Grátis (60 dias)",
       freeSubtitle: "Mantenha sua publicação visível no catálogo geral",
       freeFeatures: [
         "60 dias adicionais de vigência ativa",
         "Presença contínua no diretório da TravelGrin",
-        "Renovação imediata com apenas 1 clique",
+        "Renovação com acesso seguro",
       ],
       freeCta: "Continuar Grátis (60 dias)",
       footerNote: "Se nenhuma ação for realizada antes do vencimento, sua publicação será pausada até que você decida renová-la.",
@@ -800,22 +806,22 @@ export async function sendTravelServiceExpiryReminderEmail(params: {
         `La tua pubblicazione ${name ? `<strong>${escapeHtml(name)}</strong>` : ""} scadrà il <strong>${escapeHtml(date)}</strong>.`,
       chooseIntro: "Per continuare a ricevere richieste dai viaggiatori su TravelGrin, scegli come continuare:",
       featuredBadge: "★ CONSIGLIATO",
-      featuredTitle: "Piano in Evidenza (120 giorni)",
+      featuredTitle: "Piano in Evidenza",
       featuredSubtitle: "Massima visibilità e contatti diretti garantiti",
       featuredFeatures: [
         "Primi posti prioritari nella ricerca intelligente e filtri per destinazione",
         "Distintivo dorato \"In Evidenza\" per la massima fiducia",
         "Link diretti a WhatsApp, sito web e canali social",
-        "120 giorni di presenza attiva ininterrotta",
+        "Validità secondo la durata indicata al momento dell’acquisto",
       ],
-      featuredCta: "Scegli in Evidenza (120 giorni) →",
+      featuredCta: "Scegli in Evidenza →",
       freeBadge: "GRATIS",
       freeTitle: "Continua nel Piano Gratuito (60 giorni)",
       freeSubtitle: "Mantieni la tua pubblicazione nel catalogo generale",
       freeFeatures: [
         "60 giorni aggiuntivi di presenza attiva",
         "Presenza nel catalogo generale TravelGrin",
-        "Rinnovo immediato con 1 solo clic",
+        "Rinnovo tramite accesso sicuro",
       ],
       freeCta: "Continua Gratis (60 giorni)",
       footerNote: "Se non effettui alcuna azione prima della scadenza, la pubblicazione verrà temporaneamente sospesa fino al rinnovo.",
@@ -913,7 +919,7 @@ export async function sendTravelServiceExpiryReminderEmail(params: {
         </div>
       `,
     }),
-  }).catch(() => null);
+  });
 }
 
 export async function sendProviderPortalMagicLinkEmail(params: {
@@ -974,7 +980,7 @@ export async function sendProviderPortalMagicLinkEmail(params: {
         </div>
       `,
     }),
-  }).catch(() => null);
+  });
 }
 
 export async function sendNeedsInfoEmail(params: {

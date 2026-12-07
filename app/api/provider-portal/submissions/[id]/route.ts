@@ -158,7 +158,7 @@ function isCancelledMonthlySubscription(extra: Record<string, unknown>) {
 export async function PUT(request: NextRequest, context: { params: Promise<{ id: string }> }) {
   try {
     const session = await getProviderPortalSession();
-    if (!session?.email) {
+    if (session?.kind !== "provider-portal" || !session.email) {
       return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
     }
 
@@ -405,8 +405,10 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
       });
     }
 
+    if (!["rejected", "needs_info"].includes(currentStatus)) return NextResponse.json({ ok: false, error: "Esta solicitud no está habilitada para reanudación." }, { status: 409 });
+    if (requestedPublicationPlan !== currentPlan || requestedPublicationPlan === "monthly") return NextResponse.json({ ok: false, error: "Para cambiar el plan, crea una nueva solicitud." }, { status: 409 });
     const publicationPlan = requestedPublicationPlan;
-    const requestedPlan = normalizeText(body.requestedPlan ?? currentExtra.requestedPlan) || (publicationPlan === "monthly" ? "featured_monthly" : publicationPlan === "featured" ? "featured_120d" : "basic_free");
+    const requestedPlan = normalizeText(currentExtra.requestedPlan) || (publicationPlan === "featured" ? "featured_120d" : "basic_free");
     const category = toStringArray(body.category ?? currentExtra.category);
     const typeProfile = toStringArray(body.typeProfile ?? currentExtra.typeProfile);
     const venues = Array.isArray(body.venues) ? body.venues : Array.isArray(currentExtra.venues) ? currentExtra.venues : [];
@@ -419,7 +421,6 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
 
     const nextExtra = {
       ...currentExtra,
-      publicationTitle: body.publicationTitle ?? currentExtra.publicationTitle ?? "",
       name: body.name ?? currentExtra.name ?? "",
       phone: body.phone ?? currentExtra.phone ?? "",
       city: body.city ?? currentExtra.city ?? "",
@@ -451,70 +452,31 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
       priceByCurrency,
       priceNegotiable: body.priceNegotiable === undefined ? toBoolean(currentExtra.priceNegotiable) : toBoolean(body.priceNegotiable),
       pricePeriod: body.pricePeriod ?? currentExtra.pricePeriod ?? "month",
-      filterOptionIds: Array.isArray(body.filterOptionIds)
-        ? toStringArray(body.filterOptionIds)
-        : Array.isArray(currentExtra.filterOptionIds)
-          ? currentExtra.filterOptionIds
-          : [],
-      filterOptionLabels:
-        body.filterOptionLabels && typeof body.filterOptionLabels === "object" && !Array.isArray(body.filterOptionLabels)
-          ? body.filterOptionLabels
-          : currentExtra.filterOptionLabels && typeof currentExtra.filterOptionLabels === "object"
-            ? currentExtra.filterOptionLabels
-            : {},
-      applicationDeadline: body.applicationDeadline !== undefined ? normalizeText(body.applicationDeadline) : normalizeText(currentExtra.applicationDeadline),
-      providerDescription: body.providerDescription !== undefined
-        ? normalizeText(body.providerDescription)
-        : normalizeText(currentExtra.providerDescription ?? currentExtra.providerInfo),
-      durationSchedule: body.durationSchedule !== undefined ? normalizeText(body.durationSchedule) : normalizeText(currentExtra.durationSchedule),
-      highlightBenefit: body.highlightBenefit !== undefined ? normalizeText(body.highlightBenefit) : normalizeText(currentExtra.highlightBenefit),
-      howToStartSteps: Array.isArray(body.howToStartSteps)
-        ? toStringArray(body.howToStartSteps)
-        : Array.isArray(currentExtra.howToStartSteps)
-          ? currentExtra.howToStartSteps
-          : [],
-      faqs: Array.isArray(body.faqs)
-        ? body.faqs
-            .filter((entry: unknown) => entry && typeof entry === "object")
-            .map((entry: any) => ({ question: normalizeText(entry.question), answer: normalizeText(entry.answer) }))
-            .filter((entry: { question: string; answer: string }) => entry.question || entry.answer)
-            .slice(0, 8)
-        : Array.isArray(currentExtra.faqs)
-          ? currentExtra.faqs
-          : [],
       promoCode: body.promoCode ?? currentExtra.promoCode ?? "",
       category,
       typeProfile,
       publicationPlan,
-      requestKind: normalizeText(body.requestKind ?? currentExtra.requestKind),
-      previousPlan: normalizeText(body.previousPlan ?? currentExtra.previousPlan),
+      requestKind: normalizeText(currentExtra.requestKind),
+      previousPlan: normalizeText(currentExtra.previousPlan),
       requestedPlan,
-      sourceServiceId: normalizeText(body.sourceServiceId ?? currentExtra.sourceServiceId),
-      planAmount: body.planAmount ?? currentExtra.planAmount ?? 0,
-      planCurrency: body.planCurrency ?? currentExtra.planCurrency ?? "USD",
-      discountedPlanAmount: body.discountedPlanAmount ?? currentExtra.discountedPlanAmount ?? 0,
+      sourceServiceId: normalizeText(currentExtra.sourceServiceId),
+      planAmount: currentExtra.planAmount ?? 0,
+      planCurrency: currentExtra.planCurrency ?? "USD",
+      discountedPlanAmount: currentExtra.discountedPlanAmount ?? null,
       acceptedTerms: body.acceptedTerms === undefined ? toBoolean(currentExtra.acceptedTerms) : body.acceptedTerms === true,
       submittedViaPortal: true,
       portalOwnerEmail: sessionEmail,
       locale: body.locale ?? currentExtra.locale ?? "es",
-      paymentType: body.paymentType ?? currentExtra.paymentType ?? "",
-      planType: body.planType ?? currentExtra.planType ?? requestedPlan,
+      paymentType: currentExtra.paymentType ?? "",
+      planType: currentExtra.planType ?? requestedPlan,
       paymentStatus,
       paymentReturnStatus: normalizeText(effectivePayment?.returnStatus ?? currentExtra.paymentReturnStatus),
       providerPaymentId,
       merchantCheckoutToken,
-      monthlyAutoRenew: publicationPlan === "monthly"
-        ? (currentExtra.monthlyAutoRenew !== false)
-        : false,
-      monthlySubscriptionStatus: publicationPlan === "monthly"
-        ? normalizeText(currentExtra.monthlySubscriptionStatus) || "active"
-        : "",
-      monthlySubscriptionCancelledAt: publicationPlan === "monthly"
-        ? normalizeText(currentExtra.monthlySubscriptionCancelledAt)
-        : "",
-      monthlyCancelAtPeriodEnd: publicationPlan === "monthly"
-        ? currentExtra.monthlyCancelAtPeriodEnd === true
-        : false,
+      monthlyAutoRenew: false,
+      monthlySubscriptionStatus: "",
+      monthlySubscriptionCancelledAt: "",
+      monthlyCancelAtPeriodEnd: false,
       statusReason: null,
       statusUpdatedAt: nowIso,
       resubmittedAt: nowIso,
@@ -556,7 +518,7 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
       normalizeText(body.country ?? row.country),
       normalizeText(body.destinationCountry ?? row.destinationCountry),
       JSON.stringify(nextExtra),
-      "pendiente",
+      publicationPlan === "featured" && paymentStatus !== "paid" ? "pendiente_pago" : "pendiente",
       normalizeText(body.contanos ?? ""),
       normalizeText(body.website ?? ""),
       submissionId,
@@ -566,7 +528,7 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
     if (historySource) {
       await upsertDashboardServiceHistory({
         ...historySource,
-        lifecycleStatus: "pendiente",
+        lifecycleStatus: publicationPlan === "featured" && paymentStatus !== "paid" ? "pendiente_pago" : "pendiente",
         isDeleted: false,
         country: normalizeText(body.country ?? historySource.country ?? row.country),
         destinationCountry: normalizeText(body.destinationCountry ?? historySource.destinationCountry ?? row.destinationCountry),
@@ -581,7 +543,7 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
       ok: true,
       item: {
         id: submissionId,
-        status: "pendiente",
+        status: publicationPlan === "featured" && paymentStatus !== "paid" ? "pendiente_pago" : "pendiente",
         paymentStatus: normalizeText(nextExtra.paymentStatus),
         resubmittedAt: nowIso,
       },

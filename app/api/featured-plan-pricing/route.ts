@@ -14,11 +14,11 @@ export async function GET(req: Request) {
       ok: true,
       route: "backend-featured-plan-pricing",
       version: "2026-06-03-api-pure",
-      item,
+      item: { id: item.id, country: item.country, planType: item.planType, amount: item.amount, currency: item.currency, durationDays: item.durationDays, isDefault: item.isDefault, isActive: item.isActive },
     });
   } catch (error) {
     return NextResponse.json(
-      { ok: false, error: error instanceof Error ? error.message : "unknown" },
+      { ok: false, error: "No se pudo consultar el precio." },
       { status: 500 },
     );
   }

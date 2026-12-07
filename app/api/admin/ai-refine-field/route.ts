@@ -1,3 +1,4 @@
+import { budgetedAiFetch } from "@/app/lib/aiBudget";
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/app/api/_lib/guard";
 
@@ -90,7 +91,7 @@ async function callGemini(prompt: string, apiKey: string, temperature = 0.92): P
 
     try {
       const remainingMs = Math.max(4000, Math.min(16000, MAX_TOTAL_GEMINI_MS - (Date.now() - startTime)));
-      let res = await fetch(
+      let res = await budgetedAiFetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
         {
           method: "POST",
@@ -102,7 +103,7 @@ async function callGemini(prompt: string, apiKey: string, temperature = 0.92): P
 
       if (res.status === 429 && Date.now() - startTime < MAX_TOTAL_GEMINI_MS - 2500) {
         await new Promise((r) => setTimeout(r, 400));
-        res = await fetch(
+        res = await budgetedAiFetch(
           `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
           {
             method: "POST",
@@ -115,7 +116,7 @@ async function callGemini(prompt: string, apiKey: string, temperature = 0.92): P
 
       if (res.status === 400) {
         // Fallback without responseMimeType in case model doesn't support structured output
-        res = await fetch(
+        res = await budgetedAiFetch(
           `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
           {
             method: "POST",
@@ -209,7 +210,7 @@ async function callOpenAI(prompt: string, apiKey: string, temperature = 0.92): P
 
   for (const model of models) {
     try {
-      const res = await fetch("https://api.openai.com/v1/chat/completions", {
+      const res = await budgetedAiFetch("https://api.openai.com/v1/chat/completions", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -296,14 +297,14 @@ export async function POST(req: Request) {
       process.env.GEMINI_KEY ||
       process.env.GOOGLE_API_KEY ||
       process.env.GOOGLE_GEMINI_API_KEY ||
-      process.env.NEXT_PUBLIC_GEMINI_API_KEY ||
+
       "";
 
     const openaiKey =
       (isValidOpenAiKey ? customKey : "") ||
       process.env.OPENAI_API_KEY ||
       process.env.OPENAI_KEY ||
-      process.env.NEXT_PUBLIC_OPENAI_API_KEY ||
+
       "";
 
     const effectiveProvider =

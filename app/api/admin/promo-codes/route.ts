@@ -35,21 +35,22 @@ export async function POST(req: Request) {
     await ensurePromoCodesTable();
     const body = await req.json();
     const code = normalizePromoCode(String(body?.code ?? ""));
-    const discountPercent = Number(body?.discountPercent ?? 0);
+    const cleanNum = (v: unknown) => {
+      const s = String(v ?? "").replace(/[^0-9.]/g, "");
+      return s !== "" && Number.isFinite(Number(s)) ? Number(s) : null;
+    };
+    const cleanInt = (v: unknown) => {
+      const s = String(v ?? "").replace(/[^0-9]/g, "");
+      return s !== "" && Number.isFinite(Number(s)) ? parseInt(s, 10) : null;
+    };
+
+    const discountPercent = cleanNum(body?.discountPercent) ?? 0;
     const expiresAt = parsePromoExpiresAt(body?.expiresAt);
-    const maxUsesRaw = String(body?.maxUses ?? "").trim();
-    const maxUses = maxUsesRaw ? Number(maxUsesRaw) : null;
+    const maxUses = cleanInt(body?.maxUses);
     const scope = String(body?.scope ?? "all").trim().toLowerCase() === "partners" ? "partners" : "all";
     const isActive = body?.isActive !== false;
-
-    const durationDaysRaw = String(body?.durationDays ?? "").trim();
-    const durationDays = durationDaysRaw && Number.isFinite(Number(durationDaysRaw)) && Number(durationDaysRaw) > 0
-      ? Math.round(Number(durationDaysRaw))
-      : null;
-    const customPriceRaw = String(body?.customPrice ?? "").trim();
-    const customPrice = customPriceRaw && Number.isFinite(Number(customPriceRaw)) && Number(customPriceRaw) >= 0
-      ? Number(customPriceRaw)
-      : null;
+    const durationDays = cleanInt(body?.durationDays);
+    const customPrice = cleanNum(body?.customPrice);
 
     if (!code) return NextResponse.json({ ok: false, error: "El código es obligatorio." }, { status: 400 });
     if (customPrice === null && (!Number.isFinite(discountPercent) || discountPercent <= 0 || discountPercent > 100)) {
@@ -69,7 +70,7 @@ export async function POST(req: Request) {
       `,
       randomUUID(),
       code,
-      Math.max(0, Math.round(discountPercent || 0)),
+      Math.max(0, Math.min(100, Math.round(discountPercent || 0))),
       expiresAt ?? null,
       maxUses === null ? null : Math.round(maxUses),
       scope,
@@ -101,21 +102,22 @@ export async function PUT(req: Request) {
     if (!id) return NextResponse.json({ ok: false, error: "Falta id." }, { status: 400 });
 
     const code = normalizePromoCode(String(body?.code ?? ""));
-    const discountPercent = Number(body?.discountPercent ?? 0);
+    const cleanNum = (v: unknown) => {
+      const s = String(v ?? "").replace(/[^0-9.]/g, "");
+      return s !== "" && Number.isFinite(Number(s)) ? Number(s) : null;
+    };
+    const cleanInt = (v: unknown) => {
+      const s = String(v ?? "").replace(/[^0-9]/g, "");
+      return s !== "" && Number.isFinite(Number(s)) ? parseInt(s, 10) : null;
+    };
+
+    const discountPercent = cleanNum(body?.discountPercent) ?? 0;
     const expiresAt = parsePromoExpiresAt(body?.expiresAt);
-    const maxUsesRaw = String(body?.maxUses ?? "").trim();
-    const maxUses = maxUsesRaw ? Number(maxUsesRaw) : null;
+    const maxUses = cleanInt(body?.maxUses);
     const scope = String(body?.scope ?? "all").trim().toLowerCase() === "partners" ? "partners" : "all";
     const isActive = body?.isActive !== false;
-
-    const durationDaysRaw = String(body?.durationDays ?? "").trim();
-    const durationDays = durationDaysRaw && Number.isFinite(Number(durationDaysRaw)) && Number(durationDaysRaw) > 0
-      ? Math.round(Number(durationDaysRaw))
-      : null;
-    const customPriceRaw = String(body?.customPrice ?? "").trim();
-    const customPrice = customPriceRaw && Number.isFinite(Number(customPriceRaw)) && Number(customPriceRaw) >= 0
-      ? Number(customPriceRaw)
-      : null;
+    const durationDays = cleanInt(body?.durationDays);
+    const customPrice = cleanNum(body?.customPrice);
 
     if (!code) return NextResponse.json({ ok: false, error: "El código es obligatorio." }, { status: 400 });
     if (customPrice === null && (!Number.isFinite(discountPercent) || discountPercent <= 0 || discountPercent > 100)) {
@@ -143,7 +145,7 @@ export async function PUT(req: Request) {
         WHERE id = $9
       `,
       code,
-      Math.max(0, Math.round(discountPercent || 0)),
+      Math.max(0, Math.min(100, Math.round(discountPercent || 0))),
       expiresAt ?? null,
       maxUses === null ? null : Math.round(maxUses),
       scope,

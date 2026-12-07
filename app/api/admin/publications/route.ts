@@ -1,4 +1,6 @@
+import { attachPublicationMetrics } from "@/app/api/_lib/publicationMetrics";
 import { publicationListResponse } from "@/app/lib/publicationListMedia";
+import { toAdminPublicationSummary } from "@/app/lib/adminPublicationSummary";
 import { Prisma } from "@prisma/client";
 import { NextResponse } from "next/server";
 import { prisma } from "@/app/lib/prisma";
@@ -22,7 +24,75 @@ export async function GET(request: Request) {
   const guard = await requireAdmin(request);
   if (guard.error) return guard.error;
 
-  const items = await prisma.publication.findMany({
+  const url = new URL(request.url);
+  const view = url.searchParams.get("view");
+  const isCompactMedia = url.searchParams.get("media") === "compact";
+
+  if (view === "admin-list") {
+    const rawPerPage = url.searchParams.get("perPage");
+    const rawPage = url.searchParams.get("page");
+    const parsedPerPage = rawPerPage ? Math.trunc(Number(rawPerPage)) : NaN;
+    const perPage = Number.isFinite(parsedPerPage) && parsedPerPage > 0
+      ? Math.min(1000, Math.max(1, parsedPerPage))
+      : null;
+    const parsedPage = rawPage ? Math.trunc(Number(rawPage)) : 1;
+    const page = Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 1;
+
+    const rows = await prisma.publication.findMany({
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      ...(perPage ? { skip: (page - 1) * perPage, take: perPage + 1 } : {}),
+      select: {
+        id: true,
+        codeNumber: true,
+        createdAt: true,
+        updatedAt: true,
+        status: true,
+        featured: true,
+        title: true,
+        titleI18n: true,
+        description: true,
+        descriptionI18n: true,
+        primaryGroupKey: true,
+        contentLanguage: true,
+        publisherName: true,
+        category: true,
+        categoryI18n: true,
+        subcategory: true,
+        subcategoryI18n: true,
+        country: true,
+        headquarterCountry: true,
+        city: true,
+        currency: true,
+        price: true,
+        languages: true,
+        expiration: true,
+        fields: true,
+        filterOptions: {
+          select: {
+            filterOptionId: true,
+            filterOption: {
+              select: {
+                label: true,
+                value: true,
+              },
+            },
+          },
+        },
+      },
+    });
+
+    const hasMore = perPage ? rows.length > perPage : false;
+    const slicedRows = perPage && hasMore ? rows.slice(0, perPage) : rows;
+    const items = (await attachPublicationMetrics(slicedRows)).map((row) => toAdminPublicationSummary(row as unknown as Record<string, unknown>));
+    const payload = perPage
+      ? { ok: true, items, page, perPage, hasMore }
+      : { ok: true, items };
+
+    if (isCompactMedia) return publicationListResponse(payload);
+    return NextResponse.json(payload);
+  }
+
+  const rawItems = await prisma.publication.findMany({
     orderBy: [{ createdAt: "desc" }],
     include: {
       filterOptions: {
@@ -30,7 +100,8 @@ export async function GET(request: Request) {
       },
     },
   });
-  if (new URL(request.url).searchParams.get("media") === "compact") return publicationListResponse({ ok: true, items });
+  const items = await attachPublicationMetrics(rawItems);
+  if (isCompactMedia) return publicationListResponse({ ok: true, items });
   return NextResponse.json({ ok: true, items });
 }
 
@@ -151,35 +222,6 @@ export async function PUT(req: Request) {
     const body = await req.json();
     const filterOptionIds = Array.isArray(body.filterOptionIds) ? body.filterOptionIds : [];
 
-    // Optimistic concurrency check: warn if the publication was updated elsewhere since opened
-    const expectedUpdatedAtRaw = typeof body.expectedUpdatedAt === "string" ? body.expectedUpdatedAt.trim() : "";
-    const forceOverwrite = Boolean(body.forceOverwrite);
-    if (expectedUpdatedAtRaw && !forceOverwrite) {
-      const expectedMs = new Date(expectedUpdatedAtRaw).getTime();
-      if (Number.isFinite(expectedMs)) {
-        const currentRow = await prisma.publication.findUnique({
-          where: { id },
-          select: { id: true, updatedAt: true, title: true, status: true },
-        });
-        if (!currentRow) {
-          return NextResponse.json({ ok: false, error: "La publicación ya no existe." }, { status: 404 });
-        }
-        const currentMs = currentRow.updatedAt.getTime();
-        if (Math.abs(currentMs - expectedMs) > 1000) {
-          return NextResponse.json(
-            {
-              ok: false,
-              code: "CONFLICT_MODIFIED",
-              error:
-                "Esta publicación cambió desde que la abriste (por API o en otra pestaña). Recargá la versión actual para no pisar cambios.",
-              serverUpdatedAt: currentRow.updatedAt.toISOString(),
-            },
-            { status: 409 },
-          );
-        }
-      }
-    }
-
     const nextStatus = String(body.status ?? "active");
     const rawPutFields: Record<string, Prisma.InputJsonValue | null> =
       body.fields && typeof body.fields === "object" && !Array.isArray(body.fields)
@@ -193,8 +235,24 @@ export async function PUT(req: Request) {
       }
     }
 
-    const updated = await prisma.publication.update({
-      where: { id },
+    const expectedRaw = typeof body.expectedUpdatedAt === "string" ? body.expectedUpdatedAt.trim() : "";
+    const expectedVersion = expectedRaw ? new Date(expectedRaw) : null;
+    if (expectedVersion && !Number.isFinite(expectedVersion.getTime())) {
+      return NextResponse.json({ ok: false, error: "Versión de publicación inválida." }, { status: 400 });
+    }
+
+    const updated = await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM publications WHERE id = ${id} FOR UPDATE`;
+      const previous = await tx.publication.findUnique({ where: { id }, select: { fields: true, updatedAt: true } });
+      if (!previous) throw Object.assign(new Error("Publication not found"), { code: "P2025" });
+      const storedFields = previous.fields && typeof previous.fields === "object" && !Array.isArray(previous.fields) ? previous.fields as Record<string, Prisma.JsonValue> : {};
+      // Merge omitted fields, and never accept client-supplied legacy metric totals.
+      const merged = { ...storedFields, ...rawPutFields };
+      if ("analytics" in storedFields) merged.analytics = storedFields.analytics;
+      else delete merged.analytics;
+      if (nextStatus.toLowerCase().trim() === "active") delete merged.adminReviewReason;
+      return tx.publication.update({
+      where: { id, ...(expectedVersion ? { updatedAt: expectedVersion } : {}) },
       data: {
         title: String(body.title ?? "").trim(),
         titleI18n: body.titleI18n ?? null,
@@ -223,7 +281,7 @@ export async function PUT(req: Request) {
         website: body.website ?? null,
         socialLinks: body.socialLinks ?? null,
         expiration: parseExpirationDate(body.expiration),
-        fields: rawPutFields as Prisma.InputJsonObject,
+        fields: merged as Prisma.InputJsonObject,
 
         filterOptions: {
           deleteMany: {},
@@ -235,6 +293,7 @@ export async function PUT(req: Request) {
           include: { filterOption: true },
         },
       },
+      });
     });
 
     await syncPublicationHistorySafely({
@@ -262,6 +321,9 @@ export async function PUT(req: Request) {
     return NextResponse.json({ ok: true, item: updated });
   } catch (e: unknown) {
     const err = e as { message?: string; code?: string; meta?: unknown };
+    if (err?.code === "P2025") {
+      return NextResponse.json({ ok: false, code: "CONFLICT_MODIFIED", error: "La publicación ha cambiado o ya no existe. Tus cambios no se guardaron. Recarga la versión actual antes de volver a editar." }, { status: 409 });
+    }
     const details = typeof err?.meta === "object" && err.meta
       ? JSON.stringify(err.meta)
       : "";
@@ -294,13 +356,30 @@ export async function PATCH(req: Request) {
     if (body.socialLinks !== undefined) data.socialLinks = body.socialLinks ?? Prisma.JsonNull;
     if (body.languages !== undefined) data.languages = body.languages ?? Prisma.JsonNull;
 
+    const expectedRaw = typeof body.expectedUpdatedAt === "string" ? body.expectedUpdatedAt.trim() : "";
+    const expectedVersion = expectedRaw ? new Date(expectedRaw) : null;
+    if (expectedVersion && !Number.isFinite(expectedVersion.getTime())) return NextResponse.json({ok:false,error:"Versión inválida."},{status:400});
+    const updated = await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM publications WHERE id = ${id} FOR UPDATE`;
+      const previous = await tx.publication.findUnique({ where: { id }, select: { fields: true, updatedAt: true } });
+      if (!previous) throw Object.assign(new Error("Publication not found"), { code: "P2025" });
+      const storedFields = previous.fields && typeof previous.fields === "object" && !Array.isArray(previous.fields) ? previous.fields as Record<string, Prisma.JsonValue> : {};
+
+      if (expectedVersion && previous.updatedAt.getTime() !== expectedVersion.getTime()) throw Object.assign(new Error("Publication changed"), { code: "P2025" });
+      if (body.fields !== undefined) {
+        const incoming = body.fields && typeof body.fields === "object" && !Array.isArray(body.fields) ? body.fields : {};
+        const merged = {...storedFields,...incoming};
+        if ("analytics" in storedFields) merged.analytics = storedFields.analytics;
+        else delete merged.analytics;
+        data.fields = merged as Prisma.InputJsonObject;
+      }
     if (typeof data.status === "string" && data.status.toLowerCase() === "active") {
       let mergedFields: Record<string, Prisma.InputJsonValue | null> | null =
-        body.fields && typeof body.fields === "object" && !Array.isArray(body.fields)
-          ? { ...(body.fields as Record<string, Prisma.InputJsonValue | null>) }
+        data.fields && typeof data.fields === "object" && !Array.isArray(data.fields)
+          ? { ...(data.fields as Record<string, Prisma.InputJsonValue | null>) }
           : null;
       if (!mergedFields) {
-        const existing = await prisma.publication.findUnique({ where: { id }, select: { fields: true } });
+        const existing = previous;
         if (existing?.fields && typeof existing.fields === "object" && !Array.isArray(existing.fields)) {
           mergedFields = { ...(existing.fields as Record<string, Prisma.InputJsonValue | null>) };
         }
@@ -314,10 +393,10 @@ export async function PATCH(req: Request) {
     }
 
     if (Object.keys(data).length === 0) {
-      return NextResponse.json({ ok: false, error: "No fields to update" }, { status: 400 });
+      throw Object.assign(new Error("No fields to update"), {code:"EMPTY_PATCH"});
     }
 
-    const updated = await prisma.publication.update({
+    return tx.publication.update({
       where: { id },
       data,
       include: {
@@ -325,6 +404,7 @@ export async function PATCH(req: Request) {
           include: { filterOption: true },
         },
       },
+      });
     });
 
     await syncPublicationHistorySafely({
@@ -351,7 +431,9 @@ export async function PATCH(req: Request) {
 
     return NextResponse.json({ ok: true, item: updated });
   } catch (e: unknown) {
-    const err = e as { message?: string };
+    const err = e as { message?: string; code?: string };
+    if (err.code === "P2025") return NextResponse.json({ok:false,error:"La publicación cambió. Recarga antes de guardar."},{status:409});
+    if (err.code === "EMPTY_PATCH") return NextResponse.json({ok:false,error:"No hay campos para actualizar."},{status:400});
     return NextResponse.json({ ok: false, error: String(err?.message ?? "Error al actualizar estado") }, { status: 400 });
   }
 }

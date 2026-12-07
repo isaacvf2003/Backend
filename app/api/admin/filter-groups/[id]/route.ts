@@ -67,6 +67,10 @@ export async function DELETE(_req: Request, { params }: Params) {
     return NextResponse.json({ ok: false, error: "El bloque Precio es obligatorio y no se puede eliminar." }, { status: 400 });
   }
 
-  await prisma.filterGroup.delete({ where: { id } });
+  const deleted=await prisma.$transaction(async tx=>{
+    if(await tx.category.count({where:{blockId:id}})||await tx.filterOption.count({where:{groupId:id}})) return false;
+    await tx.filterGroup.delete({where:{id}});return true;
+  },{isolationLevel:"Serializable"});
+  if(!deleted) return NextResponse.json({ok:false,error:"El bloque tiene categorías u opciones. Ocúltalo o reasigna sus referencias antes de eliminarlo."},{status:409});
   return NextResponse.json({ ok: true });
 }

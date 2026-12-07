@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { ensureSameOriginRequest } from "@/app/api/_lib/auth";
 import { sendProviderPortalMagicLinkEmail } from "@/app/api/_lib/adminMail";
 import { createProviderPortalMagicLink, getProviderPortalProfileName, portalEmailExists } from "@/app/api/_lib/providerPortal";
-import { rateLimit } from "@/app/api/_lib/security";
+import { rateLimitShared, rateLimitSharedGlobal, rejectLargeRequest } from "@/app/api/_lib/security";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -35,7 +35,8 @@ const messages = {
 
 export async function POST(req: Request) {
   try {
-    const limited = rateLimit(req, "provider_request_access", 6, 60_000);
+    const large=rejectLargeRequest(req,4096);if(large)return large;
+    const limited = await rateLimitShared(req, "provider_request_access", 6, 60_000) ?? await rateLimitSharedGlobal("provider_request_access",120,60000);
     if (limited) return limited;
 
     await ensureSameOriginRequest();
@@ -44,7 +45,7 @@ export async function POST(req: Request) {
     const locale = normalizeLocale(body?.locale);
     const copy = messages[locale];
 
-    if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    if (!email || email.length>254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return NextResponse.json({ ok: false, error: copy.invalidEmail }, { status: 400 });
     }
 
@@ -53,7 +54,8 @@ export async function POST(req: Request) {
       const result = await createProviderPortalMagicLink(email);
       if (!result.throttled && result.link) {
         const recipientName = await getProviderPortalProfileName(email).catch(() => "");
-        await sendProviderPortalMagicLinkEmail({ email, locale, magicLink: result.link, recipientName });
+        // Preserve a uniform external response to avoid disclosing registered addresses.
+        await sendProviderPortalMagicLinkEmail({ email, locale, magicLink: result.link, recipientName }).catch(() => { console.warn("Provider access mail delivery failed"); });
       }
     }
 
@@ -63,7 +65,7 @@ export async function POST(req: Request) {
     });
   } catch (error) {
     return NextResponse.json(
-      { ok: false, error: error instanceof Error ? error.message : "unknown" },
+      { ok: false, error: "No se pudo procesar la solicitud de acceso." },
       { status: 500 },
     );
   }

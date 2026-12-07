@@ -19,7 +19,7 @@ function fixSpanishAccentDisplay(label: string) {
   if (lower === "que incluye") return "Qué incluye";
   if (lower === "basica") return "Básica";
   if (lower === "ingles") return "Inglés";
-  return label;
+  return trimmed.replace(/^(¿|¡)(\p{L})/u, (_, mark, letter) => mark + letter.toUpperCase());
 }
 
 export async function GET() {

@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { randomUUID } from "crypto";
 import { prisma } from "@/app/lib/prisma";
 
@@ -174,11 +175,12 @@ export async function createPendingTravelServicePayment(input: {
   previousPlan?: string;
   requestedPlan?: string;
   sourceServiceId?: string;
-}) {
-  await ensureTravelServicePaymentsTable();
+}, tx?: Prisma.TransactionClient) {
+  if (!tx) await ensureTravelServicePaymentsTable();
+  const db = tx ?? prisma;
   const id = randomUUID();
   const externalReference = `tg-ts-${input.serviceId}-${id.slice(0, 8)}`;
-  await prisma.$executeRawUnsafe(
+  await db.$executeRawUnsafe(
     `
       INSERT INTO travel_service_payments (
         id, service_id, payer_email, provider, payment_type, plan_type,
@@ -207,6 +209,55 @@ export async function createPendingTravelServicePayment(input: {
   return { id, externalReference };
 }
 
+export async function createCompletedTravelServicePayment(input: {
+  serviceId: string;
+  payerEmail?: string;
+  amount?: number;
+  currency?: string;
+  promoCode?: string;
+  provider?: string;
+  paymentType?: "one_time" | "monthly";
+  planType?: "featured_120d" | "featured_monthly";
+  requestKind?: string;
+  previousPlan?: string;
+  requestedPlan?: string;
+  sourceServiceId?: string;
+  raw?: unknown;
+}, tx?: Prisma.TransactionClient) {
+  if (!tx) await ensureTravelServicePaymentsTable();
+  const db = tx ?? prisma;
+  const id = randomUUID();
+  const externalReference = `tg-ts-${input.serviceId}-${id.slice(0, 8)}`;
+  await db.$executeRawUnsafe(
+    `
+      INSERT INTO travel_service_payments (
+        id, service_id, payer_email, provider, payment_type, plan_type,
+        currency, amount, promo_code, external_reference, status,
+        request_kind, previous_plan, requested_plan, source_service_id,
+        paid_at, raw, created_at, updated_at
+      ) VALUES (
+        $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'paid',$11,$12,$13,$14,NOW(),$15::jsonb,NOW(),NOW()
+      )
+    `,
+    id,
+    input.serviceId,
+    input.payerEmail ? String(input.payerEmail) : null,
+    input.provider ?? "promo_code",
+    input.paymentType ?? "one_time",
+    input.planType ?? "featured_120d",
+    input.currency ? String(input.currency).toUpperCase() : "USD",
+    Number.isFinite(Number(input.amount)) ? Number(input.amount) : 0,
+    input.promoCode ? String(input.promoCode).trim().toUpperCase() : null,
+    externalReference,
+    input.requestKind ? String(input.requestKind).trim() : null,
+    input.previousPlan ? String(input.previousPlan).trim() : null,
+    input.requestedPlan ? String(input.requestedPlan).trim() : null,
+    input.sourceServiceId ? String(input.sourceServiceId).trim() : null,
+    input.raw ? JSON.stringify(input.raw) : JSON.stringify({ freePromo: true }),
+  );
+  return { id, externalReference };
+}
+
 export async function updateTravelServicePaymentByReference(
   externalReference: string,
   patch: {
@@ -218,17 +269,19 @@ export async function updateTravelServicePaymentByReference(
     raw?: unknown;
     paidAt?: Date | null;
   },
+  tx?: Prisma.TransactionClient,
 ) {
-  await ensureTravelServicePaymentsTable();
-  await prisma.$executeRawUnsafe(
+  if (!tx) await ensureTravelServicePaymentsTable();
+  const db = tx ?? prisma;
+  await db.$executeRawUnsafe(
     `
       UPDATE travel_service_payments
-      SET status = COALESCE($2, status),
+      SET status = CASE WHEN status = 'paid' OR LOWER(COALESCE(return_status,'')) IN ('cancelled','canceled','rejected','expired') THEN status ELSE COALESCE($2, status) END,
           return_status = COALESCE($3, return_status),
           provider_payment_id = COALESCE($4, provider_payment_id),
           merchant_checkout_token = COALESCE($5, merchant_checkout_token),
           checkout_url = COALESCE($6, checkout_url),
-          raw = COALESCE($7::jsonb, raw),
+          raw = CASE WHEN status = 'paid' OR LOWER(COALESCE(return_status,'')) IN ('cancelled','canceled','rejected','expired') THEN raw ELSE COALESCE($7::jsonb, raw) END,
           paid_at = COALESCE($8, paid_at),
           updated_at = NOW()
       WHERE external_reference = $1
@@ -360,4 +413,69 @@ export async function listTravelServicePayments() {
     ...row,
     raw: mergeRefundSnapshot(row.raw, row.service_extra),
   }));
+}
+
+export async function deleteTravelServicePayments(input: {
+  id?: string;
+  ids?: string[];
+  mode?: "all_rejected";
+  email?: string;
+  onlyRejected?: boolean;
+}) {
+  await ensureTravelServicePaymentsTable();
+  const singleId = String(input.id ?? "").trim();
+  const normalizedIds = Array.from(
+    new Set(
+      [singleId, ...(Array.isArray(input.ids) ? input.ids : [])]
+        .map((v) => String(v ?? "").trim())
+        .filter(Boolean),
+    ),
+  );
+  const email = String(input.email ?? "").trim().toLowerCase();
+
+  if (input.mode === "all_rejected") {
+    if (email) {
+      const deletedCount = await prisma.$executeRawUnsafe(
+        `
+          DELETE FROM travel_service_payments
+          WHERE LOWER(COALESCE(status, '')) IN ('failed', 'cancelled', 'canceled', 'rejected')
+            AND LOWER(COALESCE(payer_email, '')) = $1
+        `,
+        email,
+      );
+      return { deletedCount: Number(deletedCount) || 0 };
+    }
+    const deletedCount = await prisma.$executeRawUnsafe(
+      `
+        DELETE FROM travel_service_payments
+        WHERE LOWER(COALESCE(status, '')) IN ('failed', 'cancelled', 'canceled', 'rejected')
+      `,
+    );
+    return { deletedCount: Number(deletedCount) || 0 };
+  }
+
+  if (!normalizedIds.length) {
+    return { deletedCount: 0 };
+  }
+
+  if (input.onlyRejected) {
+    const deletedCount = await prisma.$executeRawUnsafe(
+      `
+        DELETE FROM travel_service_payments
+        WHERE id = ANY($1::text[])
+          AND LOWER(COALESCE(status, '')) IN ('failed', 'cancelled', 'canceled', 'rejected')
+      `,
+      normalizedIds,
+    );
+    return { deletedCount: Number(deletedCount) || 0 };
+  }
+
+  const deletedCount = await prisma.$executeRawUnsafe(
+    `
+      DELETE FROM travel_service_payments
+      WHERE id = ANY($1::text[])
+    `,
+    normalizedIds,
+  );
+  return { deletedCount: Number(deletedCount) || 0 };
 }

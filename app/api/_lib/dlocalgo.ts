@@ -92,16 +92,7 @@ function cleanEnvValue(val: unknown): string {
 }
 
 function getApiBaseCandidates(): string[] {
-  const configured = cleanEnvValue(process.env.DLOCALGO_API_BASE_URL || process.env.DLOCALGO_API_URL);
-
-  if (configured) {
-    const alt = configured.includes("api-sbx.dlocalgo.com")
-      ? "https://api.dlocalgo.com"
-      : "https://api-sbx.dlocalgo.com";
-    return Array.from(new Set([configured, alt]));
-  }
-
-  return ["https://api.dlocalgo.com", "https://api-sbx.dlocalgo.com"];
+  return ["https://api-sbx.dlocalgo.com"];
 }
 
 function getApiBase() {
@@ -109,13 +100,7 @@ function getApiBase() {
 }
 
 function getCheckoutBase() {
-  const explicitBase = cleanEnvValue(process.env.DLOCALGO_CHECKOUT_URL);
-  if (explicitBase) return explicitBase;
-
-  const apiBase = getApiBase().toLowerCase();
-  if (apiBase.includes("api-sbx.dlocalgo.com")) return "https://checkout-sbx.dlocalgo.com";
-  if (apiBase.includes("api.dlocalgo.com")) return "https://checkout.dlocalgo.com";
-  return "";
+  return "https://checkout-sbx.dlocalgo.com";
 }
 
 function buildEndpoint(pathValue: string) {
@@ -161,8 +146,19 @@ function getAuthHeaderCandidates(): Array<Record<string, string>> {
   if (apiKey && apiSecret) {
     // Official dLocal Go Header Format: Bearer apiKey:apiSecret
     addHeader(`Bearer ${apiKey}:${apiSecret}`);
-    addHeader(`Bearer ${apiSecret}`);
     addHeader(`Bearer ${apiKey}`);
+    addHeader(`Bearer ${apiSecret}`);
+    headerObjects.push({
+      "Content-Type": "application/json",
+      "Authorization": `Bearer ${apiKey}`,
+      "X-Secret-Key": apiSecret,
+    });
+    headerObjects.push({
+      "Content-Type": "application/json",
+      "Authorization": `Bearer ${apiKey}:${apiSecret}`,
+      "X-Api-Key": apiKey,
+      "X-Secret-Key": apiSecret,
+    });
     addHeader(`Basic ${Buffer.from(`${apiKey}:${apiSecret}`).toString("base64")}`);
     addHeader(`Bearer ${apiSecret}:${apiKey}`);
   } else {
@@ -171,14 +167,21 @@ function getAuthHeaderCandidates(): Array<Record<string, string>> {
   }
 
   if (headerObjects.length === 0) {
-    throw new Error("Faltan DLOCALGO_API_KEY y/o DLOCALGO_API_SECRET en Vercel para dLocal Go.");
+    throw new Error("Faltan DLOCALGO_API_KEY y/o DLOCALGO_SECRET_KEY en Vercel para dLocal Go.");
   }
 
   return headerObjects;
 }
 
 function getDefaultNotificationUrl() {
-  return String(process.env.DLOCALGO_NOTIFICATION_URL ?? "").trim() || undefined;
+  const configured = String(process.env.DLOCALGO_NOTIFICATION_URL ?? "").trim();
+  const token = process.env.DLOCALGO_WEBHOOK_TOKEN?.trim();
+  if (!token) return configured || undefined;
+  if (!configured) throw new Error("DLOCALGO_NOTIFICATION_URL is required with webhook authentication.");
+  const url = new URL(configured);
+  if (url.protocol !== "https:") throw new Error("Payment notification URL must use HTTPS.");
+  url.searchParams.set("token", token);
+  return url.toString();
 }
 
 function normalizeSubscriptionPlanDetails(data: unknown): DlocalGoSubscriptionPlanDetails {
@@ -308,13 +311,14 @@ export function buildDlocalGoSubscriptionCheckoutUrl(input: {
 
   try {
     const url = new URL(baseUrl);
+    if (url.protocol !== "https:" || url.hostname !== "checkout-sbx.dlocalgo.com") return "";
     const email = String(input.email ?? "").trim();
     const externalId = String(input.externalId ?? "").trim();
     if (email) url.searchParams.set("email", email);
     if (externalId) url.searchParams.set("external_id", externalId);
     return url.toString();
   } catch {
-    return baseUrl;
+    return "";
   }
 }
 
@@ -331,7 +335,9 @@ function extractRedirectUrl(data: unknown) {
   ];
   for (const candidate of candidates) {
     const value = String(candidate ?? "").trim();
-    if (value) return value;
+    if (value) {
+      try { const url = new URL(value); if (url.protocol === "https:" && url.hostname === "checkout-sbx.dlocalgo.com") return value; } catch {}
+    }
   }
   return null;
 }
@@ -457,7 +463,8 @@ function buildPaymentPayload(input: {
   const countryCode = resolvedCountry?.countryCode || "AR";
   const currency = String(input.currency || "USD").trim().toUpperCase();
 
-  const fallbackBase = "https://www.travelgrin.com";
+  const fallbackBase = cleanEnvValue(process.env.FRONTEND_URL || process.env.NEXT_PUBLIC_SITE_URL);
+  if ((!input.successUrl || !input.cancelUrl) && !fallbackBase) throw new Error("Missing staging frontend URL");
   const successUrl = input.successUrl || `${fallbackBase}/featured-payment-return?status=success`;
   const backUrl = input.cancelUrl || `${fallbackBase}/featured-payment-return?status=cancel`;
 
@@ -496,11 +503,6 @@ function buildPaymentPayload(input: {
 
 export async function createDlocalGoFeaturedCheckout(input: CreateFeaturedCheckoutInput): Promise<CreateFeaturedCheckoutResult> {
   const planType = input.planType === "featured_monthly" ? "featured_monthly" : "featured_120d";
-  const fallbackUrl = cleanEnvValue(
-    process.env.DLOCALGO_FALLBACK_CHECKOUT_URL ||
-    process.env.DLOCALGO_CHECKOUT_URL ||
-    "",
-  );
 
   try {
     const data = await requestDlocalGo("POST", "/v1/payments", buildPaymentPayload({
@@ -521,7 +523,7 @@ export async function createDlocalGoFeaturedCheckout(input: CreateFeaturedChecko
     }));
 
     const details = normalizePaymentDetails(data);
-    if (details.redirectUrl) {
+    if (details.redirectUrl && details.id) {
       return {
         providerMode: "api",
         redirectUrl: details.redirectUrl,
@@ -531,29 +533,7 @@ export async function createDlocalGoFeaturedCheckout(input: CreateFeaturedChecko
       };
     }
   } catch (error) {
-    if (fallbackUrl) {
-      console.warn("[dLocalGo API Auth Fallback]: Usando enlace de cobro de dLocal Go.", error);
-      try {
-        const url = new URL(fallbackUrl);
-        if (input.email) url.searchParams.set("email", input.email);
-        if (input.externalReference) url.searchParams.set("external_id", input.externalReference);
-        return {
-          providerMode: "manual_link",
-          redirectUrl: url.toString(),
-          id: input.externalReference ?? null,
-          merchant_checkout_token: null,
-          raw: { fallback: true, error: error instanceof Error ? error.message : String(error) },
-        };
-      } catch {
-        return {
-          providerMode: "manual_link",
-          redirectUrl: fallbackUrl,
-          id: input.externalReference ?? null,
-          merchant_checkout_token: null,
-          raw: { fallback: true, error: error instanceof Error ? error.message : String(error) },
-        };
-      }
-    }
+    // Never fall back to a static payment link: it cannot bind the exact order amount and currency.
     throw error;
   }
 

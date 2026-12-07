@@ -1,3 +1,4 @@
+import { budgetedAiFetch } from "@/app/lib/aiBudget";
 import { NextResponse } from "next/server";
 import prisma from "@/app/lib/prisma";
 import { requireAdmin } from "@/app/api/_lib/guard";
@@ -37,16 +38,7 @@ export const maxDuration = 60; // Allow long duration for AI scraping
 export const dynamic = "force-dynamic";
 
 async function fetchWithTimeout(url: string, opts: RequestInit = {}, ms: number = 4000): Promise<Response> {
-  const controller = new AbortController();
-  const id = setTimeout(() => controller.abort(), ms);
-  try {
-    const res = await fetch(url, { ...opts, signal: controller.signal });
-    clearTimeout(id);
-    return res;
-  } catch (e) {
-    clearTimeout(id);
-    throw e;
-  }
+  return safeFetchExternalUrl(url, opts, ms, 3);
 }
 
 function escapeRegExp(str: string): string {
@@ -3937,15 +3929,13 @@ async function discoverAndFetchSedesSubpages(
 
   const fetchPromises = candidateUrls.map(async (subUrl) => {
     try {
-      const subRes = await fetch(subUrl, {
+      const subRes = await safeFetchExternalUrl(subUrl, {
         headers: {
           "User-Agent": userAgents[0] || "Mozilla/5.0",
           Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
           "Accept-Language": "es-ES,es;q=0.9,en;q=0.8",
         },
-        redirect: "follow",
-        signal: AbortSignal.timeout(2200),
-      });
+      }, 2200, 3);
       if (subRes.ok) {
         const subHtml = await subRes.text();
         if (subHtml && subHtml.length > 200) {
@@ -4173,10 +4163,9 @@ async function fetchPageContent(url: string) {
   let jinaDetectedBlock = false;
   try {
     const jinaUrl = `https://r.jina.ai/${formattedUrl}`;
-    const res = await fetch(jinaUrl, {
+    const res = await safeFetchExternalUrl(jinaUrl, {
       headers: { "User-Agent": userAgents[1], Accept: "text/plain, text/html" },
-      signal: AbortSignal.timeout(3500),
-    });
+    }, 3500, 2);
     if (res.ok) {
       const textContent = await res.text();
       if (textContent && textContent.length > 200) {
@@ -4291,90 +4280,16 @@ async function fetchPageContent(url: string) {
   );
 }
 
-async function getAvailableSystemTaxonomies(clientCategories?: any[], clientFilterGroups?: any[]) {
-  let dbCategories: any[] = [];
-  let dbFilterGroups: any[] = [];
-
-  // Instant fast-path: if client supplied categories and filter groups from the active session, use them directly
-  if (Array.isArray(clientCategories) && clientCategories.length > 0) {
-    dbCategories = clientCategories;
-  }
-  if (Array.isArray(clientFilterGroups) && clientFilterGroups.length > 0) {
-    dbFilterGroups = clientFilterGroups;
-  }
-
-  // Only query Prisma if client did not provide both categories and groups
-  if (dbCategories.length === 0 || dbFilterGroups.length === 0) {
-    try {
-      const prismaPromise = Promise.all([
-        prisma.category.findMany({
-          select: { id: true, description: true, taxonomyType: true, blockId: true, parentId: true, isPublicVisible: true },
-          orderBy: [{ blockId: "asc" }, { parentId: "asc" }, { description: "asc" }],
-        }),
-        prisma.filterGroup.findMany({
-          include: { options: true },
-        }),
-      ]);
-      const timeoutPromise = new Promise<any>((_, reject) =>
-        setTimeout(() => reject(new Error("Prisma timeout")), 600)
-      );
-      const [fetchedCats, fetchedGroups] = await Promise.race([prismaPromise, timeoutPromise]);
-      if (dbCategories.length === 0 && fetchedCats) dbCategories = fetchedCats;
-      if (dbFilterGroups.length === 0 && fetchedGroups) dbFilterGroups = fetchedGroups;
-    } catch (e) {
-      console.warn("[AI Scraper] Error al obtener taxonomías de Prisma, usando respaldo del cliente:", e);
-    }
-  }
-
-  // If Prisma was empty/offline and client didn't supply them, query backend API
-  if (dbCategories.length === 0 && (!clientCategories || clientCategories.length === 0)) {
-    try {
-      const backendUrl = getBackendApiUrl();
-      const [resCats, resGroups] = await Promise.all([
-        fetch(`${backendUrl}/api/categories?t=${Date.now()}`, { signal: AbortSignal.timeout(800) }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
-        fetch(`${backendUrl}/api/admin/filters?t=${Date.now()}`, { signal: AbortSignal.timeout(800) }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
-      ]);
-      const catsList = Array.isArray(resCats?.items) ? resCats.items : Array.isArray(resCats) ? resCats : [];
-      const groupsList = Array.isArray(resGroups?.groups) ? resGroups.groups : Array.isArray(resGroups) ? resGroups : [];
-      if (catsList.length > 0) dbCategories = catsList;
-      if (groupsList.length > 0) dbFilterGroups = groupsList;
-    } catch (fErr) {
-      console.warn("[AI Scraper] Backend API fallback no disponible:", fErr);
-    }
-  }
-
-  // Seamlessly merge client payloads so newly created categories and blocks from the admin are always available
-  if (Array.isArray(clientCategories) && clientCategories.length > 0) {
-    if (!dbCategories || dbCategories.length === 0) {
-      dbCategories = clientCategories;
-    } else {
-      const clientMap = new Map(clientCategories.map((c) => [String(c.id), c]));
-      dbCategories = dbCategories.map((c) => clientMap.get(String(c.id)) || c);
-      const existingIds = new Set(dbCategories.map((c) => String(c.id)));
-      for (const cat of clientCategories) {
-        if (!existingIds.has(String(cat.id))) {
-          dbCategories.push(cat);
-          existingIds.add(String(cat.id));
-        }
-      }
-    }
-  }
-
-  if (Array.isArray(clientFilterGroups) && clientFilterGroups.length > 0) {
-    if (!dbFilterGroups || dbFilterGroups.length === 0) {
-      dbFilterGroups = clientFilterGroups;
-    } else {
-      const clientGroupMap = new Map(clientFilterGroups.map((g) => [String(g.id), g]));
-      dbFilterGroups = dbFilterGroups.map((g) => clientGroupMap.get(String(g.id)) || g);
-      const existingGroupIds = new Set(dbFilterGroups.map((g) => String(g.id)));
-      for (const grp of clientFilterGroups) {
-        if (!existingGroupIds.has(String(grp.id))) {
-          dbFilterGroups.push(grp);
-          existingGroupIds.add(String(grp.id));
-        }
-      }
-    }
-  }
+async function getAvailableSystemTaxonomies() {
+  // The persisted catalog is authoritative. A browser tab may contain renamed or deleted
+  // categories, so never merge client snapshots into the classification catalog.
+  const [dbCategories, dbFilterGroups] = await Promise.all([
+    prisma.category.findMany({
+      select: { id: true, description: true, taxonomyType: true, blockId: true, parentId: true, isPublicVisible: true },
+      orderBy: [{ blockId: "asc" }, { parentId: "asc" }, { description: "asc" }],
+    }),
+    prisma.filterGroup.findMany({ include: { options: true } }),
+  ]);
 
   try {
     const filterGroupById = new Map<string, any>(dbFilterGroups.map((g) => [String(g.id), g]));
@@ -4605,16 +4520,7 @@ async function getAvailableSystemTaxonomies(clientCategories?: any[], clientFilt
     };
   } catch (e) {
     console.error("Error fetching system taxonomies from DB:", e);
-    return {
-      categoryTree: [],
-      categories: [],
-      subcategories: [],
-      activities: [],
-      types: [],
-      modalities: [],
-      prestaciones: [],
-      languages: ["Español", "Inglés", "Portugués", "Italiano", "Alemán", "Francés"],
-    };
+    throw e;
   }
 }
 
@@ -6558,7 +6464,7 @@ async function callGeminiApi(prompt: string, apiKey: string) {
   for (const model of models) {
     // Attempt 1: Search-grounded request for real-time Google Maps / place fact verification
     try {
-      const response = await fetch(
+      const response = await budgetedAiFetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
         {
           method: "POST",
@@ -6589,7 +6495,7 @@ async function callGeminiApi(prompt: string, apiKey: string) {
 
     // Attempt 2: Structured JSON mode
     try {
-      const response = await fetch(
+      const response = await budgetedAiFetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
         {
           method: "POST",
@@ -6614,8 +6520,7 @@ async function callGeminiApi(prompt: string, apiKey: string) {
           return parsed;
         }
       } else {
-        const errText = await response.text();
-        lastError = new Error(`Gemini (${model}): ${errText}`);
+        lastError = new Error(`Gemini (${model}) rechazó la solicitud: ${response.status}`);
       }
     } catch (e: any) {
       lastError = e;
@@ -6631,7 +6536,7 @@ async function callOpenAIApi(prompt: string, apiKey: string) {
 
   for (const model of models) {
     try {
-      const response = await fetch("https://api.openai.com/v1/chat/completions", {
+      const response = await budgetedAiFetch("https://api.openai.com/v1/chat/completions", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -6660,8 +6565,7 @@ async function callOpenAIApi(prompt: string, apiKey: string) {
           return parsed;
         }
       } else {
-        const errText = await response.text();
-        lastError = new Error(`OpenAI (${model}): ${errText}`);
+        lastError = new Error(`OpenAI (${model}) rechazó la solicitud: ${response.status}`);
       }
     } catch (e: any) {
       lastError = e;
@@ -7495,6 +7399,13 @@ function enforceStrictTaxonomyGuardrails(
       const domainBrand = cleanPublisherName("", publication.url, publication.title, extractedData?.detectedSiteName);
       if (domainBrand && !GENERIC_PUB_REGEX.test(domainBrand)) {
         publication.publisherName = domainBrand;
+      } else {
+        try {
+          const officialUrl = new URL(publication.url);
+          const host = officialUrl.hostname.replace(/^www\./, "");
+          if (host === "argentina.gob.ar") publication.publisherName = "Gobierno de Argentina";
+          else if (host.endsWith(".gob.ar") || host.endsWith(".gov.ar")) publication.publisherName = host;
+        } catch { /* Leave the original name for manual review. */ }
       }
     }
   }
@@ -8091,10 +8002,26 @@ function enforceStrictTaxonomyGuardrails(
   const deadline = String(publication.applicationDeadline || "");
   const parsedDeadline = new Date(deadline + "T12:00:00Z");
   publication.applicationDeadline = /^\d{4}-\d{2}-\d{2}$/.test(deadline) && Number.isFinite(parsedDeadline.getTime()) && parsedDeadline.toISOString().startsWith(deadline) ? deadline : undefined;
-  // Price guardrail: if no explicit numeric price was found on the webpage, always select "Precio a convenir"
+  // Recover only explicit prices with a currency marker and a price/fee context.
+  // Never turn dates, document IDs, or unrelated numbers into a price.
   if (!publication.price || !/\d/.test(String(publication.price))) {
-    publication.price = "Precio a convenir";
-    publication.currency = "";
+    const source = String(extractedData?.textContent ?? "");
+    const amounts = Array.from(source.matchAll(/\b(?:precio|costo|coste|arancel|tarifa|matrícula|inscripción|fee|price|cost)\s*(?:total\s*)?[:=]?\s*(USD|ARS|EUR|BRL|U\$S|US\$|€|R\$)\s*([0-9]+(?:[.,][0-9]+)*)\b/gi));
+    const distinct = new Map(amounts.map(match => {
+      const currency = ({ "U$S": "USD", "US$": "USD", "€": "EUR", "R$": "BRL" } as Record<string, string>)[match[1].toUpperCase()] || match[1].toUpperCase();
+      return [currency + ":" + match[2], { currency, amount: match[2] }] as const;
+    }));
+    const single = distinct.size === 1 ? Array.from(distinct.values())[0] : null;
+    if (single) {
+      publication.price = single.amount;
+      publication.currency = single.currency;
+    } else if (/^(?:gratis|gratuito|gratuita|sin costo|sin cargo)$/i.test(String(publication.price ?? "").trim()) && /\b(?:gratis|gratuit[oa]|sin costo|sin cargo)\b/i.test(source)) {
+      publication.price = "Gratis";
+      publication.currency = "";
+    } else {
+      publication.price = "Precio a convenir";
+      publication.currency = "";
+    }
     publication.pricePeriod = "";
   }
 
@@ -8139,10 +8066,25 @@ function enforceStrictTaxonomyGuardrails(
     publication.category = root?.name || "";
     if (root) publication.categorySelections = [root.name, ...(publication.categorySelections || []).filter(name => !roots.some(item => item.name === name))];
     const candidates = requestedSubcategories.length ? requestedSubcategories : publication.subcategorySelections || [];
-    publication.subcategorySelections = Array.from(new Set(candidates.filter(name => root?.subcategories.includes(name))));
-    publication.subcategory = publication.subcategorySelections[0] || "";
+    const otherRoots: CatalogRoot[] = (taxonomies?.categoryTree ?? [])
+      .filter((entry: any) => entry !== block)
+      .flatMap((entry: any) => Array.isArray(entry.parentCategories) ? entry.parentCategories : []);
+    const otherChildren = new Set(otherRoots.flatMap(entry => entry.subcategories || []));
+    const primaryChildren = candidates.filter(name => root?.subcategories.includes(name));
+    publication.subcategorySelections = Array.from(new Set([...primaryChildren, ...(publication.subcategorySelections || []).filter(name => otherChildren.has(name)), ...candidates.filter(name => otherChildren.has(name))]));
+    publication.subcategory = primaryChildren[0] || "";
   }
 
+  const normalizeRequirement = (value: string) => value.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase().trim();
+  const selectedRequirements = [...(publication.categorySelections || []), ...(publication.subcategorySelections || [])].map(normalizeRequirement);
+  const needsDocuments = selectedRequirements.some(value => /^(?:documentacion(?: requerida| obligatoria)?|documentos requeridos|requiere (?:documentacion|idioma|pago(?: o inversion)?|experiencia|formacion)|requisitos obligatorios)$/.test(value));
+  if (needsDocuments) {
+    const keep = (value: string) => !/^sin requisitos(?: previos)?$/.test(normalizeRequirement(value));
+    publication.categorySelections = (publication.categorySelections || []).filter(keep);
+    publication.subcategorySelections = (publication.subcategorySelections || []).filter(keep);
+    if (!keep(publication.category || "")) publication.category = "";
+    if (!keep(publication.subcategory || "")) publication.subcategory = "";
+  }
   return publication;
 }
 
@@ -8942,7 +8884,7 @@ async function processUrlWithAI(
     receivingCountriesMode: unifiedRes?.data?.receivingCountriesMode || "all",
     receivingCountries: Array.isArray(unifiedRes?.data?.receivingCountries) ? unifiedRes.data.receivingCountries : [],
     currency: /\d/.test(String(unifiedRes?.data?.offerPrice || "")) ? (unifiedRes?.data?.offerCurrency || "") : "",
-    price: /\d/.test(String(unifiedRes?.data?.offerPrice || "")) ? String(unifiedRes?.data?.offerPrice).trim() : "Precio a convenir",
+    price: String(unifiedRes?.data?.offerPrice ?? "").trim() || "Precio a convenir",
     pricePeriod: /\d/.test(String(unifiedRes?.data?.offerPrice || ""))
       ? String((unifiedRes?.data as any)?.offerPricePeriod || (unifiedRes?.data as any)?.pricePeriod || "").trim()
       : "",
@@ -9152,6 +9094,7 @@ export async function POST(req: Request) {
     if (authError) return authError;
 
     const body = await req.json();
+    if (Array.isArray(body.urls) && body.urls.length > 5) return NextResponse.json({ error: "Analiza hasta cinco URLs por solicitud." }, { status: 400 });
     const rawUrls: string[] = Array.isArray(body.urls)
       ? body.urls
       : body.url
@@ -9180,7 +9123,13 @@ export async function POST(req: Request) {
       }
     }
 
-    const taxonomies = await getAvailableSystemTaxonomies(body.categoriesPayload, body.filterGroupsPayload);
+    const taxonomies = await getAvailableSystemTaxonomies().catch(() => null);
+    if (!taxonomies) {
+      return NextResponse.json(
+        { error: "No se pudo consultar la clasificación actual. Vuelve a intentarlo antes de generar publicaciones." },
+        { status: 503 }
+      );
+    }
 
     const rawCustomBlocks = Array.isArray(body.customBlocks) ? body.customBlocks : [];
     const customBlocks: CustomScraperBlock[] = rawCustomBlocks
@@ -9226,14 +9175,14 @@ export async function POST(req: Request) {
       process.env.GEMINI_KEY ||
       process.env.GOOGLE_API_KEY ||
       process.env.GOOGLE_GEMINI_API_KEY ||
-      process.env.NEXT_PUBLIC_GEMINI_API_KEY ||
+
       "";
 
     const openaiKey =
       (isValidOpenAiKey ? customKey : "") ||
       process.env.OPENAI_API_KEY ||
       process.env.OPENAI_KEY ||
-      process.env.NEXT_PUBLIC_OPENAI_API_KEY ||
+
       "";
 
     const envProvider = (process.env.AI_SCRAPER_PROVIDER || "auto").toLowerCase();

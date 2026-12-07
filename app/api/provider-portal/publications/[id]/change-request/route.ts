@@ -126,41 +126,13 @@ function sanitizePublicationChange(body: Record<string, unknown>, planType: "bas
     };
   }).filter((entry) => entry.url);
 
-  const incomingVenues = objectArray(body.venues, 8).map((entry) => {
-    const item = entry as Record<string, unknown>;
-    return {
-      country: text(item.country, 120),
-      city: text(item.city, 120),
-      mapUrl: text(item.mapUrl, 700),
-    };
-  }).filter((v) => v.country || v.city || v.mapUrl);
-  const resolvedVenues = incomingVenues.length
-    ? incomingVenues
-    : (cleanVenue.country || cleanVenue.city || cleanVenue.mapUrl ? [cleanVenue] : []);
-  const faqs = objectArray(body.faqs, 8).map((entry) => {
-    const item = entry as Record<string, unknown>;
-    return {
-      question: text(item.question, 220),
-      answer: text(item.answer, 600),
-    };
-  }).filter((item) => item.question || item.answer);
-
   const safe: Record<string, unknown> = {
     requestKind: "edit_publication",
     status: "pendiente",
     publicationTitle: text(body.publicationTitle, 220),
     name: text(body.name, 160),
-    phone: text(body.phone, 80),
     typeProfile,
     category,
-    activity: textArray(body.activity, 20),
-    modality: textArray(body.modality, 20),
-    filterOptionIds: textArray(body.filterOptionIds, 60),
-    filterOptionLabels:
-      body.filterOptionLabels && typeof body.filterOptionLabels === "object" && !Array.isArray(body.filterOptionLabels)
-        ? body.filterOptionLabels
-        : {},
-    applicationDeadline: text(body.applicationDeadline, 40),
     isOfrezco: body.isOfrezco === true,
     isIntermediario: body.isIntermediario === true,
     destinationCountry: text(body.destinationCountry ?? body.country, 120),
@@ -170,14 +142,12 @@ function sanitizePublicationChange(body: Record<string, unknown>, planType: "bas
     headquarterCountry: cleanVenue.country,
     headquarterCity: cleanVenue.city,
     headquarterMapUrl: cleanVenue.mapUrl,
-    venues: resolvedVenues,
+    venues: cleanVenue.country || cleanVenue.city || cleanVenue.mapUrl ? [cleanVenue] : [],
     receivingCountriesMode: text(body.receivingCountriesMode, 20) === "only" ? "only" : "all",
     receivingCountries: textArray(body.receivingCountries, 80),
     languages: textArray(body.languages, 20),
     contanos: text(body.contanos, 500),
     website: text(body.website, 700),
-    images: textArray(body.images, planType === "basic_free" ? 1 : 5, 1000000),
-    imageAssets: objectArray(body.imageAssets, planType === "basic_free" ? 1 : 5),
     socialLinks: socialLinksDetailed.map((entry) => entry.url),
     socialLinksDetailed,
     price: text(body.price, 60),
@@ -200,11 +170,6 @@ function sanitizePublicationChange(body: Record<string, unknown>, planType: "bas
     safe.providerLogoAsset = parseObject(body.providerLogoAsset);
     safe.included = text(body.included, 500);
     safe.notIncluded = text(body.notIncluded, 500);
-    safe.providerDescription = text(body.providerDescription ?? body.providerInfo, 1500);
-    safe.durationSchedule = text(body.durationSchedule, 300);
-    safe.highlightBenefit = text(body.highlightBenefit, 300);
-    safe.howToStartSteps = textArray(body.howToStartSteps, 6);
-    safe.faqs = faqs;
   }
 
   return safe;

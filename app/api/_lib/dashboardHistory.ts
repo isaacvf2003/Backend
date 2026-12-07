@@ -224,6 +224,7 @@ export async function upsertDashboardServiceHistory(input: DashboardServiceHisto
         category_data = EXCLUDED.category_data,
         updated_at = EXCLUDED.updated_at,
         deleted_at = EXCLUDED.deleted_at
+      WHERE dashboard_service_history.updated_at <= EXCLUDED.updated_at
     `,
     normalizeText(input.sourceId),
     normalizeText(input.taxonomyType),
@@ -268,6 +269,7 @@ export async function upsertDashboardPublicationHistory(input: DashboardPublicat
         headquarter_country = EXCLUDED.headquarter_country,
         updated_at = EXCLUDED.updated_at,
         deleted_at = EXCLUDED.deleted_at
+      WHERE dashboard_publication_history.updated_at <= EXCLUDED.updated_at
     `,
     normalizeText(input.sourceId),
     normalizeText(input.status),
@@ -323,18 +325,13 @@ export async function getTravelServiceHistorySourceById(id: string) {
 export async function backfillDashboardHistory() {
   await ensureDashboardHistoryTables();
 
-  const publications = await prisma.publication.findMany({
-    select: {
-      id: true,
-      status: true,
-      featured: true,
-      price: true,
-      country: true,
-      headquarterCountry: true,
-      createdAt: true,
-      updatedAt: true,
-    },
-  });
+  // Only backfill missing or newer live rows. Never rewrite the whole history on reads.
+  const publications = await prisma.$queryRaw<Array<{id:string;status:string;featured:boolean;price:string|null;country:string|null;headquarterCountry:string|null;createdAt:Date;updatedAt:Date}>>`
+    SELECT p.id,p.status,p.featured,p.price,p.country,p."headquarterCountry",p."createdAt",p."updatedAt"
+    FROM publications p LEFT JOIN dashboard_publication_history h ON h.source_id=p.id
+    WHERE h.source_id IS NULL OR h.updated_at < p."updatedAt"
+    ORDER BY p."updatedAt" ASC LIMIT 1000
+  `;
 
   for (const publication of publications) {
     try {
@@ -367,6 +364,8 @@ export async function backfillDashboardHistory() {
         ${q("createdAt")} as "createdAt",
         ${q("updatedAt")} as "updatedAt"
       FROM ${q("travel_services")}
+      WHERE NOT EXISTS (SELECT 1 FROM dashboard_service_history h WHERE h.source_id = travel_services.id AND h.updated_at >= travel_services."updatedAt")
+      ORDER BY "updatedAt" ASC LIMIT 1000
     `
   );
 

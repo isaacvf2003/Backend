@@ -1,311 +1,127 @@
+import { ensureMailDelivery, queueReceipt, deliverReceipt } from "@/app/api/_lib/mailDelivery";
 import { NextResponse } from "next/server";
 import { resolveFeaturedPlanPriceByCountry } from "@/app/api/_lib/featuredPlanPricing";
-import {
-  buildDlocalGoSubscriptionCheckoutUrl,
-  createDlocalGoFeaturedCheckout,
-  resolveDlocalGoCountry,
-} from "@/app/api/_lib/dlocalgo";
-import { getActiveDlocalSubscriptionPlanByPriceRuleId } from "@/app/api/_lib/dlocalSubscriptionPlans";
-import { createPendingTravelServicePayment, updateTravelServicePaymentByReference } from "../../../_lib/travelServiceBilling";
+import { createDlocalGoFeaturedCheckout } from "@/app/api/_lib/dlocalgo";
+import { createPendingTravelServicePayment, createCompletedTravelServicePayment, updateTravelServicePaymentByReference, ensureTravelServicePaymentsTable } from "../../../_lib/travelServiceBilling";
+import { checkPromoCodeValidity, bindPromoReservation, ensurePromoRedemptionsTable, normalizePromoCode, reservePromoRedemption, type PromoCodeRecord } from "@/app/api/_lib/promoCodes";
+import { isVerifiedPartner, mayAccessCheckout, verifiedPortalEmail } from "@/app/api/_lib/checkoutAccess";
 import { prisma } from "@/app/lib/prisma";
+import { rateLimitShared, rateLimitSharedGlobal, rejectLargeRequest } from "@/app/api/_lib/security";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
-
-function parseJsonObject(value: unknown) {
+function parseJsonObject(value: unknown): Record<string, unknown> {
+  if (value && typeof value === "object" && !Array.isArray(value)) return value as Record<string, unknown>;
   try {
     const parsed = JSON.parse(String(value ?? "{}"));
-    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
-  } catch {
-    return {};
-  }
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch { return {}; }
 }
-
-export async function GET() {
-  return NextResponse.json({
-    ok: true,
-    route: "backend-payments-featured-checkout",
-    version: "2026-06-03-api-pure",
-    mode: "dlocalgo-api-only",
-  });
-}
-
+const denied = () => NextResponse.json({ ok: false, error: "Solicitud no autorizada." }, { status: 403 });
 export async function POST(req: Request) {
   try {
+    const limited = await rateLimitShared(req, "featured_checkout", 8, 60_000);
+    if (limited) return limited;
+    const globalLimited = await rateLimitSharedGlobal("featured_checkout_global", 80, 60_000);
+    if (globalLimited) return globalLimited;
+    const large = rejectLargeRequest(req, 8000);
+    if (large) return large;
     const body = await req.json().catch(() => ({}));
-    const serviceId = String(body?.serviceId ?? "").trim();
-    const promoCode = String(body?.promoCode ?? "").trim();
-    const amount = Number(body?.amount ?? 0);
-    const requestedCurrency = String(body?.currency ?? "").trim().toUpperCase();
-    const locale = String(body?.locale ?? "es").trim().toLowerCase();
-    const requestedPaymentType = String(body?.paymentType ?? "one_time").trim().toLowerCase();
-    const paymentType = requestedPaymentType === "monthly" ? "monthly" : "one_time";
-    const requestedPlanType = String(body?.planType ?? "").trim().toLowerCase();
-    const planType = requestedPlanType === "featured_monthly" || paymentType === "monthly"
-      ? "featured_monthly"
-      : "featured_120d";
-
-    let serviceExtra: Record<string, any> = {};
-    let serviceEmail: string | null = null;
-    if (serviceId) {
-      const serviceRows = await prisma.$queryRawUnsafe<Array<{ email: string | null; whatSearching: string | null }>>(
-        `SELECT email, "whatSearching" FROM travel_services WHERE id = $1 LIMIT 1`,
-        serviceId,
-      );
-      if (serviceRows[0]) {
-        serviceEmail = serviceRows[0].email;
-        serviceExtra = parseJsonObject(serviceRows[0].whatSearching);
+    if (body.paymentType === "monthly" || body.planType === "featured_monthly") return NextResponse.json({ ok: false, error: "El plan mensual no está disponible." }, { status: 400 });
+    const serviceId = String(body.serviceId ?? "").trim();
+    if (!/^[a-zA-Z0-9_-]{1,120}$/.test(serviceId)) return denied();
+    const service = await prisma.travelService.findUnique({ where: { id: serviceId }, select: { email: true, country: true, destinationCountry: true, whatSearching: true, status: true, whatStop: true, updatedAt: true } });
+    if (!service || !await mayAccessCheckout(req, serviceId, service.email)) return denied();
+    const extra = parseJsonObject(service.whatSearching);
+    if (String(extra.publicationPlan ?? "") !== "featured") return NextResponse.json({ ok: false, error: "Esta solicitud no corresponde a un destacado." }, { status: 409 });
+    const sourceServiceId = String(extra.sourceServiceId ?? "").trim();
+    const sourcePublicationId = String(extra.sourcePublicationId ?? "").trim();
+    if (sourceServiceId || sourcePublicationId) {
+      const owner = await verifiedPortalEmail();
+      if (!owner || owner !== service.email.trim().toLowerCase()) return denied();
+      if (sourceServiceId) {
+        const source = await prisma.travelService.findUnique({ where: { id: sourceServiceId }, select: { email: true } });
+        if (!source || source.email.trim().toLowerCase() !== owner) return denied();
+      }
+      if (sourcePublicationId) {
+        const source = await prisma.publication.findUnique({ where: { id: sourcePublicationId }, select: { fields: true } });
+        if (String(parseJsonObject(source?.fields).providerEmail ?? "").trim().toLowerCase() !== owner) return denied();
       }
     }
+    const email = service.email.trim().toLowerCase();
+    const country = String(service.country || service.destinationCountry || "").trim();
+    const locale = ["es", "en", "pt", "it"].includes(body.locale) ? body.locale : "es";
+    const frontendBase = String(process.env.FRONTEND_URL || process.env.NEXT_PUBLIC_SITE_URL || "https://www.travelgrin.com").replace(/\/$/, "");
+    const successUrl = `${frontendBase}/featured-payment-return?status=success&serviceId=${encodeURIComponent(serviceId)}&locale=${locale}`;
+    const cancelUrl = `${frontendBase}/featured-payment-return?status=cancel&serviceId=${encodeURIComponent(serviceId)}&locale=${locale}`;
+    await ensureTravelServicePaymentsTable();
+    // Reuse an already-created checkout; never create another charge for the same request.
+    const existing = await prisma.$queryRaw<Array<{ status: string; checkout_url: string | null; external_reference: string | null }>>`
+      SELECT status, checkout_url, external_reference FROM travel_service_payments
+      WHERE service_id = ${serviceId} AND (status IN ('paid','pending','processing') OR (status IN ('failed','cancelled') AND LOWER(COALESCE(return_status,'')) NOT IN ('cancelled','canceled','rejected','expired')))
+      ORDER BY CASE WHEN status = 'paid' THEN 0 ELSE 1 END, created_at DESC LIMIT 1
+    `;
+    if (existing[0]?.status === "paid") return NextResponse.json({ ok: true, redirectUrl: successUrl, providerMode: "already_paid", externalReference: existing[0].external_reference });
+    if (existing[0]?.checkout_url) return NextResponse.json({ ok: true, redirectUrl: existing[0].checkout_url, providerMode: "existing", externalReference: existing[0].external_reference });
+    if (existing.length) return NextResponse.json({ ok: false, error: "El pago ya está en preparación o necesita revisión. No se ha generado un nuevo cobro." }, { status: 409 });
+    if (!["pendiente_pago", "pago_cancelado", "pago_fallido"].includes(String(service.whatStop || service.status))) return NextResponse.json({ ok: false, error: "La solicitud no está pendiente de pago." }, { status: 409 });
 
-    const email = String(body?.email ?? "").trim() || String(serviceEmail ?? serviceExtra.email ?? "").trim();
-    const country = String(body?.country ?? "").trim() || String(serviceExtra.country ?? serviceExtra.destinationCountry ?? serviceExtra.destination ?? serviceExtra.originCountry ?? "").trim();
-
-    const frontendBase = String(
-      process.env.FRONTEND_URL ??
-      process.env.NEXT_PUBLIC_SITE_URL ??
-      process.env.NEXT_PUBLIC_APP_URL ??
-      req.headers.get("origin") ??
-      "",
-    ).trim().replace(/\/$/, "");
-
-    const priceRule = await resolveFeaturedPlanPriceByCountry(country, planType);
-    let durationDays = planType === "featured_120d" ? Math.max(1, Math.round(Number(priceRule.durationDays ?? 120))) : 30;
-    const finalCurrency = requestedCurrency || String(priceRule.currency ?? "USD");
-    
-    const baseAmount = Number(priceRule.amount ?? 0);
-    let discountPercent = 0;
-    let promoCustomPrice: number | null = null;
-
+    const rule = await resolveFeaturedPlanPriceByCountry(country, "featured_120d");
+    if (rule.id === "fallback" || !Number.isFinite(rule.amount) || rule.amount <= 0) return NextResponse.json({ ok: false, error: "El destacado no tiene un precio activo." }, { status: 409 });
+    const promoCode = normalizePromoCode(String(body.promoCode ?? extra.promoCode ?? ""));
+    let promo: PromoCodeRecord | null = null;
+    let partner = false;
     if (promoCode) {
-      const { checkPromoCodeValidity } = await import("@/app/api/_lib/promoCodes");
-      const promoResult = await checkPromoCodeValidity(promoCode, { email });
-      if (promoResult.valid && promoResult.promo) {
-        discountPercent = promoResult.promo.discountPercent;
-        if (promoResult.promo.customPrice !== null && promoResult.promo.customPrice >= 0) {
-          promoCustomPrice = promoResult.promo.customPrice;
-        }
-        if (promoResult.promo.durationDays !== null && promoResult.promo.durationDays > 0) {
-          durationDays = promoResult.promo.durationDays;
-        }
-      }
+      partner = await isVerifiedPartner(email);
+      const result = await checkPromoCodeValidity(promoCode, { email, isPartner: partner, excludeServiceId: serviceId });
+      if (!result.valid || !result.promo) return NextResponse.json({ ok: false, error: result.error || "Cupón inválido.", errorCode: result.errorCode }, { status: 400 });
+      promo = result.promo;
+      await ensurePromoRedemptionsTable();
     }
-
-    const finalAmount = promoCustomPrice !== null
-      ? promoCustomPrice
-      : Math.max(0, Number((baseAmount * (1 - discountPercent / 100)).toFixed(2)));
-
-    if (!Number.isFinite(finalAmount) || finalAmount < 0) {
-      return NextResponse.json({ ok: false, error: "No hay precio activo configurado para este plan y pais." }, { status: 400 });
-    }
-
-    const pending = await createPendingTravelServicePayment({
-      serviceId,
-      payerEmail: email,
-      amount: finalAmount,
-      currency: finalCurrency,
-      promoCode,
-      paymentType,
-      planType,
-      requestKind: String(serviceExtra.requestKind ?? "").trim() || undefined,
-      previousPlan: String(serviceExtra.previousPlan ?? "").trim() || undefined,
-      requestedPlan: String(serviceExtra.requestedPlan ?? "").trim() || undefined,
-      sourceServiceId: String(serviceExtra.sourceServiceId ?? "").trim() || undefined,
+    const baseAmount = promo?.customPrice ?? rule.amount;
+    const discount = promo?.discountPercent ?? 0;
+    const finalAmount = Math.round(baseAmount * (100 - discount)) / 100;
+    const durationDays = promo?.durationDays ?? rule.durationDays;
+    const currency = rule.currency;
+    if (!Number.isFinite(finalAmount) || finalAmount < 0 || !Number.isSafeInteger(durationDays) || durationDays <= 0 || (!promo && finalAmount === 0)) return NextResponse.json({ ok: false, error: "Configuración del destacado inválida." }, { status: 409 });
+    const paymentInput = { serviceId, payerEmail: email, amount: finalAmount, currency, promoCode, paymentType: "one_time" as const, planType: "featured_120d" as const, requestKind: String(extra.requestKind ?? ""), previousPlan: String(extra.previousPlan ?? ""), requestedPlan: "featured_120d", sourceServiceId };
+    await ensureMailDelivery();
+    const pending = await prisma.$transaction(async tx => {
+      // Serialize concurrent checkout attempts for this service.
+      const locked = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM travel_services WHERE id = ${serviceId} AND "updatedAt" = ${service.updatedAt} FOR UPDATE`;
+      if (!locked.length) throw new Error("CHECKOUT_CONFLICT");
+      const active = await tx.$queryRaw<Array<{ id: string }>>`SELECT id FROM travel_service_payments WHERE service_id = ${serviceId} AND (status IN ('paid','pending','processing') OR (status IN ('failed','cancelled') AND LOWER(COALESCE(return_status,'')) NOT IN ('cancelled','canceled','rejected','expired'))) LIMIT 1`;
+      if (active.length) throw new Error("CHECKOUT_CONFLICT");
+      if (promo) await reservePromoRedemption(tx, promo, serviceId, email, partner);
+      const created = finalAmount === 0
+        ? await createCompletedTravelServicePayment({ ...paymentInput, provider: "promo_code", raw: { freePromo: true, durationDays } }, tx)
+        : await createPendingTravelServicePayment(paymentInput, tx);
+      if (promo) await bindPromoReservation(tx, promo.id, serviceId, created.externalReference);
+      const next = { ...extra, promoCode, promoMeta: promo ? { code: promo.code, promoId: promo.id, discountPercent: discount, customPrice: promo.customPrice, durationDays, finalAmount } : null, promoCodeCounted: Boolean(promo), paymentStatus: finalAmount === 0 ? "paid" : "pending", paymentType: "one_time", planType: "featured_120d", planAmount: finalAmount, discountedPlanAmount: finalAmount, planCurrency: currency, planDurationDays: durationDays, ...(finalAmount === 0 ? { expirationAt: new Date(Date.now() + durationDays * 86400000).toISOString(), paymentReadyForAdminReview: true } : {}), featuredExternalReference: created.externalReference, isFreePromo: finalAmount === 0 };
+      await tx.travelService.update({ where: { id: serviceId }, data: { whatSearching: JSON.stringify(next), ...(finalAmount === 0 ? { status: "pendiente", whatStop: "pendiente" } : {}) } });
+      if (finalAmount === 0) await queueReceipt(tx, serviceId, {email,locale,recipientName:String(extra.name ?? ""),isFeaturedPayment:true,isFreePromo:true});
+      return created;
     });
-
-    const safeServiceId = encodeURIComponent(serviceId || "");
-    const safeLocale = encodeURIComponent(locale || "es");
-    const effectiveFrontendBase = frontendBase || "https://www.travelgrin.com";
-    const successUrl = `${effectiveFrontendBase}/featured-payment-return?status=success&serviceId=${safeServiceId}&locale=${safeLocale}`;
-    const cancelUrl = `${effectiveFrontendBase}/featured-payment-return?status=cancel&serviceId=${safeServiceId}&locale=${safeLocale}`;
-
     if (finalAmount === 0) {
-      await updateTravelServicePaymentByReference(pending.externalReference, {
-        checkoutUrl: successUrl,
-        status: "paid",
-        raw: { promoCode, freeDiscount: true },
-      });
-
-      await prisma.$executeRawUnsafe(
-        `
-          UPDATE travel_services
-          SET status = 'aprobado',
-              "whatSearching" = COALESCE("whatSearching",'{}')::jsonb || $2::jsonb,
-              "updatedAt" = NOW()
-          WHERE id = $1
-        `,
-        serviceId,
-        JSON.stringify({
-          paymentStatus: "paid",
-          paymentType,
-          planType,
-          featuredExternalReference: pending.externalReference,
-          featuredCheckoutUrl: successUrl,
-          planCurrency: finalCurrency,
-          planAmount: 0,
-          planDurationDays: durationDays,
-        }),
-      );
-
-      return NextResponse.json({
-        ok: true,
-        redirectUrl: successUrl,
-        providerMode: "free_promo",
-        externalReference: pending.externalReference,
-      });
+      await deliverReceipt(serviceId).catch(() => null);
+      return NextResponse.json({ ok: true, redirectUrl: successUrl, providerMode: "free_promo", externalReference: pending.externalReference });
     }
-    const checkoutTitle = paymentType === "monthly"
-      ? locale === "en" ? "Travelgrin Monthly Plan" : locale === "pt" ? "Travelgrin Plano mensal" : locale === "it" ? "Travelgrin Piano mensile" : "Travelgrin Plan mensual"
-      : locale === "en" ? "Travelgrin Featured Publication" : locale === "pt" ? "Travelgrin Publicacao destacada" : locale === "it" ? "Travelgrin Pubblicazione in evidenza" : "Travelgrin Publicacion destacada";
-    const checkoutDescription = paymentType === "monthly"
-      ? locale === "en" ? "Recurring monthly featured publication payment" : locale === "pt" ? "Pagamento mensal recorrente de publicacao destacada" : locale === "it" ? "Pagamento mensile ricorrente per pubblicazione in evidenza" : "Pago mensual recurrente de publicacion destacada"
-      : locale === "en" ? `One-time featured publication payment for ${durationDays} days` : locale === "pt" ? `Pagamento unico de publicacao destacada por ${durationDays} dias` : locale === "it" ? `Pagamento unico per pubblicazione in evidenza per ${durationDays} giorni` : `Pago unico de publicacion destacada por ${durationDays} dias`;
-    if (planType === "featured_monthly") {
-      const subscriptionPlan = priceRule.id && priceRule.id !== "fallback"
-        ? await getActiveDlocalSubscriptionPlanByPriceRuleId(priceRule.id)
-        : null;
-      if (!subscriptionPlan) {
-        return NextResponse.json(
-          { ok: false, errorCode: "subscription_plan_missing", error: "No hay un plan mensual activo configurado para este país." },
-          { status: 400 },
-        );
-      }
-
-      const subscribeUrl = subscriptionPlan.providerMode === "api"
-        ? buildDlocalGoSubscriptionCheckoutUrl({
-            subscribeUrl: subscriptionPlan.subscribeUrl,
-            planToken: subscriptionPlan.planToken,
-            email,
-            externalId: pending.externalReference,
-          })
-        : String(subscriptionPlan.manualSubscribeUrl ?? subscriptionPlan.subscribeUrl ?? "").trim();
-      if (!subscriptionPlan.active || !subscribeUrl) {
-        return NextResponse.json(
-          { ok: false, errorCode: "subscription_plan_inactive", error: "El plan mensual existe pero no tiene subscribe_url activo." },
-          { status: 400 },
-        );
-      }
-
-      await updateTravelServicePaymentByReference(pending.externalReference, {
-        checkoutUrl: subscribeUrl,
-        status: "pending",
-        raw: {
-          providerMode: subscriptionPlan.providerMode,
-          subscriptionPlanId: subscriptionPlan.id,
-          dlocalPlanId: subscriptionPlan.dlocalPlanId,
-          planToken: subscriptionPlan.planToken,
-          subscribeUrl,
-          providerRaw: subscriptionPlan.providerRaw ?? null,
-        },
-      });
-
-      await prisma.$executeRawUnsafe(
-        `
-          UPDATE travel_services
-          SET "whatSearching" = COALESCE("whatSearching",'{}')::jsonb || $2::jsonb,
-              "updatedAt" = NOW()
-          WHERE id = $1
-        `,
-        serviceId,
-        JSON.stringify({
-          paymentStatus: "pending",
-          paymentType,
-          planType,
-          featuredExternalReference: pending.externalReference,
-          featuredCheckoutUrl: subscribeUrl,
-          featuredMonthlyPlanId: subscriptionPlan.id,
-          featuredMonthlyDlocalPlanId: subscriptionPlan.dlocalPlanId,
-          planCurrency: finalCurrency,
-          planAmount: finalAmount,
-          planDurationDays: durationDays,
-        }),
-      );
-
-      return NextResponse.json({
-        ok: true,
-        redirectUrl: subscribeUrl,
-        providerMode: subscriptionPlan.providerMode,
-        externalId: subscriptionPlan.dlocalPlanId ?? subscriptionPlan.id,
-        externalReference: pending.externalReference,
-      });
-    }
-
-    const resolvedCheckoutCountry = resolveDlocalGoCountry(country);
-    if (!resolvedCheckoutCountry?.countryCode) {
-      return NextResponse.json(
-        {
-          ok: false,
-          errorCode: "dlocalgo_country_unsupported",
-          error: "El pais de pasaporte seleccionado no es compatible con dLocal Go para pagos con tarjeta.",
-        },
-        { status: 400 },
-      );
-    }
-
+    // Outside the transaction: external requests can take time and cannot be rolled back.
+    // A timeout leaves an auditable pending operation; do not blindly create a second charge.
     const checkout = await createDlocalGoFeaturedCheckout({
-      serviceId,
-      externalReference: pending.externalReference,
-      country,
-      currency: finalCurrency,
-      amount: finalAmount,
-      promoCode,
-      email,
-      title: checkoutTitle,
-      description: checkoutDescription,
-      locale,
-      successUrl,
-      cancelUrl,
-      planType,
+      serviceId, externalReference: pending.externalReference, country, currency, amount: finalAmount, promoCode, email,
+      title: "Travelgrin Featured Publication",
+      description: `Travelgrin Featured Publication - ${durationDays} days`,
+      locale, successUrl, cancelUrl, planType: "featured_120d",
     });
-
     await updateTravelServicePaymentByReference(pending.externalReference, {
-      providerPaymentId: checkout.id,
-      merchantCheckoutToken: checkout.merchant_checkout_token,
-      checkoutUrl: checkout.redirectUrl,
-      status: "pending",
-      raw: {
-        providerMode: checkout.providerMode,
-        providerPaymentId: checkout.id,
-        merchantCheckoutToken: checkout.merchant_checkout_token,
-        providerRaw: checkout.raw ?? null,
-      },
+      providerPaymentId: checkout.id, merchantCheckoutToken: checkout.merchant_checkout_token, checkoutUrl: checkout.redirectUrl,
+      raw: { providerMode: checkout.providerMode, durationDays, providerRaw: checkout.raw ?? null },
     });
-
-    await prisma.$executeRawUnsafe(
-      `
-        UPDATE travel_services
-        SET "whatSearching" = COALESCE("whatSearching",'{}')::jsonb || $2::jsonb,
-            "updatedAt" = NOW()
-        WHERE id = $1
-      `,
-      serviceId,
-      JSON.stringify({
-        paymentStatus: "pending",
-        paymentType,
-        planType,
-        featuredExternalReference: pending.externalReference,
-        featuredCheckoutUrl: checkout.redirectUrl,
-        providerPaymentId: checkout.id,
-        merchantCheckoutToken: checkout.merchant_checkout_token,
-        planCurrency: finalCurrency,
-        planAmount: finalAmount,
-        planDurationDays: durationDays,
-      }),
-    );
-
-    return NextResponse.json({
-      ok: true,
-      redirectUrl: checkout.redirectUrl,
-      providerMode: checkout.providerMode,
-      externalId: checkout.id ?? null,
-      externalReference: pending.externalReference,
-    });
+    return NextResponse.json({ ok: true, redirectUrl: checkout.redirectUrl, providerMode: checkout.providerMode, externalReference: pending.externalReference });
   } catch (error) {
-    const errorMsg = error instanceof Error ? error.message : "Error desconocido en checkout";
-    console.error("[dLocalGo Checkout Error]:", errorMsg);
-    return NextResponse.json(
-      { ok: false, error: errorMsg },
-      { status: 500 },
-    );
+    if (error instanceof Error && ["PROMO_NOT_AVAILABLE","CHECKOUT_CONFLICT"].includes(error.message)) return NextResponse.json({ ok: false, error: "El cupón o la solicitud cambió. Recarga antes de continuar." }, { status: 409 });
+    console.error("[featured checkout] request failed");
+    return NextResponse.json({ ok: false, error: "No se pudo iniciar el pago. Consulta el estado antes de reintentar." }, { status: 503 });
   }
 }

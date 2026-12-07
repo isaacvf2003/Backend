@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { headers } from "next/headers";
 import dns from "node:dns/promises";
 import net from "node:net";
+import http from "node:http";
+import https from "node:https";
 
 const INTERNAL_SECRET_HEADER = "x-travelgrin-internal-secret";
 const RATE_LIMIT_WINDOW_MS = 60_000;
@@ -22,7 +24,13 @@ function getStore() {
   if (!rateLimitStore.__travelgrinRateLimits) {
     rateLimitStore.__travelgrinRateLimits = new Map();
   }
-  return rateLimitStore.__travelgrinRateLimits;
+  const store = rateLimitStore.__travelgrinRateLimits;
+  // Bound local fallback memory. Keep active counters instead of evicting them to permit bypass.
+  if (store.size >= 10000) {
+    const now = Date.now();
+    for (const [key, bucket] of store) if (bucket.resetAt <= now) store.delete(key);
+  }
+  return store;
 }
 
 export function getInternalSecretHeaderName() {
@@ -78,6 +86,8 @@ export function isPrivateIpAddress(ipRaw: string): boolean {
   }
 
   if (net.isIP(ip) === 6) {
+    // Only globally routable IPv6 unicast. Reject transition/translation and documentation prefixes.
+    if (!/^[23][0-9a-f]{3}:/.test(ip) || /^2001:(?:db8|0|2):/.test(ip) || ip.startsWith("2002:")) return true;
     if (ip === "::" || ip === "::1") return true;
     if (ip.startsWith("fc") || ip.startsWith("fd") || ip.startsWith("fe8") || ip.startsWith("fe9") || ip.startsWith("fea") || ip.startsWith("feb") || ip.startsWith("ff")) {
       return true;
@@ -93,6 +103,7 @@ export function isSafePublicUrl(urlString: string): boolean {
     const parsed = new URL(urlString);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
     if (parsed.username || parsed.password) return false;
+    if (parsed.port && !((parsed.protocol === "http:" && parsed.port === "80") || (parsed.protocol === "https:" && parsed.port === "443"))) return false;
     const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
 
     // Check localhost, metadata, internal TLDs and loopbacks
@@ -140,42 +151,91 @@ export async function validateSafePublicUrlWithDns(urlString: string): Promise<U
   }
 }
 
-export async function safeFetchExternalUrl(
-  rawUrl: string,
-  opts: RequestInit = {},
-  timeoutMs = 5000,
-  maxRedirects = 4,
-): Promise<Response> {
+// Resolve once per hop and connect to that exact checked address, retaining the URL hostname
+// for TLS verification and Host. This avoids a second, untrusted DNS lookup during connection.
+async function resolvePublicAddress(url: URL): Promise<{ address: string; family: number }> {
+  const host = url.hostname.replace(/^\\[|\\]$/g, "");
+  const family = net.isIP(host);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const records = family ? [{ address: host, family }] : await Promise.race([
+      dns.lookup(host, { all: true }),
+      new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("DNS timeout")), 1500); }),
+    ]);
+    if (!records.length || records.some(record => !net.isIP(record.address) || isPrivateIpAddress(record.address))) throw new Error("SSRF: dirección interna no permitida.");
+    return records.find(record => record.family === 4) ?? records[0];
+  } finally { if (timer) clearTimeout(timer); }
+}
+
+export async function safeFetchExternalUrl(rawUrl: string, opts: RequestInit = {}, timeoutMs = 5000, maxRedirects = 4): Promise<Response> {
+  const method = (opts.method ?? "GET").toUpperCase();
+  if (!["GET", "HEAD"].includes(method) || opts.body) throw new Error("Método de consulta externa no permitido.");
   let currentUrl = rawUrl;
-  for (let hop = 0; hop <= maxRedirects; hop += 1) {
-    const validated = await validateSafePublicUrlWithDns(currentUrl);
-    if (!validated) {
-      throw new Error("URL bloqueada por política de seguridad (SSRF / dirección interna no permitida).");
+  const deadline = Date.now() + Math.max(100, Math.min(timeoutMs, 15000));
+  const redirects = Math.max(0, Math.min(maxRedirects, 5));
+  for (let hop = 0; hop <= redirects; hop += 1) {
+    if (!isSafePublicUrl(currentUrl)) throw new Error("SSRF: URL bloqueada por política de seguridad.");
+    const url = new URL(currentUrl);
+    const address = await resolvePublicAddress(url);
+    const remaining = deadline - Date.now();
+    if (remaining <= 0 || opts.signal?.aborted) throw new Error("Tiempo de consulta agotado.");
+    const requestHeaders: Record<string, string> = { "accept-encoding": "identity" };
+    const supplied = new Headers(opts.headers);
+    for (const name of ["user-agent", "accept", "accept-language", "upgrade-insecure-requests"]) {
+      const value = supplied.get(name);
+      if (value) requestHeaders[name] = value;
     }
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      const res = await fetch(validated.toString(), {
-        ...opts,
-        redirect: "manual",
-        signal: opts.signal ?? controller.signal,
-      });
-      clearTimeout(timer);
-      if (res.status >= 300 && res.status < 400) {
-        const location = res.headers.get("location");
-        if (!location || hop === maxRedirects) {
-          throw new Error("Demasiadas redirecciones o redirección inválida.");
+    const response = await new Promise<Response>((resolve, reject) => {
+      const transport = url.protocol === "https:" ? https : http;
+      const request = transport.request(url, {
+        method, headers: requestHeaders, agent: false, family: address.family,
+        lookup: (_host, _options, callback) => callback(null, address.address, address.family),
+        signal: opts.signal ?? undefined,
+      }, incoming => {
+        const headers = new Headers();
+        for (const [name, value] of Object.entries(incoming.headers)) {
+          if (typeof value === "string") headers.set(name, value);
+          else if (Array.isArray(value)) value.forEach(item => headers.append(name, item));
         }
-        currentUrl = new URL(location, validated).toString();
-        continue;
-      }
-      return res;
-    } catch (err) {
-      clearTimeout(timer);
-      throw err;
+        const status = incoming.statusCode ?? 502;
+        if (status >= 300 && status < 400) {
+          incoming.destroy();
+          resolve(new Response(null, { status, headers }));
+          return;
+        }
+        const chunks: Buffer[] = [];
+        let size = 0;
+        incoming.on("data", (chunk: Buffer) => {
+          size += chunk.length;
+          if (size > 4 * 1024 * 1024) { request.destroy(new Error("Respuesta externa demasiado grande.")); return; }
+          chunks.push(chunk);
+        });
+        incoming.on("error", reject);
+        incoming.on("aborted", () => reject(new Error("Respuesta externa interrumpida.")));
+        incoming.on("end", () => {
+          try {
+            const encoding = headers.get("content-encoding");
+            if (encoding && encoding !== "identity") throw new Error("Compresión externa no permitida.");
+            const response = new Response(method === "HEAD" || [204,205,304].includes(status) ? null : new Uint8Array(Buffer.concat(chunks)), { status, headers });
+            Object.defineProperty(response, "url", { value: url.toString() });
+            resolve(response);
+          } catch (error) { reject(error); }
+        });
+      });
+      const timer = setTimeout(() => request.destroy(new Error("Tiempo de consulta agotado.")), remaining);
+      request.on("error", reject);
+      request.on("close", () => clearTimeout(timer));
+      request.end();
+    });
+    if (response.status >= 300 && response.status < 400) {
+      const location = response.headers.get("location");
+      if (!location || hop === redirects) throw new Error("Redirección externa inválida.");
+      currentUrl = new URL(location, url).toString();
+      continue;
     }
+    return response;
   }
-  throw new Error("No se pudo completar la solicitud externa de forma segura.");
+  throw new Error("No se pudo completar la consulta externa.");
 }
 
 export function requireInternalRequest(req: Request) {
@@ -230,9 +290,7 @@ export async function ensureSameOriginOrInternal(req: Request) {
 
 export function getClientIp(req: Request) {
   return (
-    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-    req.headers.get("x-real-ip") ||
-    "unknown"
+    [req.headers.get("x-vercel-forwarded-for")?.split(",")[0]?.trim(), req.headers.get("x-forwarded-for")?.split(",")[0]?.trim(), req.headers.get("x-real-ip")?.trim()].find(ip => !!ip && net.isIP(ip) !== 0) || "unknown"
   );
 }
 
@@ -242,6 +300,7 @@ export function rateLimit(req: Request, key: string, limit: number, windowMs = R
   const bucketKey = `${key}:${getClientIp(req)}`;
   const current = store.get(bucketKey);
   if (!current || current.resetAt <= now) {
+    if (!current && store.size >= 10000) return NextResponse.json({ ok: false, error: "Demasiadas solicitudes en este momento." }, { status: 429, headers: { "Retry-After": "60" } });
     store.set(bucketKey, { count: 1, resetAt: now + windowMs });
     return null;
   }
@@ -275,31 +334,18 @@ async function incrementSharedRateLimit(bucketKey: string, windowMs: number) {
   const config = getSharedRateLimitConfig();
   if (!config) return null;
 
-  const headers = { Authorization: `Bearer ${config.token}` };
-  const key = encodeURIComponent(bucketKey);
-
-  const countResponse = await fetch(`${config.baseUrl}/incr/${key}`, {
-    method: "POST",
-    headers,
-    cache: "no-store",
+  // INCR and expiry must be a single atomic operation; a failure between them
+  // could otherwise leave a permanent counter. Fixed key lifetime does not slide.
+  const script = "local n = redis.call('INCR', KEYS[1]); if n == 1 or redis.call('PTTL', KEYS[1]) < 0 then redis.call('PEXPIRE', KEYS[1], ARGV[1]); end; return n";
+  const response = await fetch(config.baseUrl, {
+    method: "POST", headers: { Authorization: `Bearer ${config.token}`, "Content-Type": "application/json" },
+    body: JSON.stringify(["EVAL", script, 1, bucketKey, Math.max(1000, Math.trunc(windowMs))]),
+    cache: "no-store", signal: AbortSignal.timeout(2500), redirect: "error",
   });
-  if (!countResponse.ok) {
-    throw new Error(`Shared rate limit INCR failed with status ${countResponse.status}.`);
-  }
-
-  const countPayload = await countResponse.json().catch(() => ({}));
-  const count = Number(countPayload?.result ?? 0);
-  if (!Number.isFinite(count) || count <= 0) {
-    throw new Error("Shared rate limit returned an invalid counter.");
-  }
-
-  if (count === 1) {
-    await fetch(`${config.baseUrl}/pexpire/${key}/${Math.max(1000, Math.trunc(windowMs))}`, {
-      method: "POST",
-      headers,
-      cache: "no-store",
-    }).catch(() => null);
-  }
+  if (!response.ok) throw new Error("Shared rate limit unavailable");
+  const payload = await response.json();
+  const count = Number(payload?.result);
+  if (!Number.isSafeInteger(count) || count <= 0) throw new Error("Invalid shared rate limit counter");
 
   return count;
 }
@@ -346,6 +392,7 @@ export async function rateLimitSharedGlobal(key: string, limit: number, windowMs
   const store = getStore();
   const current = store.get(bucketKey);
   if (!current || current.resetAt <= now) {
+    if (!current && store.size >= 10000) return NextResponse.json({ ok: false, error: "Demasiadas solicitudes en este momento." }, { status: 429, headers: { "Retry-After": "60" } });
     store.set(bucketKey, { count: 1, resetAt: now + windowMs });
     return null;
   }
