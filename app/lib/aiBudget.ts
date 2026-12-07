@@ -21,13 +21,27 @@ function configuredLimit(name: string, fallback: number) {
   const number = Number(raw);
   return Number.isSafeInteger(number) && number >= 0 ? number : 0;
 }
+
+// Temporary, bounded QA allowance. Never applies to other deployments or after expiry.
+export function qaBudgetTopUp(env: NodeJS.ProcessEnv, now: Date): number {
+  if (env.VERCEL_ENV !== "production" || env.VERCEL_PROJECT_PRODUCTION_URL !== "backend-mu-snowy-24.vercel.app") return 0;
+  try {
+    const frontend = new URL(env.FRONTEND_URL || env.NEXT_PUBLIC_SITE_URL || "");
+    if (frontend.origin !== "https://travelgrin-frontend-virid.vercel.app") return 0;
+  } catch { return 0; }
+  return now.getTime() < Date.parse("2026-12-08T18:00:00Z") ? 100000 : 0;
+}
 type BudgetFailure = "paid_disabled" | "request_exceeds_limit" | "limit_exhausted" | "storage_error";
 export async function reserveAiBudget(prompt: string, maxOutputTokens: number, onFailure?: (reason: BudgetFailure) => void): Promise<boolean> {
   if (process.env.AI_PAID_DISABLED === "true") { onFailure?.("paid_disabled"); return false; }
   // UTF-8 bytes are a conservative input proxy, not a provider billing measurement.
   const cost = Buffer.byteLength(prompt, "utf8") + maxOutputTokens + 1024;
-  const daily = configuredLimit("AI_DAILY_RESERVED_TOKEN_LIMIT", 1000000);
-  const monthly = configuredLimit("AI_MONTHLY_RESERVED_TOKEN_LIMIT", 15000000);
+  const configuredDaily = configuredLimit("AI_DAILY_RESERVED_TOKEN_LIMIT", 1000000);
+  const configuredMonthly = configuredLimit("AI_MONTHLY_RESERVED_TOKEN_LIMIT", 15000000);
+  // Explicit zero limits remain disabled, including in the QA environment.
+  const topUp = configuredDaily > 0 && configuredMonthly > 0 ? qaBudgetTopUp(process.env, new Date()) : 0;
+  const daily = Math.min(Number.MAX_SAFE_INTEGER, configuredDaily + topUp);
+  const monthly = Math.min(Number.MAX_SAFE_INTEGER, configuredMonthly + topUp);
   if (cost > daily || cost > monthly) { onFailure?.("request_exceeds_limit"); return false; }
   try {
     await ensureBudgetTable();
