@@ -1252,6 +1252,7 @@ export async function executeModelCall(
           console.warn(`[Gemini ${model} HTTP ${res.status}]: ${errDetail.slice(0, 200)}`);
         }
       } catch (e: any) {
+        if (e?.message === "AI_BUDGET_EXHAUSTED") throw e;
         console.warn(`[Gemini ${model} fetch error]:`, e.message);
       }
       return null;
@@ -1263,7 +1264,8 @@ export async function executeModelCall(
         const result = await callModel(cachedWorkingGeminiModel);
         if (result) return result;
         cachedWorkingGeminiModel = null;
-      } catch {
+      } catch (e: any) {
+        if (e?.message === "AI_BUDGET_EXHAUSTED") throw e;
         cachedWorkingGeminiModel = null;
       }
     }
@@ -1289,6 +1291,7 @@ export async function executeModelCall(
         }
         errorsList.push(`${model} (falló generación)`);
       } catch (e: any) {
+        if (e?.message === "AI_BUDGET_EXHAUSTED") throw e;
         errorsList.push(`${model} (${e.message})`);
         lastErr = e;
       }
@@ -1320,11 +1323,12 @@ export async function executeModelCall(
               return result;
             }
           } catch (e: any) {
+            if (e?.message === "AI_BUDGET_EXHAUSTED") throw e;
             lastErr = e;
           }
         }
       }
-    } catch {}
+    } catch (e: any) { if (e?.message === "AI_BUDGET_EXHAUSTED") throw e; }
 
     throw lastErr || new Error(`Gemini no pudo responder: ${errorsList.join(" | ")}`);
   };
@@ -1378,6 +1382,7 @@ export async function executeModelCall(
         const raw = await executeOpenAI();
         return { rawText: raw, providerUsed: "openai" };
       } catch (err: any) {
+        if (err?.message === "AI_BUDGET_EXHAUSTED") throw err;
         if (geminiKey) {
           const raw = await executeGemini();
           return { rawText: raw, providerUsed: "gemini" };
@@ -1398,6 +1403,7 @@ export async function executeModelCall(
         const raw = await executeGemini();
         return { rawText: raw, providerUsed: "gemini" };
       } catch (geminiErr: any) {
+        if (geminiErr?.message === "AI_BUDGET_EXHAUSTED") throw geminiErr;
         if (openaiKey) {
           try {
             const raw = await executeOpenAI();

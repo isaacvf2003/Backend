@@ -218,7 +218,7 @@ function load(file) {
   const budgetFor = (env, fakePrisma) => { const out = {}; new Function('exports', 'process', 'prisma', budgetCode)(out, {env}, fakePrisma); return out; };
   const qaEnv = { VERCEL_ENV: 'production', VERCEL_PROJECT_PRODUCTION_URL: 'backend-mu-snowy-24.vercel.app', FRONTEND_URL: 'https://travelgrin-frontend-virid.vercel.app' };
   const qa = budgetFor(qaEnv, {});
-  assert.equal(qa.qaBudgetTopUp(qaEnv, new Date('2026-12-08T17:59:59Z')), 100000);
+  assert.equal(qa.qaBudgetTopUp(qaEnv, new Date('2026-12-08T17:59:59Z')), 1000000);
   assert.equal(qa.qaBudgetTopUp(qaEnv, new Date('2026-12-08T18:00:00Z')), 0);
   assert.equal(qa.qaBudgetTopUp({ ...qaEnv, VERCEL_PROJECT_PRODUCTION_URL: 'example.vercel.app' }, new Date('2026-12-07T18:00:00Z')), 0);
   assert.equal(qa.qaBudgetTopUp({ ...qaEnv, FRONTEND_URL: 'https://www.travelgrin.com' }, new Date('2026-12-07T18:00:00Z')), 0);
