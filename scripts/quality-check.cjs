@@ -258,6 +258,14 @@ function load(file) {
     assert.ok([...attemptsByKey.keys()].every(key => !key.includes('valid-test')));
   }
   console.log('PASS: provider MFA throttles repeated invalid attempts');
+  const { migrationUrl } = require('./migrate-deploy.cjs');
+  const directNeon = new URL(migrationUrl('postgresql://user:password@ep-test-pooler.us-east-1.aws.neon.tech/db?sslmode=require&pgbouncer=true'));
+  assert.equal(directNeon.hostname, 'ep-test.us-east-1.aws.neon.tech');
+  assert.equal(directNeon.searchParams.get('sslmode'), 'require');
+  assert.equal(directNeon.searchParams.has('pgbouncer'), false);
+  assert.equal(new URL(migrationUrl('postgresql://user:password@other.example/db')).hostname, 'other.example');
+  assert.throws(() => migrationUrl(''), /DATABASE_URL/);
+  console.log('PASS: Neon migrations use a direct connection without disabling locks');
   const promo = load('app/api/_lib/promoCodes');
   const valid = { id: 'test-promo', code: 'TEST', discountPercent: 100, customPrice: null, durationDays: 180, isActive: true, scope: 'all', expiresAt: null, maxUses: 1, usedCount: 0 };
   assert.equal(promo.promoCodeStatus(valid).valid, true);
