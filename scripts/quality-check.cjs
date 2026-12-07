@@ -190,6 +190,19 @@ function load(file) {
   const logged = JSON.stringify(diagnostics);
   assert.ok(logged.includes('http_error') && logged.includes('403'));
   for (const secret of ['secret-fixture', 'private-response-fixture', 'private-prompt-fixture']) assert.ok(!logged.includes(secret));
+  // Budget diagnostics remain fail-closed and distinguish quota from storage failures.
+  const budgetSource = fs.readFileSync(path.join(root, 'app/lib/aiBudget.ts'), 'utf8').replace('import { prisma } from \"@/app/lib/prisma\";', '');
+  const budgetCode = ts.transpileModule(budgetSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const budgetFor = (env, fakePrisma) => { const out = {}; new Function('exports', 'process', 'prisma', budgetCode)(out, {env}, fakePrisma); return out; };
+  const budgetReasons = [];
+  const failingDb = { $executeRaw: async () => { throw new Error('private db details'); } };
+  assert.equal(await budgetFor({ AI_PAID_DISABLED: 'true' }, failingDb).reserveAiBudget('test', 100, x => budgetReasons.push(x)), false);
+  assert.equal(await budgetFor({ AI_DAILY_RESERVED_TOKEN_LIMIT: '0' }, failingDb).reserveAiBudget('test', 100, x => budgetReasons.push(x)), false);
+  assert.equal(await budgetFor({}, failingDb).reserveAiBudget('test', 100, x => budgetReasons.push(x)), false);
+  const exhaustedDb = { $executeRaw: async () => 1, $transaction: async fn => fn({ $executeRaw: async () => 0 }) };
+  assert.equal(await budgetFor({}, exhaustedDb).reserveAiBudget('test', 100, x => budgetReasons.push(x)), false);
+  assert.deepEqual(budgetReasons, ['paid_disabled', 'request_exceeds_limit', 'storage_error', 'limit_exhausted']);
+  console.log('PASS: budget failure diagnostics remain fail-closed');
   const promo = load('app/api/_lib/promoCodes');
   const valid = { id: 'test-promo', code: 'TEST', discountPercent: 100, customPrice: null, durationDays: 180, isActive: true, scope: 'all', expiresAt: null, maxUses: 1, usedCount: 0 };
   assert.equal(promo.promoCodeStatus(valid).valid, true);
