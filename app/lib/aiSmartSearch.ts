@@ -618,7 +618,7 @@ export function parseContextualIntent(queryRaw: string): ParsedSearchIntent {
   const teachingPos = q.search(/(\bdar\s+clases?\b|\bdictar\s+clases?\b|\bensenar\b|\bensena\b|\bdocente\b|\bdocentes\b|\bprofesor\b|\bprofesora\b|\bprofesores\b|\bmaestro\b|\bmaestra\b|\bvoluntario\s+docente\b|\bteach\b|\bteaching\b|\bteacher\b)/);
   const sportsPos = q.search(/(\bfutbol\b|\bfutbolistica\b|\btenis\b|\bdeporte\b|\bdeportes\b|\bdeportivo\b|\bentrenar\b|\bentrena\b|\bclubes\b)/);
   const documentsPos = q.search(/(\bapostillar\b|\bapostilla\b|\blegalizar\b|\blegalizaciones\b|\btraductor\b|\btraductores\b|\btraducciones\b|\btraducir\b|\bcertificar\s+titulos?\b)/);
-  const volunteeringPos = q.search(/(\bvoluntariado\b|\bvoluntario\b|\bong\b|\bconservacion\b|\baves\b|\bplaneta\b|\bgreenpeace\b|\becologia\b|\bayuda\s+social\b)/);
+  const volunteeringPos = q.search(/(\bvoluntariados?\b|\bvoluntari[oa]s?\b|\bong\b|\bconservacion\b|\baves\b|\bplaneta\b|\bgreenpeace\b|\becologia\b|\bayuda\s+social\b)/);
   const studyPos = q.search(/(estudiar|estudio|estudios|cursar|inscribirme|inscripcion|ingreso|carrera|carreras|grado|licenciatura|posgrado|master|maestria|doctorado|facultad|universidad|instituto|formarme|capacitarme|ser\s+doctor|ser\s+medico|ser\s+abogado|curar\s+gente|study|studying|degree|universita|laurea|faculdade|studieren|etudier|etudiant)/);
   const telephonyMainPos = q.search(/(movil|celular|celu|telefono|telefonica|telefonia|esim|chip|sim\s*card|datos\s*moviles|roaming|internet\s*movil|internet\s*(?:en\s+el\s+)?(?:cel|celular|celu|telefono)|conectarme\s+(?:apenas|cuando)|linea\s*movil|conectividad|5g|4g|gigas|mobile\s*data|scheda\s*sim|cartao\s*sim|dados\s*moveis|sim\s*karte)/);
   const telephonyComboPos =
