@@ -1007,6 +1007,7 @@ export interface AIProviderConfig {
   taxonomyVersion?: string;
   taxonomyLabels?: string[];
   diagnosticContext?: "provider-assistant";
+  onDiagnostic?: (provider: string, result: string, status?: number) => void;
 }
 
 const WEBSITE_SCRAPE_CACHE = new Map<string, { snippet: string; timestamp: number }>();
@@ -1049,6 +1050,7 @@ export async function callUniversalSearchLLM(prompt: string, config?: AIProvider
   // Only fixed labels and HTTP status codes are logged; never prompts, keys or provider bodies.
   const diagnostic = (provider: string, result: string, status?: number) => {
     if (config?.diagnosticContext) console.warn("[provider-assistant-ai]", { provider, result, ...(status ? { status } : {}) });
+    config?.onDiagnostic?.(provider, result, status);
   };
 
   const validGeminiCustom = customKey && /^AIza[0-9A-Za-z_-]{20,}$/.test(customKey.trim()) ? customKey.trim() : undefined;
@@ -1131,7 +1133,9 @@ export async function callUniversalSearchLLM(prompt: string, config?: AIProvider
         });
         if (res.ok) {
           const json = await res.json();
-          const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+          const rawText = (json?.candidates?.[0]?.content?.parts || [])
+            .filter((part: any) => part?.thought !== true && typeof part?.text === "string")
+            .map((part: any) => part.text).join("") || "";
           const parsed = extractJsonObject(rawText);
           if (accepts(parsed)) return parsed;
           diagnostic("gemini", "invalid_response");
