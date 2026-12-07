@@ -232,6 +232,32 @@ function load(file) {
   assert.equal(await budgetFor({}, exhaustedDb).reserveAiBudget('test', 100, x => budgetReasons.push(x)), false);
   assert.deepEqual(budgetReasons, ['paid_disabled', 'request_exceeds_limit', 'storage_error', 'limit_exhausted']);
   console.log('PASS: budget failure diagnostics remain fail-closed');
+  // Provider MFA must limit repeated invalid codes before any MFA storage access.
+  for (const kind of ['register', 'verify']) {
+    const src = fs.readFileSync(path.join(root, `app/api/provider-portal/mfa/${kind}/route.ts`), 'utf8');
+    const code = ts.transpileModule(src, {compilerOptions: {module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022}}).outputText;
+    const mfa = {}, attemptsByKey = new Map();
+    const fakeSecurity = {
+      rejectLargeRequest: req => Number(req.headers.get('content-length')) > 4096 ? Response.json({}, {status: 413}) : null,
+      rateLimitShared: async (_req, key, max) => { const n = (attemptsByKey.get(key) || 0) + 1; attemptsByKey.set(key, n); return n > max ? Response.json({}, {status: 429}) : null; },
+      rateLimitSharedGlobal: async (key, max) => { const n = (attemptsByKey.get(key) || 0) + 1; attemptsByKey.set(key, n); return n > max ? Response.json({}, {status: 429}) : null; },
+    };
+    const imports = name => {
+      if (name === 'next/server') return { NextResponse: { json: (body, init) => Response.json(body, init) } };
+      if (name === '@/app/api/_lib/security') return fakeSecurity;
+      if (name === 'node:crypto') return require('node:crypto');
+      if (name === '@/app/api/_lib/providerMfa') return { verifyMfaSetupToken: token => token === 'valid-test' ? {email:'qa@example.test', tempSecret:'fixture'} : null, verifyMfaVerifyToken: token => token === 'valid-test' ? {email:'qa@example.test'} : null, verifyTOTP: () => false, getProviderMfaSecret: async () => 'fixture' };
+      if (name === '@/app/api/_lib/providerPortal') return {};
+      throw new Error('Unexpected import: ' + name);
+    };
+    new Function('exports', 'require', code)(mfa, imports);
+    const request = () => new Request('https://example.test/mfa', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({mfaToken:'valid-test', code:'123456'}) });
+    for (let n=0; n<6; n++) assert.equal((await mfa.POST(request())).status, 400);
+    assert.equal((await mfa.POST(request())).status, 429);
+    assert.ok([...attemptsByKey.keys()].some(key => key.includes('_token:')));
+    assert.ok([...attemptsByKey.keys()].every(key => !key.includes('valid-test')));
+  }
+  console.log('PASS: provider MFA throttles repeated invalid attempts');
   const promo = load('app/api/_lib/promoCodes');
   const valid = { id: 'test-promo', code: 'TEST', discountPercent: 100, customPrice: null, durationDays: 180, isActive: true, scope: 'all', expiresAt: null, maxUses: 1, usedCount: 0 };
   assert.equal(promo.promoCodeStatus(valid).valid, true);
