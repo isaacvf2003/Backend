@@ -194,10 +194,17 @@ function load(file) {
   const budgetSource = fs.readFileSync(path.join(root, 'app/lib/aiBudget.ts'), 'utf8').replace('import { prisma } from \"@/app/lib/prisma\";', '');
   const budgetCode = ts.transpileModule(budgetSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   const budgetFor = (env, fakePrisma) => { const out = {}; new Function('exports', 'process', 'prisma', budgetCode)(out, {env}, fakePrisma); return out; };
+  const qaEnv = { VERCEL_ENV: 'production', VERCEL_PROJECT_PRODUCTION_URL: 'backend-mu-snowy-24.vercel.app', FRONTEND_URL: 'https://travelgrin-frontend-virid.vercel.app' };
+  const qa = budgetFor(qaEnv, {});
+  assert.equal(qa.qaBudgetTopUp(qaEnv, new Date('2026-12-08T17:59:59Z')), 100000);
+  assert.equal(qa.qaBudgetTopUp(qaEnv, new Date('2026-12-08T18:00:00Z')), 0);
+  assert.equal(qa.qaBudgetTopUp({ ...qaEnv, VERCEL_PROJECT_PRODUCTION_URL: 'example.vercel.app' }, new Date('2026-12-07T18:00:00Z')), 0);
+  assert.equal(qa.qaBudgetTopUp({ ...qaEnv, FRONTEND_URL: 'https://www.travelgrin.com' }, new Date('2026-12-07T18:00:00Z')), 0);
+  assert.equal(qa.qaBudgetTopUp({ ...qaEnv, VERCEL_ENV: 'preview' }, new Date('2026-12-07T18:00:00Z')), 0);
   const budgetReasons = [];
   const failingDb = { $executeRaw: async () => { throw new Error('private db details'); } };
   assert.equal(await budgetFor({ AI_PAID_DISABLED: 'true' }, failingDb).reserveAiBudget('test', 100, x => budgetReasons.push(x)), false);
-  assert.equal(await budgetFor({ AI_DAILY_RESERVED_TOKEN_LIMIT: '0' }, failingDb).reserveAiBudget('test', 100, x => budgetReasons.push(x)), false);
+  assert.equal(await budgetFor({ ...qaEnv, AI_DAILY_RESERVED_TOKEN_LIMIT: '0' }, failingDb).reserveAiBudget('test', 100, x => budgetReasons.push(x)), false);
   assert.equal(await budgetFor({}, failingDb).reserveAiBudget('test', 100, x => budgetReasons.push(x)), false);
   const exhaustedDb = { $executeRaw: async () => 1, $transaction: async fn => fn({ $executeRaw: async () => 0 }) };
   assert.equal(await budgetFor({}, exhaustedDb).reserveAiBudget('test', 100, x => budgetReasons.push(x)), false);
