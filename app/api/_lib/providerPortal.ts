@@ -66,12 +66,17 @@ export function getFrontendBaseUrl() {
     .trim()
     .replace(/\/$/, "");
 
-  if (envUrl && !envUrl.includes("vercel.app")) {
-    return envUrl;
+  if (!envUrl) {
+    if (process.env.NODE_ENV === "production") throw new Error("FRONTEND_URL is required for provider portal links");
+    return "http://localhost:3000";
   }
 
-  // Official custom production domain is travelgrin.com
-  return "https://travelgrin.com";
+  const url = new URL(envUrl);
+  const local = process.env.NODE_ENV !== "production" && ["localhost", "127.0.0.1"].includes(url.hostname);
+  if ((url.protocol !== "https:" && !(local && url.protocol === "http:")) || url.username || url.password || url.search || url.hash || url.pathname !== "/") {
+    throw new Error("Invalid frontend origin for provider portal links");
+  }
+  return url.origin;
 }
 
 function hashMagicToken(token: string) {
