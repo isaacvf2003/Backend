@@ -29,7 +29,7 @@ export function qaBudgetTopUp(env: NodeJS.ProcessEnv, now: Date): number {
     const frontend = new URL(env.FRONTEND_URL || env.NEXT_PUBLIC_SITE_URL || "");
     if (frontend.origin !== "https://travelgrin-frontend-virid.vercel.app") return 0;
   } catch { return 0; }
-  return now.getTime() < Date.parse("2026-12-08T18:00:00Z") ? 100000 : 0;
+  return now.getTime() < Date.parse("2026-12-08T18:00:00Z") ? 1000000 : 0;
 }
 type BudgetFailure = "paid_disabled" | "request_exceeds_limit" | "limit_exhausted" | "storage_error";
 export async function reserveAiBudget(prompt: string, maxOutputTokens: number, onFailure?: (reason: BudgetFailure) => void): Promise<boolean> {
@@ -88,6 +88,6 @@ export async function budgetedAiFetch(url: string, init: RequestInit = {}): Prom
     body.max_tokens = maxOutputTokens;
   }
   const serialized = JSON.stringify(body);
-  if (!await reserveAiBudget(serialized, maxOutputTokens)) throw new Error("AI_BUDGET_EXHAUSTED");
+  if (!await reserveAiBudget(serialized, maxOutputTokens, reason => console.warn("[ai-budget]", { result: reason }))) throw new Error("AI_BUDGET_EXHAUSTED");
   return fetch(url, { ...init, body: serialized, signal: init.signal ?? AbortSignal.timeout(20000), redirect: "error" });
 }
