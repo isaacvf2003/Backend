@@ -128,6 +128,7 @@ Context: ${JSON.stringify(context)}`;
     const locked = await withConcurrencyLimit("provider-assistant-ai", 4, () => callUniversalSearchLLM(prompt, {
       provider: "auto",
       diagnosticContext: "provider-assistant",
+      budgetMode: "provider-assistant",
       timeoutMs: 12000,
       onDiagnostic: (_provider, reason, status) => {
         if (reason.startsWith("budget_")) budgetBlocked = true;
