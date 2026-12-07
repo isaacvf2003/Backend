@@ -85,12 +85,16 @@ export type DlocalGoRefundDetails = {
 
 export class DlocalGoApiError extends Error {
   readonly status: number;
+  readonly code: string | null;
+  readonly param: string | null;
   readonly isClientError: boolean;
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, code?: unknown, param?: unknown) {
     super(message);
     this.name = "DlocalGoApiError";
     this.status = status;
+    this.code = code !== undefined && code !== null && String(code).trim() ? String(code).trim().slice(0, 60) : null;
+    this.param = param !== undefined && param !== null && String(param).trim() ? String(param).trim().slice(0, 80) : null;
     this.isClientError = status >= 400 && status < 500;
   }
 }
@@ -419,8 +423,11 @@ async function requestDlocalGo(method: "GET" | "POST", path: string, body?: Reco
           return data;
         }
 
-        const errorMsg = String((data as any)?.error ?? (data as any)?.message ?? "Error operando con dLocal Go.");
-        lastError = new DlocalGoApiError(errorMsg, response.status);
+        const rawData = data && typeof data === "object" ? (data as Record<string, unknown>) : {};
+        const errorMsg = String(rawData.message ?? rawData.error ?? rawData.description ?? "Error operando con dLocal Go.").trim().slice(0, 220);
+        const errorCode = rawData.code ?? rawData.error_code ?? null;
+        const errorParam = rawData.param ?? rawData.field ?? null;
+        lastError = new DlocalGoApiError(errorMsg, response.status, errorCode, errorParam);
 
         const isAuthError =
           response.status === 401 ||

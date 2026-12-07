@@ -146,11 +146,23 @@ export async function POST(req: Request) {
   } catch (error) {
     if (pendingCheckout && error instanceof DlocalGoApiError && error.isClientError) {
       const failed = pendingCheckout;
+      const safeDetail = [
+        `HTTP ${error.status}`,
+        error.code ? `code ${error.code}` : "",
+        error.param ? `param ${error.param}` : "",
+        error.message ? error.message.slice(0, 180) : "",
+      ].filter(Boolean).join(" · ");
       await prisma.$transaction(async tx => {
         await updateTravelServicePaymentByReference(failed.externalReference, {
           status: "failed",
           returnStatus: "rejected",
-          raw: { providerHttpStatus: error.status, providerRejectedBeforeCreate: true },
+          raw: {
+            providerHttpStatus: error.status,
+            providerErrorCode: error.code,
+            providerErrorParam: error.param,
+            providerErrorMessage: error.message.slice(0, 220),
+            providerRejectedBeforeCreate: true,
+          },
         }, tx);
         if (failed.hasPromo) {
           await releasePromoReservation(tx, failed.serviceId, failed.externalReference);
@@ -172,8 +184,21 @@ export async function POST(req: Request) {
           });
         }
       }).catch(() => null);
-      console.error("[featured checkout] provider rejected payment creation", { status: error.status });
-      return NextResponse.json({ ok: false, error: "El proveedor de pagos rechazó la operación. Verificá los datos o intentá nuevamente." }, { status: 502 });
+      console.error("[featured checkout] provider rejected payment creation", {
+        status: error.status,
+        code: error.code,
+        param: error.param,
+        message: error.message.slice(0, 180),
+      });
+      return NextResponse.json(
+        {
+          ok: false,
+          providerStatus: error.status,
+          providerCode: error.code,
+          error: `dLocal Go rechazó la operación (${safeDetail}).`,
+        },
+        { status: 502 },
+      );
     }
     if (error instanceof Error && ["PROMO_NOT_AVAILABLE","CHECKOUT_CONFLICT"].includes(error.message)) return NextResponse.json({ ok: false, error: "El cupón o la solicitud cambió. Recarga antes de continuar." }, { status: 409 });
     console.error("[featured checkout] request failed", error instanceof DlocalGoApiError ? { status: error.status } : undefined);
