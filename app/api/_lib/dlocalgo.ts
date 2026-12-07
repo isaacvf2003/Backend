@@ -107,6 +107,33 @@ function cleanEnvValue(val: unknown): string {
     .trim();
 }
 
+export function normalizeHttpsUrl(rawValue: unknown, fallbackOrigin?: string): string | null {
+  const cleaned = cleanEnvValue(rawValue);
+  if (!cleaned) return null;
+  let candidate = cleaned;
+  if (candidate.startsWith("/") && fallbackOrigin) {
+    const cleanOrigin = cleanEnvValue(fallbackOrigin).replace(/\/$/, "");
+    if (cleanOrigin) {
+      const originWithProto = /^https?:\/\//i.test(cleanOrigin) ? cleanOrigin : `https://${cleanOrigin}`;
+      candidate = `${originWithProto}${candidate}`;
+    }
+  } else if (!/^https?:\/\//i.test(candidate) && /^[a-z0-9.-]+\.[a-z]{2,}(?:\/.*)?$/i.test(candidate)) {
+    candidate = `https://${candidate}`;
+  }
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== "https:" && !(process.env.NODE_ENV !== "production" && parsed.protocol === "http:" && ["localhost", "127.0.0.1"].includes(parsed.hostname))) {
+      return null;
+    }
+    if (!parsed.hostname || (!parsed.hostname.includes(".") && parsed.hostname !== "localhost")) {
+      return null;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
 function getApiBaseCandidates(): string[] {
   return ["https://api-sbx.dlocalgo.com"];
 }
@@ -189,12 +216,19 @@ function getAuthHeaderCandidates(): Array<Record<string, string>> {
   return headerObjects;
 }
 
-function getDefaultNotificationUrl() {
-  const configured = String(process.env.DLOCALGO_NOTIFICATION_URL ?? "").trim();
-  const token = process.env.DLOCALGO_WEBHOOK_TOKEN?.trim();
-  if (!token) return configured || undefined;
-  if (!configured) throw new Error("DLOCALGO_NOTIFICATION_URL is required with webhook authentication.");
-  const url = new URL(configured);
+export function getDefaultNotificationUrl(env: NodeJS.ProcessEnv = process.env) {
+  const rawConfigured = cleanEnvValue(env.DLOCALGO_NOTIFICATION_URL);
+  const fallbackHost = cleanEnvValue(env.VERCEL_PROJECT_PRODUCTION_URL || env.VERCEL_URL || env.BACKEND_API_URL || env.BACKEND_URL);
+  const normalized = normalizeHttpsUrl(rawConfigured, fallbackHost);
+  const token = cleanEnvValue(env.DLOCALGO_WEBHOOK_TOKEN);
+  if (!token) {
+    if (rawConfigured && !normalized) {
+      console.warn("[dlocalgo] Ignoring invalid DLOCALGO_NOTIFICATION_URL");
+    }
+    return normalized || undefined;
+  }
+  if (!normalized) throw new Error("DLOCALGO_NOTIFICATION_URL must be a valid HTTPS URL when webhook token is configured.");
+  const url = new URL(normalized);
   if (url.protocol !== "https:") throw new Error("Payment notification URL must use HTTPS.");
   url.searchParams.set("token", token);
   return url.toString();
@@ -426,7 +460,10 @@ async function requestDlocalGo(method: "GET" | "POST", path: string, body?: Reco
         const rawData = data && typeof data === "object" ? (data as Record<string, unknown>) : {};
         const errorMsg = String(rawData.message ?? rawData.error ?? rawData.description ?? "Error operando con dLocal Go.").trim().slice(0, 220);
         const errorCode = rawData.code ?? rawData.error_code ?? null;
-        const errorParam = rawData.param ?? rawData.field ?? null;
+        const firstNestedError = Array.isArray(rawData.errors) && rawData.errors[0] && typeof rawData.errors[0] === "object"
+          ? (rawData.errors[0] as Record<string, unknown>)
+          : null;
+        const errorParam = rawData.param ?? rawData.field ?? rawData.property ?? firstNestedError?.field ?? firstNestedError?.param ?? firstNestedError?.property ?? null;
         lastError = new DlocalGoApiError(errorMsg, response.status, errorCode, errorParam);
 
         const isAuthError =
@@ -473,10 +510,12 @@ function buildPaymentPayload(input: {
   const countryCode = resolvedCountry?.countryCode || "AR";
   const currency = String(input.currency || "USD").trim().toUpperCase();
 
-  const fallbackBase = cleanEnvValue(process.env.FRONTEND_URL || process.env.NEXT_PUBLIC_SITE_URL);
-  if ((!input.successUrl || !input.cancelUrl) && !fallbackBase) throw new Error("Missing staging frontend URL");
-  const successUrl = input.successUrl || `${fallbackBase}/featured-payment-return?status=success`;
-  const backUrl = input.cancelUrl || `${fallbackBase}/featured-payment-return?status=cancel`;
+  const fallbackBase = normalizeHttpsUrl(process.env.FRONTEND_URL || process.env.NEXT_PUBLIC_SITE_URL || process.env.NEXT_PUBLIC_APP_URL)?.replace(/\/$/, "") || "";
+  const normalizedSuccessUrl = normalizeHttpsUrl(input.successUrl);
+  const normalizedCancelUrl = normalizeHttpsUrl(input.cancelUrl);
+  if ((!normalizedSuccessUrl || !normalizedCancelUrl) && !fallbackBase) throw new Error("Missing staging frontend URL");
+  const successUrl = normalizedSuccessUrl || `${fallbackBase}/featured-payment-return?status=success`;
+  const backUrl = normalizedCancelUrl || `${fallbackBase}/featured-payment-return?status=cancel`;
 
   const language = String(input.locale ?? "").trim().toLowerCase();
   const normalizedLanguage = language === "pt" ? "pt" : language === "it" ? "it" : language === "en" ? "en" : "es";
@@ -603,7 +642,7 @@ export async function createDlocalGoRefund(input: {
 
   const payload: Record<string, unknown> = {
     payment_id: paymentId,
-    notification_url: String(input.notificationUrl ?? "").trim() || getDefaultNotificationUrl(),
+    notification_url: normalizeHttpsUrl(input.notificationUrl) || getDefaultNotificationUrl(),
   };
 
   if (Number.isFinite(Number(input.amount))) {

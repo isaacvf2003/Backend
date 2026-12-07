@@ -17,6 +17,31 @@ function parseJsonObject(value: unknown): Record<string, unknown> {
     return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
   } catch { return {}; }
 }
+function normalizeOriginUrl(raw: unknown): string {
+  const cleaned = String(raw ?? "")
+    .trim()
+    .replace(/^["']|["']$/g, "")
+    .replace(/[\r\n\t]/g, "")
+    .trim()
+    .replace(/\/$/, "");
+  if (!cleaned) return "";
+  const withProto = /^https?:\/\//i.test(cleaned)
+    ? cleaned
+    : /^[a-z0-9.-]+\.[a-z]{2,}(?:\/.*)?$/i.test(cleaned)
+      ? `https://${cleaned}`
+      : "";
+  if (!withProto) return "";
+  try {
+    const parsed = new URL(withProto);
+    if (parsed.protocol !== "https:" && !(process.env.NODE_ENV !== "production" && parsed.protocol === "http:" && ["localhost", "127.0.0.1"].includes(parsed.hostname))) {
+      return "";
+    }
+    return parsed.origin.replace(/\/$/, "");
+  } catch {
+    return "";
+  }
+}
+
 function resolveTrustedFrontendBase(req: Request) {
   const configured = [
     process.env.FRONTEND_URL,
@@ -25,16 +50,11 @@ function resolveTrustedFrontendBase(req: Request) {
     process.env.APP_URL,
     ...String(process.env.API_CORS_ORIGINS ?? "").split(","),
   ]
-    .map((value) => String(value ?? "").trim().replace(/\/$/, ""))
+    .map((value) => normalizeOriginUrl(value))
     .filter(Boolean);
-  const rawOrigin = String(req.headers.get("origin") ?? "").trim().replace(/\/$/, "");
-  if (rawOrigin) {
-    try {
-      const origin = new URL(rawOrigin).origin.replace(/\/$/, "");
-      if (configured.includes(origin)) return origin;
-    } catch {}
-  }
-  return String(process.env.FRONTEND_URL || process.env.NEXT_PUBLIC_SITE_URL || "https://www.travelgrin.com").replace(/\/$/, "");
+  const requestOrigin = normalizeOriginUrl(req.headers.get("origin"));
+  if (requestOrigin && configured.includes(requestOrigin)) return requestOrigin;
+  return configured[0] || "https://www.travelgrin.com";
 }
 
 const denied = () => NextResponse.json({ ok: false, error: "Solicitud no autorizada." }, { status: 403 });

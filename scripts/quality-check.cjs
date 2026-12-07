@@ -428,6 +428,11 @@ function load(file) {
   assert.equal(err503.isClientError, false);
   assert.equal(dlocal.normalizeSubscriptionCountryCode('Argentina'), 'AR');
   assert.equal(dlocal.normalizeSubscriptionCountryCode('Todos los países'), undefined);
+  assert.equal(dlocal.normalizeHttpsUrl('travelgrin-frontend-virid.vercel.app/featured-payment-return'), 'https://travelgrin-frontend-virid.vercel.app/featured-payment-return');
+  assert.equal(dlocal.normalizeHttpsUrl('"/api/dlocalgo/webhook"', 'backend-iota-five-37.vercel.app'), 'https://backend-iota-five-37.vercel.app/api/dlocalgo/webhook');
+  assert.equal(dlocal.normalizeHttpsUrl('not a url'), null);
+  assert.equal(dlocal.getDefaultNotificationUrl({ DLOCALGO_NOTIFICATION_URL: 'pendiente' }), undefined);
+  assert.equal(dlocal.getDefaultNotificationUrl({ DLOCALGO_NOTIFICATION_URL: '/api/dlocalgo/webhook', VERCEL_PROJECT_PRODUCTION_URL: 'backend-iota-five-37.vercel.app' }), 'https://backend-iota-five-37.vercel.app/api/dlocalgo/webhook');
 
   const checkoutAccess = load('app/api/_lib/checkoutAccess');
   const allowedHosts = checkoutAccess.getAllowedTurnstileHostnames({
