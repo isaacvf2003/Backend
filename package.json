@@ -11,7 +11,10 @@
     "prisma:migrate": "prisma migrate deploy --schema=prisma/schema.prisma",
     "prisma:migrate:dev": "prisma migrate dev --schema=prisma/schema.prisma",
     "db:seed": "node prisma/seed.js",
-    "vercel-build": "prisma generate --schema=prisma/schema.prisma && next build"
+    "vercel-build": "prisma generate --schema=prisma/schema.prisma && prisma migrate deploy --schema=prisma/schema.prisma && next build",
+    "typecheck": "tsc --noEmit",
+    "test:quality": "node scripts/quality-check.cjs",
+    "migrate:base64": "node scripts/migrate-base64-to-cloudinary.cjs"
   },
   "dependencies": {
     "@prisma/client": "^6.13.0",
@@ -20,13 +23,12 @@
     "jose": "^5.9.6",
     "jsonwebtoken": "^9.0.2",
     "lucide-react": "^0.536.0",
-    "next": "15.4.8",
-    "nodemailer": "^6.10.1",
-    "openai": "^5.16.0",
-    "react": "19.1.2",
-    "react-dom": "19.1.2",
+    "next": "15.5.29",
+    "nodemailer": "10.6.1",
+    "react": "19.1.6",
+    "react-dom": "19.1.6",
     "react-hot-toast": "^2.6.0",
-    "zod": "^3.25.0"
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3",
@@ -38,9 +40,22 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "15.4.5",
+    "eslint-config-next": "15.5.29",
     "prisma": "^6.13.0",
     "tailwindcss": "^4",
     "typescript": "^5"
+  },
+  "overrides": {
+    "postcss": "^8.5.23",
+    "@prisma/config": {
+      "deepmerge-ts": "8.0.2",
+      "effect": "3.22.5"
+    },
+    "@typescript-eslint/typescript-estree": {
+      "minimatch": "11.0.9"
+    }
+  },
+  "engines": {
+    "node": "24.x"
   }
 }

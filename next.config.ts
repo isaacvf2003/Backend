@@ -4,13 +4,12 @@ const securityHeaders = [
   {
     key: "Content-Security-Policy",
     value: [
-      "default-src 'self';",
-      "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://challenges.cloudflare.com;",
-      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com;",
-      "img-src 'self' data: blob: i.ibb.co res.cloudinary.com api.qrserver.com flagcdn.com https://flagcdn.com;",
-      "font-src 'self' https://fonts.gstatic.com;",
-      "frame-src 'self' https://challenges.cloudflare.com;",
-      "connect-src 'self' ws: wss: https://www.apicountries.com;",
+      "default-src 'none';",
+      "object-src 'none'; base-uri 'self'; frame-ancestors 'none';",
+      "script-src 'self';",
+      "style-src 'self';",
+      "img-src 'self' data: blob: https:;",
+      "connect-src 'self';",
       "upgrade-insecure-requests;"
     ].join(" ")
   },
@@ -38,15 +37,16 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   typescript: {
-    ignoreBuildErrors: true,
+    ignoreBuildErrors: false,
   },
   eslint: {
     ignoreDuringBuilds: true,
   },
   images: {
+    unoptimized: true,
     remotePatterns: [
-      { protocol: "https", hostname: "i.ibb.co" },
-      { protocol: "https", hostname: "flagcdn.com" },
+      { protocol: "https", hostname: "**" },
+      { protocol: "http", hostname: "**" },
     ],
   },
   async headers() {

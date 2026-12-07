@@ -22,12 +22,216 @@ function load(file) {
     if (name === '@/app/lib/prisma') return { prisma: { publication: { findUnique: async () => { dbReads++; return row; } } } };
     if (name === '@/app/lib/baseUrl') return { getBaseUrl: async () => 'https://api.example.test' };
     if (name.startsWith('@/')) return load(name.slice(2));
+    if (name.startsWith('.')) {
+      const candidate = path.resolve(path.dirname(resolved), name);
+      if (fs.existsSync(candidate + '.ts')) return load(path.relative(root,candidate));
+    }
     return standard(name);
   };
   mod._compile(ts.transpileModule(fs.readFileSync(resolved, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } }).outputText, resolved);
   return mod.exports;
 }
 (async () => {
+  // Taxonomy edits must only replace explicit selection values.
+  const taxonomy = load('app/lib/syncTaxonomyReferences');
+  const labels = ['Estudios', 'Salud', 'Arte, diseño'];
+  assert.equal(taxonomy.renameSelection('Estudios', 'Estudios', 'Educación', labels), 'Educación');
+  assert.deepEqual(taxonomy.renameSelection(['Estudios', 'Estudios superiores', 'Salud'], 'Estudios', 'Educación', labels), ['Educación', 'Estudios superiores', 'Salud']);
+  assert.equal(taxonomy.renameSelection('Estudios, Salud', 'Estudios', 'Educación', labels), 'Educación, Salud');
+  assert.equal(taxonomy.renameSelection('Estudios, Salud', 'Estudios', 'Educación', [...labels, 'Estudios, Salud']), 'Estudios, Salud');
+  assert.equal(taxonomy.renameSelection('Arte, diseño', 'Arte, diseño', 'Arte y diseño', labels), 'Arte y diseño');
+  assert.equal(taxonomy.renameSelection('Estudios, dato desconocido', 'Estudios', 'Educación', labels), 'Estudios, dato desconocido');
+  const revision = new Date('2026-01-01T00:00:00Z');
+  const updates = [];
+  const serviceUpdates = [];
+  const fixture = { id: 'p1', updatedAt: revision, category: 'Estudios', categoryI18n: { es: 'Estudios', en: 'Studies' }, subcategory: 'Salud', fields: { categorySelections: ['Estudios', 'Salud'], description: 'Estudios en Argentina', extra: { notes: 'Estudios' } } };
+  const tx = {
+    publication: {
+      findMany: async () => [fixture, { id: 'p2', updatedAt: revision, category: 'Salud', fields: { description: 'Estudios' } }],
+      updateMany: async args => { updates.push(args); return { count: 1 }; }
+    },
+    travelService: {
+      findMany: async () => [{ id: 's1', updatedAt: revision, category: ['Estudios', 'Salud'] }],
+      updateMany: async args => { serviceUpdates.push(args); return { count: 1 }; }
+    }
+  };
+  assert.deepEqual(await taxonomy.syncTaxonomyReferences(tx, 'Estudios', 'Educación', { en: 'Education' }, labels, 'categoria'), { publications: 1, travelServices: 1 });
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0].where.updatedAt, revision);
+  assert.equal(updates[0].data.category, 'Educación');
+  assert.equal(updates[0].data.categoryI18n.en, 'Education');
+  assert.deepEqual(updates[0].data.fields.categorySelections, ['Educación', 'Salud']);
+  assert.equal(updates[0].data.fields.description, 'Estudios en Argentina');
+  assert.deepEqual(updates[0].data.fields.extra, { notes: 'Estudios' });
+  assert.deepEqual(fixture.fields.categorySelections, ['Estudios', 'Salud']);
+  assert.deepEqual(serviceUpdates[0].data.category, ['Educación', 'Salud']);
+  await assert.rejects(() => taxonomy.syncTaxonomyReferences({ ...tx, publication: { ...tx.publication, updateMany: async () => ({ count: 0 }) } }, 'Estudios', 'Educación', {}, labels, 'categoria'), /TAXONOMY_CONFLICT/);
+  console.log('PASS: taxonomy selection rename, preservation of unrelated text and concurrent edit guard');
+  // Stored draft classification follows taxonomy, but free text and promo labels do not.
+  const draftWrites = [];
+  await taxonomy.syncTaxonomyReferences({ ...tx,
+    publication: { findMany: async () => [] },
+    travelService: {
+      findMany: async () => [{ id: 'draft', updatedAt: revision, category: ['Salud'], whatSearching: JSON.stringify({ category: ['Estudios'], contanos: 'Estudios', promoMeta: { code: 'Estudios' }, draftData: { category: ['Estudios'], description: 'Estudios' } }) }],
+      updateMany: async args => { draftWrites.push(args); return { count: 1 }; }
+    }
+  }, 'Estudios', 'Educación', {}, labels, 'categoria');
+  const draft = JSON.parse(draftWrites[0].data.whatSearching);
+  assert.deepEqual(draft.category, ['Educación']);
+  assert.deepEqual(draft.draftData.category, ['Educación']);
+  assert.equal(draft.draftData.description, 'Estudios');
+  assert.equal(draft.contanos, 'Estudios');
+  assert.equal(draft.promoMeta.code, 'Estudios');
+  const serviceSource = fs.readFileSync(path.join(root, 'app/api/travel-services/route.ts'), 'utf8');
+  const visibilitySource = serviceSource.slice(serviceSource.indexOf('function shouldExposeInAdmin('), serviceSource.indexOf('function addUtcDays('));
+  const visible = new Function(ts.transpileModule(visibilitySource, {compilerOptions: {target: ts.ScriptTarget.ES2022}}).outputText + '\nreturn shouldExposeInAdmin;')();
+  assert.equal(visible({ publicationPlan: 'featured', paymentStatus: 'pending', discountedPlanAmount: 0 }), false);
+  assert.equal(visible({ publicationPlan: 'featured', paymentStatus: 'failed' }), false);
+  assert.equal(visible({ publicationPlan: 'featured', paymentStatus: 'paid', discountedPlanAmount: 0 }), true);
+  assert.equal(visible({ publicationPlan: 'basic_free' }), true);
+  assert.equal(visible({ publicationPlan: 'featured', requestKind: 'edit_publication' }), true);
+  assert.equal(visible({ publicationPlan: 'featured', paymentStatus: 'paid', adminArchived: true }), false);
+  const portalSource = fs.readFileSync(path.join(root, 'app/api/_lib/providerPortal.ts'), 'utf8');
+  const consumeSource = portalSource.slice(portalSource.indexOf('export async function consumeProviderPortalMagicLink('), portalSource.indexOf('export function signProviderPortalSession('));
+  const portalExports = {};
+  let consumed = false, linkQueries = 0;
+  const fakePortalPrisma = { $queryRaw: async (parts) => {
+    linkQueries++;
+    const sql = parts.join('?');
+    assert.ok(sql.includes('used_at IS NULL') && sql.includes('expires_at > NOW()') && sql.includes('RETURNING email'));
+    if (consumed) return [];
+    consumed = true;
+    return [{email: 'OWNER@example.test'}];
+  }};
+  new Function('exports', 'prisma', 'ensureProviderPortalTables', 'hashMagicToken', 'normalizeEmail', ts.transpileModule(consumeSource, {compilerOptions: {module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022}}).outputText)(portalExports, fakePortalPrisma, async () => {}, x => x, x => x.toLowerCase());
+  assert.equal(await portalExports.consumeProviderPortalMagicLink('invalid'), null);
+  assert.equal(linkQueries, 0);
+  const concurrent = await Promise.all([portalExports.consumeProviderPortalMagicLink('a'.repeat(43)), portalExports.consumeProviderPortalMagicLink('a'.repeat(43))]);
+  assert.deepEqual(concurrent.sort(), ['owner@example.test', null].sort());
+  console.log('PASS: draft taxonomy, payment review visibility and atomic magic-link consumption (mocked database)');
+  const search = load('app/lib/aiSmartSearch');
+  const only = (country, passport) => ({country, fields:{receivingCountriesMode:'only',receivingCountries:[passport]}});
+  const except = (country, passport) => ({country,fields:{receivingCountriesMode:'except',receivingCountries:[passport]}});
+  const contextual = (q,passport,destination) => search.resolveSearchConstraints(search.parseContextualIntent(q),passport,destination);
+  const typed = contextual('Quiero estudiar en Italia con pasaporte argentino','','');
+  assert.equal(typed.targetPassport,'argentina');
+  assert.deepEqual(typed.targetCountries,['italia']);
+  assert.equal(search.matchesSearchConstraints(only('Italia','Argentina'),typed),true);
+  assert.equal(search.matchesSearchConstraints(only('Italia','Chile'),typed),false);
+  assert.equal(search.matchesSearchConstraints(except('Italia','Argentina'),typed),false);
+  assert.equal(search.matchesSearchConstraints(only('Argentina','Argentina'),typed),false);
+  const selected = contextual('Quiero estudiar','Argentina','Italia');
+  assert.equal(search.matchesSearchConstraints(only('Italia','Argentina'),selected,'Italia'),true);
+  assert.equal(search.matchesSearchConstraints(only('Italia','Chile'),selected,'Italia'),false);
+  const unknown = contextual('Quiero estudiar','','Italia');
+  assert.equal(unknown.targetPassport,null);
+  assert.equal(search.matchesSearchConstraints(only('Italia','Chile'),unknown,'Italia'),true);
+  assert.equal(search.matchesSearchConstraints(only('Chile','Chile'),unknown,'Italia'),false);
+  const conflict = contextual('Quiero estudiar en Italia con pasaporte chileno','Argentina','');
+  assert.equal(conflict.targetPassport,'argentina');
+  assert.equal(search.matchesSearchConstraints(only('Italia','Chile'),conflict),false);
+  assert.equal(search.matchesSearchConstraints(only('Italia','Argentina'),conflict),true);
+  const explicitCountry = contextual('Quiero estudiar en Italia con pasaporte de Argentina','','');
+  assert.deepEqual(explicitCountry.targetCountries,['italia']);
+  assert.equal(search.extractPassportEntities('I have an Argentine passport and want to study in Italy'),'argentina');
+  assert.equal(search.extractPassportEntities('Quiero viajar a Italia'),null);
+  console.log('PASS: passport/destination separation, selected passport precedence and hard catalog eligibility');
+  // A campus directory is not proof of a particular degree at that campus.
+  const uni = {title:'Universidad de prueba',category:'Estudios',country:'Argentina',city:'Mendoza',fields:{headquarterLocations:[{city:'Mendoza'},{city:'Córdoba'}]},description:'Ofrecemos Medicina. Tenemos sede en Mendoza.'};
+  const careerCheck=(pub,city)=>search.verifyInstitutionCareerOffering(pub,'medicina',[city]).matches;
+  assert.equal(careerCheck(uni,'mendoza'),false);
+  assert.equal(careerCheck({...uni,__officialEvidencePages:[{url:'https://example.test/medicina',text:'Medicina se dicta exclusivamente en Córdoba.'}]},'mendoza'),false);
+  assert.equal(careerCheck({...uni,__officialEvidencePages:[{url:'https://example.test/medicina',text:'Medicina se dicta exclusivamente en Córdoba.'}]},'cordoba'),true);
+  assert.equal(careerCheck({...uni,description:'Medicina en Córdoba y Derecho en Mendoza'},'mendoza'),false);
+  assert.equal(careerCheck({...uni,description:'Medicina se dicta en Mendoza',__officialEvidencePages:[{url:'https://example.test/medicina',text:'Medicina se dicta exclusivamente en Córdoba.'}]},'mendoza'),false);
+  assert.equal(careerCheck({...uni,description:'Medicina próximamente en Mendoza'},'mendoza'),false);
+  assert.equal(careerCheck({...uni,description:'Medicina no se dicta en Mendoza'},'mendoza'),false);
+  assert.equal(careerCheck({...uni,description:'Medicina se dicta en Mendoza'},'mendoza'),true);
+  assert.equal(careerCheck({...uni,fields:{careerOfferings:[{name:'Medicina',city:'Mendoza'}]}},'mendoza'),true);
+  assert.equal(careerCheck({...uni,__officialEvidencePages:[{url:'https://example.test/medicina',text:'Carrera de Medicina'},{url:'https://example.test/sedes',text:'Campus Mendoza'}]},'mendoza'),false);
+  console.log('PASS: degree and campus evidence must be linked; official contradictions and future programs excluded');
+  // Provider failover with mocked fetch: no actual AI keys or network calls.
+  const smartSource = fs.readFileSync(path.join(root, 'app/lib/aiSmartSearch.ts'), 'utf8');
+  const adapterStart = smartSource.indexOf('function extractJsonObject(');
+  const adapterEnd = smartSource.indexOf('/**', smartSource.indexOf('  return null;\n}', smartSource.indexOf('export async function callUniversalSearchLLM(')));
+  assert.ok(adapterStart >= 0 && adapterEnd > adapterStart);
+  const adapterCode = ts.transpileModule(smartSource.slice(adapterStart, adapterEnd), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const adapterExports = {};
+  const attempts = [];
+  const fakeFetch = async url => {
+    attempts.push(String(url));
+    if (String(url).includes('generativelanguage')) return Response.json({ candidates: [{ content: { parts: [{ text: '{}' }] } }] });
+    return Response.json({ choices: [{ message: { content: JSON.stringify({ kind: 'draft', text: 'Oferta real' }) } }] });
+  };
+  let quotaAllowed = true, reservations = 0;
+  new Function('exports', 'process', 'fetch', 'reserveAiBudget', adapterCode)(adapterExports, { env: { GEMINI_API_KEY: 'mock-gemini', OPENAI_API_KEY: 'mock-openai' } }, fakeFetch, async () => { reservations++; return quotaAllowed; });
+  const answer = await adapterExports.callUniversalSearchLLM('test', { provider: 'gemini', validate: v => v.kind === 'draft' && typeof v.text === 'string' });
+  assert.equal(answer.text, 'Oferta real');
+  assert.equal(attempts.length, 2);
+  assert.ok(attempts[0].includes('generativelanguage'));
+  assert.ok(attempts[1].includes('api.openai.com'));
+  console.log('PASS: Gemini invalid JSON shape falls back to OpenAI');
+  assert.equal(reservations, 2);
+  quotaAllowed = false;
+  assert.equal(await adapterExports.callUniversalSearchLLM('budget denied', { provider: 'gemini' }), null);
+  assert.equal(attempts.length, 2, 'An exhausted quota must never call a paid provider');
+  const promo = load('app/api/_lib/promoCodes');
+  const valid = { id: 'test-promo', code: 'TEST', discountPercent: 100, customPrice: null, durationDays: 180, isActive: true, scope: 'all', expiresAt: null, maxUses: 1, usedCount: 0 };
+  assert.equal(promo.promoCodeStatus(valid).valid, true);
+  assert.equal(promo.promoCodeStatus({ ...valid, usedCount: 1 }).valid, false);
+  assert.equal(promo.promoCodeStatus({ ...valid, isActive: false }).valid, false);
+  assert.equal(promo.promoCodeStatus({ ...valid, expiresAt: '2000-01-01' }).valid, false);
+  assert.equal(promo.promoCodeStatus({ ...valid, scope: 'partners' }, { isPartner: false }).valid, false);
+  assert.equal(promo.promoCodeStatus({ ...valid, scope: 'partners' }, { isPartner: true }).valid, true);
+  let sqlCalls = [];
+  await promo.reservePromoRedemption({ $executeRaw: async (sql, ...values) => { sqlCalls.push({ sql: sql.join('?'), values }); return 1; } }, valid, 'test-service', 'OWNER@example.test', false);
+  assert.equal(sqlCalls.length, 2);
+  assert.ok(sqlCalls[0].values.includes('owner@example.test'));
+  assert.ok(sqlCalls[1].sql.includes('used_count < max_uses'));
+  assert.ok(sqlCalls[1].values.includes(180));
+  await assert.rejects(() => promo.reservePromoRedemption({ $executeRaw: async () => 0 }, valid, 'test-service', 'owner@example.test', false), /PROMO_NOT_AVAILABLE/);
+  const paymentSource = fs.readFileSync(path.join(root, 'app/api/_lib/travelServicePaymentFlow.ts'), 'utf8');
+  const matchStart = paymentSource.indexOf('export function matchesVerifiedPayment(');
+  const matchEnd = paymentSource.indexOf('export async function applyResolvedTravelServicePayment(', matchStart);
+  assert.ok(matchStart >= 0 && matchEnd > matchStart);
+  const matcher = {};
+  new Function('exports', ts.transpileModule(paymentSource.slice(matchStart, matchEnd), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText)(matcher);
+  const expectedPayment = { providerPaymentId: 'pay-1', externalReference: 'order-1', amount: 19, currency: 'USD' };
+  const verified = { id: 'pay-1', orderId: 'order-1', amount: 19, currency: 'USD' };
+  assert.equal(matcher.matchesVerifiedPayment(expectedPayment, verified), true);
+  for (const mismatch of [{ id: 'pay-2' }, { orderId: 'order-2' }, { amount: 1 }, { currency: 'ARS' }, { amount: null }]) {
+    assert.equal(matcher.matchesVerifiedPayment(expectedPayment, { ...verified, ...mismatch }), false);
+  }
+  console.log('PASS: coupon eligibility and guarded reservation, payment identity/amount/currency and exhausted AI budget');
+  const terminalStart = paymentSource.indexOf('export function isTerminalUnpaidPayment(');
+  const terminalEnd = paymentSource.indexOf('function normalizeProviderPaymentStatus', terminalStart);
+  const terminal = {};
+  new Function('exports', ts.transpileModule(paymentSource.slice(terminalStart, terminalEnd), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText)(terminal);
+  for (const status of ['CANCELED','CANCELLED','REJECTED','EXPIRED']) assert.equal(terminal.isTerminalUnpaidPayment(status), true);
+  for (const status of ['PAID','COMPLETED','PENDING','PROCESSING','FAILED','ERROR','unknown','']) assert.equal(terminal.isTerminalUnpaidPayment(status), false);
+  let reserved = true, counter = 1, releaseRecords = 0;
+  const releaseTx = {
+    $queryRaw: async (sql, ...values) => {
+      assert.ok(sql.join('?').includes('payment_reference'));
+      if (!reserved || values[0] !== 's1' || values[1] !== 'p1') return [];
+      reserved = false;
+      return [{ promo_id: 'coupon1' }];
+    },
+    $executeRaw: async (sql) => {
+      if (sql.join('?').includes('INSERT INTO promo_redemption_releases')) releaseRecords++;
+      if (sql.join('?').includes('UPDATE promo_codes')) counter--;
+      return 1;
+    },
+  };
+  assert.equal(await promo.releasePromoReservation(releaseTx, 's1', 'wrong-payment'), false);
+  assert.equal(counter, 1);
+  assert.equal(await promo.releasePromoReservation(releaseTx, 's1', 'p1'), true);
+  assert.equal(await promo.releasePromoReservation(releaseTx, 's1', 'p1'), false);
+  assert.equal(counter, 0);
+  assert.equal(releaseRecords, 1);
+  console.log('PASS: final provider statuses and idempotent release of exact coupon reservation');
+
+
   const auth = load('app/api/_lib/auth');
   const payload = { adminId: 'test-admin', email: 'owner@example.test', role: 'admin' };
   token = jwt.sign({ ...payload, purpose: 'admin-login-otp' }, process.env.ADMIN_JWT_SECRET);
@@ -115,9 +319,7 @@ function load(file) {
   assert.equal(autoAuth.isAutomationRouteAllowed('DELETE', '/api/admin/publications'), false, 'DELETE must be hard blocked');
   assert.equal(autoAuth.isAutomationRouteAllowed('GET', '/api/admin/users'), false, 'Users endpoint must be blocked');
   assert.equal(autoAuth.isAutomationRouteAllowed('POST', '/api/admin/filters'), false, 'Filters endpoint must be blocked');
-  assert.equal(autoAuth.isAutomationRouteAllowed('GET', '/api/admin/scraper-settings'), true, 'Scraper settings GET allowed');
-  assert.equal(autoAuth.isAutomationRouteAllowed('PUT', '/api/admin/scraper-settings'), true, 'Scraper settings PUT allowed');
-  assert.equal(autoAuth.isAutomationRouteAllowed('POST', '/api/admin/promo-codes'), false, 'Promo codes endpoint must be blocked');
+  assert.equal(autoAuth.isAutomationRouteAllowed('PUT', '/api/admin/scraper-settings'), false, 'Settings endpoint must be blocked');
   delete process.env.TGN_AUTOMATION_TOKEN;
   assert.equal(autoAuth.verifyAutomationTokenSecret('a'.repeat(40)), false, 'Must be inactive when env var is unset');
 

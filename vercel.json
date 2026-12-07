@@ -2,15 +2,5 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
   "installCommand": "npm install",
-  "buildCommand": "npm run vercel-build",
-  "crons": [
-    {
-      "path": "/api/cron/travel-service-reminders",
-      "schedule": "0 13 * * *"
-    },
-    {
-      "path": "/api/cron/travel-service-match-alerts",
-      "schedule": "0 19 * * *"
-    }
-  ]
+  "buildCommand": "npm run vercel-build"
 }
