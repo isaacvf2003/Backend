@@ -21,13 +21,14 @@ function configuredLimit(name: string, fallback: number) {
   const number = Number(raw);
   return Number.isSafeInteger(number) && number >= 0 ? number : 0;
 }
-export async function reserveAiBudget(prompt: string, maxOutputTokens: number): Promise<boolean> {
-  if (process.env.AI_PAID_DISABLED === "true") return false;
+type BudgetFailure = "paid_disabled" | "request_exceeds_limit" | "limit_exhausted" | "storage_error";
+export async function reserveAiBudget(prompt: string, maxOutputTokens: number, onFailure?: (reason: BudgetFailure) => void): Promise<boolean> {
+  if (process.env.AI_PAID_DISABLED === "true") { onFailure?.("paid_disabled"); return false; }
   // UTF-8 bytes are a conservative input proxy, not a provider billing measurement.
   const cost = Buffer.byteLength(prompt, "utf8") + maxOutputTokens + 1024;
   const daily = configuredLimit("AI_DAILY_RESERVED_TOKEN_LIMIT", 1000000);
   const monthly = configuredLimit("AI_MONTHLY_RESERVED_TOKEN_LIMIT", 15000000);
-  if (cost > daily || cost > monthly) return false;
+  if (cost > daily || cost > monthly) { onFailure?.("request_exceeds_limit"); return false; }
   try {
     await ensureBudgetTable();
     const now = new Date();
@@ -50,7 +51,8 @@ export async function reserveAiBudget(prompt: string, maxOutputTokens: number): 
       }
     });
     return true;
-  } catch {
+  } catch (error) {
+    onFailure?.(error instanceof Error && error.message === "AI_BUDGET_EXHAUSTED" ? "limit_exhausted" : "storage_error");
     // No paid provider calls when the shared budget is unavailable.
     return false;
   }

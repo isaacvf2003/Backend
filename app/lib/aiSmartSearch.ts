@@ -1112,7 +1112,7 @@ export async function callUniversalSearchLLM(prompt: string, config?: AIProvider
       ? [customModel]
       : [process.env.GEMINI_SEARCH_MODEL || "gemini-2.5-flash"];
     for (const model of geminiModels) {
-      if (!await reserveAiBudget(prompt, maxOutputTokens)) { diagnostic("gemini", "budget_unavailable"); return null; }
+      if (!await reserveAiBudget(prompt, maxOutputTokens, reason => diagnostic("gemini", `budget_${reason}`))) return null;
     const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {
@@ -1146,7 +1146,7 @@ export async function callUniversalSearchLLM(prompt: string, config?: AIProvider
 
   // 3. OpenAI Provider
   if ((providerPref === "auto" || providerPref === "gemini" || providerPref === "openai") && openAiKey) {
-    if (!await reserveAiBudget(prompt, maxOutputTokens)) { diagnostic("openai", "budget_unavailable"); return null; }
+    if (!await reserveAiBudget(prompt, maxOutputTokens, reason => diagnostic("openai", `budget_${reason}`))) return null;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
