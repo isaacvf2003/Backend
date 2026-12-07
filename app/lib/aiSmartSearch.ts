@@ -1007,8 +1007,6 @@ export interface AIProviderConfig {
   taxonomyVersion?: string;
   taxonomyLabels?: string[];
   diagnosticContext?: "provider-assistant";
-  // Only the provider-form route opts into its own existing request limits.
-  budgetMode?: "provider-assistant";
   onDiagnostic?: (provider: string, result: string, status?: number) => void;
 }
 
@@ -1055,18 +1053,8 @@ export async function callUniversalSearchLLM(prompt: string, config?: AIProvider
     config?.onDiagnostic?.(provider, result, status);
   };
 
-  // Restore the provider form's original provider-quota behavior without
-  // changing shared budgets for scraping, search, translations or other calls.
-  const reserveProviderAttempt = async (provider: "gemini" | "openai") => {
-    if (config?.budgetMode === "provider-assistant" && config?.diagnosticContext === "provider-assistant") {
-      if (process.env.AI_PAID_DISABLED === "true") {
-        diagnostic(provider, "budget_paid_disabled");
-        return false;
-      }
-      return true;
-    }
-    return reserveAiBudget(prompt, maxOutputTokens, reason => diagnostic(provider, `budget_${reason}`));
-  };
+  const reserveProviderAttempt = (provider: "gemini" | "openai") =>
+    reserveAiBudget(prompt, maxOutputTokens, reason => diagnostic(provider, `budget_${reason}`));
 
   const validGeminiCustom = customKey && /^AIza[0-9A-Za-z_-]{20,}$/.test(customKey.trim()) ? customKey.trim() : undefined;
   const validOpenAiCustom = customKey && /^sk-(?:proj-)?[0-9A-Za-z_-]{20,}$/.test(customKey.trim()) && !customKey.trim().startsWith("sk-ant-") ? customKey.trim() : undefined;
