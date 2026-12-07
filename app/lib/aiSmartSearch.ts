@@ -1006,6 +1006,7 @@ export interface AIProviderConfig {
   validate?: (value: any) => boolean;
   taxonomyVersion?: string;
   taxonomyLabels?: string[];
+  diagnosticContext?: "provider-assistant";
 }
 
 const WEBSITE_SCRAPE_CACHE = new Map<string, { snippet: string; timestamp: number }>();
@@ -1045,6 +1046,10 @@ export async function callUniversalSearchLLM(prompt: string, config?: AIProvider
   const customBaseUrl = config?.baseUrl || process.env.AI_SEARCH_BASE_URL;
   const timeoutMs = Math.max(1000, Math.min(15000, config?.timeoutMs ?? 3500));
   const accepts = (value: any) => Boolean(value && typeof value === "object" && !Array.isArray(value) && (!config?.validate || config.validate(value)));
+  // Only fixed labels and HTTP status codes are logged; never prompts, keys or provider bodies.
+  const diagnostic = (provider: string, result: string, status?: number) => {
+    if (config?.diagnosticContext) console.warn("[provider-assistant-ai]", { provider, result, ...(status ? { status } : {}) });
+  };
 
   const validGeminiCustom = customKey && /^AIza[0-9A-Za-z_-]{20,}$/.test(customKey.trim()) ? customKey.trim() : undefined;
   const validOpenAiCustom = customKey && /^sk-(?:proj-)?[0-9A-Za-z_-]{20,}$/.test(customKey.trim()) && !customKey.trim().startsWith("sk-ant-") ? customKey.trim() : undefined;
@@ -1061,6 +1066,9 @@ export async function callUniversalSearchLLM(prompt: string, config?: AIProvider
   const anthropicKey =
     validAnthropicCustom ||
     process.env.ANTHROPIC_API_KEY;
+
+  if ((providerPref === "auto" || providerPref === "gemini") && !geminiKey) diagnostic("gemini", "not_configured");
+  if ((providerPref === "auto" || providerPref === "gemini" || providerPref === "openai") && !openAiKey) diagnostic("openai", "not_configured");
 
   // 1. Custom OpenAI-compatible provider (e.g. DeepSeek, Groq, OpenRouter, Mistral, Together, local vLLM)
   if (providerPref === "custom" && customBaseUrl && (customKey || openAiKey)) {
@@ -1104,7 +1112,7 @@ export async function callUniversalSearchLLM(prompt: string, config?: AIProvider
       ? [customModel]
       : [process.env.GEMINI_SEARCH_MODEL || "gemini-2.5-flash"];
     for (const model of geminiModels) {
-      if (!await reserveAiBudget(prompt, maxOutputTokens)) return null;
+      if (!await reserveAiBudget(prompt, maxOutputTokens)) { diagnostic("gemini", "budget_unavailable"); return null; }
     const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {
@@ -1123,8 +1131,12 @@ export async function callUniversalSearchLLM(prompt: string, config?: AIProvider
           const rawText = json?.candidates?.[0]?.content?.parts?.[0]?.text || "";
           const parsed = extractJsonObject(rawText);
           if (accepts(parsed)) return parsed;
+          diagnostic("gemini", "invalid_response");
+        } else {
+          diagnostic("gemini", "http_error", res.status);
         }
-      } catch {
+      } catch (error) {
+        diagnostic("gemini", error instanceof Error && error.name === "AbortError" ? "timeout" : "request_failed");
         // Try the next configured provider.
       } finally {
         clearTimeout(timer);
@@ -1134,7 +1146,7 @@ export async function callUniversalSearchLLM(prompt: string, config?: AIProvider
 
   // 3. OpenAI Provider
   if ((providerPref === "auto" || providerPref === "gemini" || providerPref === "openai") && openAiKey) {
-    if (!await reserveAiBudget(prompt, maxOutputTokens)) return null;
+    if (!await reserveAiBudget(prompt, maxOutputTokens)) { diagnostic("openai", "budget_unavailable"); return null; }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
@@ -1157,8 +1169,12 @@ export async function callUniversalSearchLLM(prompt: string, config?: AIProvider
         const json = await res.json();
         const parsed = extractJsonObject(json?.choices?.[0]?.message?.content || "");
         if (accepts(parsed)) return parsed;
+        diagnostic("openai", "invalid_response");
+      } else {
+        diagnostic("openai", "http_error", res.status);
       }
-    } catch {
+    } catch (error) {
+      diagnostic("openai", error instanceof Error && error.name === "AbortError" ? "timeout" : "request_failed");
       // Try the next configured provider.
     } finally {
       clearTimeout(timer);

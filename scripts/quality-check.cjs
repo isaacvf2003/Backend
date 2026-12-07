@@ -179,6 +179,17 @@ function load(file) {
   quotaAllowed = false;
   assert.equal(await adapterExports.callUniversalSearchLLM('budget denied', { provider: 'gemini' }), null);
   assert.equal(attempts.length, 2, 'An exhausted quota must never call a paid provider');
+  // Diagnostics report only fixed metadata, never credentials, prompts or response bodies.
+  const diagnosticExports = {}, diagnostics = [];
+  const fakeConsole = { warn: (...args) => diagnostics.push(args) };
+  new Function('exports', 'process', 'fetch', 'reserveAiBudget', 'console', adapterCode)(diagnosticExports,
+    { env: { GEMINI_API_KEY: 'secret-fixture' } },
+    async () => new Response('private-response-fixture', { status: 403 }),
+    async () => true, fakeConsole);
+  assert.equal(await diagnosticExports.callUniversalSearchLLM('private-prompt-fixture', { provider: 'auto', diagnosticContext: 'provider-assistant' }), null);
+  const logged = JSON.stringify(diagnostics);
+  assert.ok(logged.includes('http_error') && logged.includes('403'));
+  for (const secret of ['secret-fixture', 'private-response-fixture', 'private-prompt-fixture']) assert.ok(!logged.includes(secret));
   const promo = load('app/api/_lib/promoCodes');
   const valid = { id: 'test-promo', code: 'TEST', discountPercent: 100, customPrice: null, durationDays: 180, isActive: true, scope: 'all', expiresAt: null, maxUses: 1, usedCount: 0 };
   assert.equal(promo.promoCodeStatus(valid).valid, true);
