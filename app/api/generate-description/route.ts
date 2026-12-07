@@ -124,6 +124,7 @@ Return only JSON: {"kind":"draft"|"answer","text":"plain text"}.
 Context: ${JSON.stringify(context)}`;
     const locked = await withConcurrencyLimit("provider-assistant-ai", 4, () => callUniversalSearchLLM(prompt, {
       provider: "auto",
+      diagnosticContext: "provider-assistant",
       timeoutMs: 6500,
       validate: value => (value.kind === "answer" || (!guidanceOnly && value.kind === "draft")) && typeof value.text === "string" && value.text.trim().length >= 2 && value.text.trim().length <= (value.kind === "draft" ? 500 : 1200) && !/<\/?[a-z][^>]*>/i.test(value.text)
     }));
