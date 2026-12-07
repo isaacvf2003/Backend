@@ -45,10 +45,45 @@ export async function isVerifiedPartner(email: string) {
   return rows.length > 0;
 }
 
-export async function verifySubmissionChallenge(token: unknown): Promise<boolean> {
+export function getAllowedTurnstileHostnames(env: NodeJS.ProcessEnv = process.env): string[] {
+  const fromExplicit = (env.TURNSTILE_ALLOWED_HOSTNAMES || "travelgrin.com,www.travelgrin.com")
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  const fromOrigins = [
+    env.FRONTEND_URL,
+    env.NEXT_PUBLIC_APP_URL,
+    env.NEXT_PUBLIC_SITE_URL,
+    env.APP_URL,
+    ...String(env.API_CORS_ORIGINS ?? "").split(","),
+  ]
+    .map((raw) => {
+      const value = String(raw ?? "").trim();
+      if (!value) return "";
+      try {
+        return new URL(value).hostname.toLowerCase();
+      } catch {
+        return value.replace(/^https?:\/\//i, "").split("/")[0].split(":")[0].trim().toLowerCase();
+      }
+    })
+    .filter(Boolean);
+  return Array.from(new Set([...fromExplicit, ...fromOrigins]));
+}
+
+export type TurnstileCheckResult =
+  | { ok: true }
+  | { ok: false; reason: "missing_secret" | "missing_token" | "provider_rejected" | "hostname_mismatch" | "network_error" };
+
+export async function verifySubmissionChallengeDetailed(token: unknown): Promise<TurnstileCheckResult> {
   const key = process.env.TURNSTILE_SECRET_KEY?.trim();
-  if (!key) return process.env.NODE_ENV !== "production";
-  if (typeof token !== "string" || !token || token.length > 2048) return false;
+  if (!key) {
+    if (process.env.NODE_ENV !== "production") return { ok: true };
+    console.error("[turnstile] TURNSTILE_SECRET_KEY is missing in production environment");
+    return { ok: false, reason: "missing_secret" };
+  }
+  if (typeof token !== "string" || !token || token.length > 2048) {
+    return { ok: false, reason: "missing_token" };
+  }
   try {
     const response = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
       method: "POST",
@@ -59,8 +94,27 @@ export async function verifySubmissionChallenge(token: unknown): Promise<boolean
       redirect: "error",
     });
     const result = await response.json();
-    const allowed = (process.env.TURNSTILE_ALLOWED_HOSTNAMES || "travelgrin.com,www.travelgrin.com").split(",").map(s => s.trim().toLowerCase()).filter(Boolean);
-    return response.ok && result.success === true &&
-      (process.env.NODE_ENV !== "production" || allowed.includes(String(result.hostname ?? "").toLowerCase()));
-  } catch { return false; }
+    if (!response.ok || result.success !== true) {
+      console.warn("[turnstile] siteverify rejected", {
+        httpStatus: response.status,
+        errorCodes: Array.isArray(result?.["error-codes"]) ? result["error-codes"] : [],
+      });
+      return { ok: false, reason: "provider_rejected" };
+    }
+    const allowed = getAllowedTurnstileHostnames();
+    const hostname = String(result.hostname ?? "").trim().toLowerCase();
+    if (process.env.NODE_ENV === "production" && !allowed.includes(hostname)) {
+      console.warn("[turnstile] hostname not in allowlist", { hostname, allowedCount: allowed.length });
+      return { ok: false, reason: "hostname_mismatch" };
+    }
+    return { ok: true };
+  } catch {
+    console.warn("[turnstile] siteverify request failed");
+    return { ok: false, reason: "network_error" };
+  }
+}
+
+export async function verifySubmissionChallenge(token: unknown): Promise<boolean> {
+  const result = await verifySubmissionChallengeDetailed(token);
+  return result.ok;
 }

@@ -1,5 +1,5 @@
 import { ensureMailDelivery, queueReceipt, deliverReceipt } from "@/app/api/_lib/mailDelivery";
-import { isVerifiedPartner, setCheckoutAccess, verifiedPortalEmail, verifySubmissionChallenge } from "@/app/api/_lib/checkoutAccess";
+import { isVerifiedPartner, setCheckoutAccess, verifiedPortalEmail, verifySubmissionChallengeDetailed } from "@/app/api/_lib/checkoutAccess";
 import { resolveFeaturedPlanPriceByCountry } from "@/app/api/_lib/featuredPlanPricing";
 import { bindPromoReservation, ensurePromoRedemptionsTable, reservePromoRedemption, type PromoCodeRecord } from "@/app/api/_lib/promoCodes";
 import { ensureTravelServicePaymentsTable } from "@/app/api/_lib/travelServiceBilling";
@@ -771,7 +771,21 @@ export async function POST(request: Request) {
     const publicationPlan: string = rawPlan;
     const requestedPromoCode = publicationPlan === "featured" ? normalizePromoCode(String(body.promoCode ?? "")) : "";
     const verifiedEmail = await verifiedPortalEmail();
-    if (!verifiedEmail && !await verifySubmissionChallenge(body.turnstileToken)) return NextResponse.json({ ok: false, error: "No se pudo validar el control de seguridad. Actualízalo y vuelve a intentar." }, { status: 403 });
+    if (!verifiedEmail) {
+      const challenge = await verifySubmissionChallengeDetailed(body.turnstileToken);
+      if (!challenge.ok) {
+        if (challenge.reason === "missing_secret") {
+          return NextResponse.json(
+            { ok: false, errorCode: "turnstile_not_configured", error: "El control de seguridad no está configurado en el servidor (falta TURNSTILE_SECRET_KEY)." },
+            { status: 503 },
+          );
+        }
+        return NextResponse.json(
+          { ok: false, errorCode: challenge.reason, error: "No se pudo validar el control de seguridad. Actualízalo y vuelve a intentar." },
+          { status: 403 },
+        );
+      }
+    }
     const submittedViaPortal = body.submittedViaPortal === true;
     if (submittedViaPortal && !verifiedEmail) return NextResponse.json({ ok: false, error: "Inicia sesión en el portal para continuar." }, { status: 401 });
     const persistedEmail = verifiedEmail || String(body.email ?? "").trim().toLowerCase();

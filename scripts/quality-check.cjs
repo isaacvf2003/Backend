@@ -429,6 +429,15 @@ function load(file) {
   assert.equal(dlocal.normalizeSubscriptionCountryCode('Argentina'), 'AR');
   assert.equal(dlocal.normalizeSubscriptionCountryCode('Todos los países'), undefined);
 
+  const checkoutAccess = load('app/api/_lib/checkoutAccess');
+  const allowedHosts = checkoutAccess.getAllowedTurnstileHostnames({
+    FRONTEND_URL: 'https://travelgrin-frontend-virid.vercel.app',
+    API_CORS_ORIGINS: 'https://travelgrin20.vercel.app, https://travelgrin-frontend-virid.vercel.app/',
+  });
+  assert.ok(allowedHosts.includes('travelgrin-frontend-virid.vercel.app'), 'Turnstile allowlist must include FRONTEND_URL hostname');
+  assert.ok(allowedHosts.includes('travelgrin20.vercel.app'), 'Turnstile allowlist must include API_CORS_ORIGINS hostnames');
+  assert.ok(allowedHosts.includes('www.travelgrin.com'), 'Turnstile allowlist must keep production hostnames');
+
   const checkoutAccessSource = fs.readFileSync(path.join(root, 'app/api/_lib/checkoutAccess.ts'), 'utf8');
   assert.ok(checkoutAccessSource.includes('NULLIF("whatStop", \'\')'), 'isVerifiedPartner must read whatStop status column');
   const promoSource = fs.readFileSync(path.join(root, 'app/api/_lib/promoCodes.ts'), 'utf8');
