@@ -1268,13 +1268,14 @@ export async function executeModelCall(
       }
     }
 
-    // 2. Probar candidatos actuales de Gemini (gemini-2.0-flash primero)
-    const candidateModels = [
+    // Use the same configurable current model as the other AI flows first.
+    const candidateModels = [...new Set([
+      (process.env.GEMINI_SEARCH_MODEL || "gemini-3.5-flash-lite").trim(),
       "gemini-2.0-flash",
       "gemini-2.0-flash-lite",
       "gemini-1.5-flash",
       "gemini-1.5-flash-8b",
-    ];
+    ].filter(Boolean))];
 
     let lastErr: any = null;
     const errorsList: string[] = [];
