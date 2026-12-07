@@ -186,6 +186,30 @@ function load(file) {
   quotaAllowed = false;
   assert.equal(await adapterExports.callUniversalSearchLLM('budget denied', { provider: 'gemini' }), null);
   assert.equal(attempts.length, 2, 'An exhausted quota must never call a paid provider');
+  // The provider form is deliberately governed by its own existing request
+  // limits and provider quotas, not the scraper/search shared counter.
+  const assistantExports = {}, assistantAttempts = [];
+  let assistantReservations = 0;
+  const assistantEnv = { GEMINI_API_KEY: 'fixture', OPENAI_API_KEY: 'fixture' };
+  new Function('exports', 'process', 'fetch', 'reserveAiBudget', 'console', adapterCode)(assistantExports,
+    {env: assistantEnv},
+    async url => {
+      assistantAttempts.push(String(url));
+      if (String(url).includes('generativelanguage')) return new Response('', {status: 429});
+      return Response.json({choices: [{message: {content: JSON.stringify({kind:'draft',text:'Oferta real'})}}]});
+    }, async () => { assistantReservations++; return false; }, {warn: () => {}});
+  const assistantConfig = {provider:'auto', diagnosticContext:'provider-assistant', budgetMode:'provider-assistant'};
+  assert.equal((await assistantExports.callUniversalSearchLLM('test', assistantConfig)).text, 'Oferta real');
+  assert.equal(assistantReservations, 0);
+  assert.equal(assistantAttempts.length, 2);
+  assistantEnv.AI_PAID_DISABLED = 'true';
+  assert.equal(await assistantExports.callUniversalSearchLLM('test', assistantConfig), null);
+  assert.equal(assistantAttempts.length, 2);
+  delete assistantEnv.AI_PAID_DISABLED;
+  assert.equal(await assistantExports.callUniversalSearchLLM('test', {provider:'auto',budgetMode:'provider-assistant'}), null);
+  assert.equal(assistantReservations, 1);
+  assert.equal(assistantAttempts.length, 2);
+  console.log('PASS: provider-form quota isolation preserves the paid kill switch and other shared budget checks');
   // A missing Gemini model gets one current-model attempt, preserving paid-call reservations.
   const fallbackExports = {}, fallbackAttempts = [];
   let fallbackReservations = 0;
