@@ -1007,6 +1007,8 @@ export interface AIProviderConfig {
   taxonomyVersion?: string;
   taxonomyLabels?: string[];
   diagnosticContext?: "provider-assistant";
+  // Only the provider-form route opts into its own existing request limits.
+  budgetMode?: "provider-assistant";
   onDiagnostic?: (provider: string, result: string, status?: number) => void;
 }
 
@@ -1051,6 +1053,19 @@ export async function callUniversalSearchLLM(prompt: string, config?: AIProvider
   const diagnostic = (provider: string, result: string, status?: number) => {
     if (config?.diagnosticContext) console.warn("[provider-assistant-ai]", { provider, result, ...(status ? { status } : {}) });
     config?.onDiagnostic?.(provider, result, status);
+  };
+
+  // Restore the provider form's original provider-quota behavior without
+  // changing shared budgets for scraping, search, translations or other calls.
+  const reserveProviderAttempt = async (provider: "gemini" | "openai") => {
+    if (config?.budgetMode === "provider-assistant" && config?.diagnosticContext === "provider-assistant") {
+      if (process.env.AI_PAID_DISABLED === "true") {
+        diagnostic(provider, "budget_paid_disabled");
+        return false;
+      }
+      return true;
+    }
+    return reserveAiBudget(prompt, maxOutputTokens, reason => diagnostic(provider, `budget_${reason}`));
   };
 
   const validGeminiCustom = customKey && /^AIza[0-9A-Za-z_-]{20,}$/.test(customKey.trim()) ? customKey.trim() : undefined;
@@ -1116,7 +1131,7 @@ export async function callUniversalSearchLLM(prompt: string, config?: AIProvider
     // Retry one supported model only for a missing model, not for rate limits or other failures.
     const geminiModels = [...new Set([preferredModel, "gemini-3.5-flash-lite"])];
     for (const model of geminiModels) {
-      if (!await reserveAiBudget(prompt, maxOutputTokens, reason => diagnostic("gemini", `budget_${reason}`))) return null;
+      if (!await reserveProviderAttempt("gemini")) return null;
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       let tryNextModel = false;
@@ -1155,7 +1170,7 @@ export async function callUniversalSearchLLM(prompt: string, config?: AIProvider
 
   // 3. OpenAI Provider
   if ((providerPref === "auto" || providerPref === "gemini" || providerPref === "openai") && openAiKey) {
-    if (!await reserveAiBudget(prompt, maxOutputTokens, reason => diagnostic("openai", `budget_${reason}`))) return null;
+    if (!await reserveProviderAttempt("openai")) return null;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
