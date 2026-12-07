@@ -179,6 +179,28 @@ function load(file) {
   quotaAllowed = false;
   assert.equal(await adapterExports.callUniversalSearchLLM('budget denied', { provider: 'gemini' }), null);
   assert.equal(attempts.length, 2, 'An exhausted quota must never call a paid provider');
+  // A missing Gemini model gets one current-model attempt, preserving paid-call reservations.
+  const fallbackExports = {}, fallbackAttempts = [];
+  let fallbackReservations = 0;
+  new Function('exports', 'process', 'fetch', 'reserveAiBudget', adapterCode)(fallbackExports,
+    { env: { GEMINI_API_KEY: 'mock-gemini', GEMINI_SEARCH_MODEL: 'gemini-unavailable' } },
+    async url => {
+      fallbackAttempts.push(String(url));
+      if (String(url).includes('gemini-unavailable')) return new Response('', { status: 404 });
+      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ kind: 'answer', text: 'Respuesta de prueba' }) }] } }] });
+    }, async () => { fallbackReservations++; return true; });
+  const fallbackAnswer = await fallbackExports.callUniversalSearchLLM('test', { provider: 'auto', validate: v => v.kind === 'answer' });
+  assert.equal(fallbackAnswer.text, 'Respuesta de prueba');
+  assert.equal(fallbackAttempts.length, 2);
+  assert.ok(fallbackAttempts[1].includes('/gemini-3.5-flash-lite:generateContent'));
+  assert.equal(fallbackReservations, 2);
+  const limitedExports = {}, limitedAttempts = [];
+  new Function('exports', 'process', 'fetch', 'reserveAiBudget', adapterCode)(limitedExports,
+    { env: { GEMINI_API_KEY: 'mock-gemini', GEMINI_SEARCH_MODEL: 'gemini-unavailable' } },
+    async url => { limitedAttempts.push(String(url)); return new Response('', { status: 429 }); }, async () => true);
+  assert.equal(await limitedExports.callUniversalSearchLLM('test', { provider: 'auto' }), null);
+  assert.equal(limitedAttempts.length, 1, 'Rate-limited Gemini requests must not be retried on another model');
+  console.log('PASS: Gemini model fallback runs once on 404 and never on 429');
   // Diagnostics report only fixed metadata, never credentials, prompts or response bodies.
   const diagnosticExports = {}, diagnostics = [];
   const fakeConsole = { warn: (...args) => diagnostics.push(args) };
