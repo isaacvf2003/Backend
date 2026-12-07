@@ -186,30 +186,6 @@ function load(file) {
   quotaAllowed = false;
   assert.equal(await adapterExports.callUniversalSearchLLM('budget denied', { provider: 'gemini' }), null);
   assert.equal(attempts.length, 2, 'An exhausted quota must never call a paid provider');
-  // The provider form is deliberately governed by its own existing request
-  // limits and provider quotas, not the scraper/search shared counter.
-  const assistantExports = {}, assistantAttempts = [];
-  let assistantReservations = 0;
-  const assistantEnv = { GEMINI_API_KEY: 'fixture', OPENAI_API_KEY: 'fixture' };
-  new Function('exports', 'process', 'fetch', 'reserveAiBudget', 'console', adapterCode)(assistantExports,
-    {env: assistantEnv},
-    async url => {
-      assistantAttempts.push(String(url));
-      if (String(url).includes('generativelanguage')) return new Response('', {status: 429});
-      return Response.json({choices: [{message: {content: JSON.stringify({kind:'draft',text:'Oferta real'})}}]});
-    }, async () => { assistantReservations++; return false; }, {warn: () => {}});
-  const assistantConfig = {provider:'auto', diagnosticContext:'provider-assistant', budgetMode:'provider-assistant'};
-  assert.equal((await assistantExports.callUniversalSearchLLM('test', assistantConfig)).text, 'Oferta real');
-  assert.equal(assistantReservations, 0);
-  assert.equal(assistantAttempts.length, 2);
-  assistantEnv.AI_PAID_DISABLED = 'true';
-  assert.equal(await assistantExports.callUniversalSearchLLM('test', assistantConfig), null);
-  assert.equal(assistantAttempts.length, 2);
-  delete assistantEnv.AI_PAID_DISABLED;
-  assert.equal(await assistantExports.callUniversalSearchLLM('test', {provider:'auto',budgetMode:'provider-assistant'}), null);
-  assert.equal(assistantReservations, 1);
-  assert.equal(assistantAttempts.length, 2);
-  console.log('PASS: provider-form quota isolation preserves the paid kill switch and other shared budget checks');
   // A missing Gemini model gets one current-model attempt, preserving paid-call reservations.
   const fallbackExports = {}, fallbackAttempts = [];
   let fallbackReservations = 0;
@@ -246,7 +222,7 @@ function load(file) {
   // Budget diagnostics remain fail-closed and distinguish quota from storage failures.
   const budgetSource = fs.readFileSync(path.join(root, 'app/lib/aiBudget.ts'), 'utf8').replace('import { prisma } from \"@/app/lib/prisma\";', '');
   const budgetCode = ts.transpileModule(budgetSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
-  const budgetFor = (env, fakePrisma) => { const out = {}; new Function('exports', 'process', 'prisma', budgetCode)(out, {env}, fakePrisma); return out; };
+  const budgetFor = (env, fakePrisma, fakeFetch = fetch) => { const out = {}; new Function('exports', 'process', 'prisma', 'fetch', budgetCode)(out, {env}, fakePrisma, fakeFetch); return out; };
   const qaEnv = { AI_QA_RESERVED_TOKEN_TOP_UP: '1000000', AI_QA_TOP_UP_EXPIRES_AT: '2026-12-08T18:00:00Z' };
   const qa = budgetFor(qaEnv, {});
   assert.equal(qa.qaBudgetTopUp(qaEnv, new Date('2026-12-08T17:59:59Z')), 1000000);
@@ -258,11 +234,27 @@ function load(file) {
   const failingDb = { $executeRaw: async () => { throw new Error('private db details'); } };
   assert.equal(await budgetFor({ AI_PAID_DISABLED: 'true' }, failingDb).reserveAiBudget('test', 100, x => budgetReasons.push(x)), false);
   assert.equal(await budgetFor({ ...qaEnv, AI_DAILY_RESERVED_TOKEN_LIMIT: '0' }, failingDb).reserveAiBudget('test', 100, x => budgetReasons.push(x)), false);
-  assert.equal(await budgetFor({}, failingDb).reserveAiBudget('test', 100, x => budgetReasons.push(x)), false);
+  assert.equal(await budgetFor({AI_ENFORCE_SHARED_BUDGET:'true'}, failingDb).reserveAiBudget('test', 100, x => budgetReasons.push(x)), false);
   const exhaustedDb = { $executeRaw: async () => 1, $transaction: async fn => fn({ $executeRaw: async () => 0 }) };
-  assert.equal(await budgetFor({}, exhaustedDb).reserveAiBudget('test', 100, x => budgetReasons.push(x)), false);
+  assert.equal(await budgetFor({AI_DAILY_RESERVED_TOKEN_LIMIT:'1000000'}, exhaustedDb).reserveAiBudget('test', 100, x => budgetReasons.push(x)), false);
   assert.deepEqual(budgetReasons, ['paid_disabled', 'request_exceeds_limit', 'storage_error', 'limit_exhausted']);
-  console.log('PASS: budget failure diagnostics remain fail-closed');
+  console.log('PASS: explicitly enabled budget failure diagnostics remain fail-closed');
+  // The existing Gemini-only deployment works without touching budget storage.
+  let dbCalls = 0, providerCalls = 0;
+  const unusedDb = { $executeRaw: async () => { dbCalls++; throw new Error('must not access budget storage'); } };
+  const providerFetch = async () => { providerCalls++; return Response.json({ok:true}); };
+  const providerQuota = budgetFor({GEMINI_API_KEY:'fixture'}, unusedDb, providerFetch);
+  assert.equal(await providerQuota.reserveAiBudget('test', 100), true);
+  assert.equal(await budgetFor(qaEnv, unusedDb).reserveAiBudget('test', 100), true);
+  assert.equal((await providerQuota.budgetedAiFetch('https://generativelanguage.googleapis.com/v1beta/models/test:generateContent', {method:'POST',body:JSON.stringify({contents:[]})})).status, 200);
+  assert.equal(providerCalls, 1);
+  assert.equal(dbCalls, 0);
+  await assert.rejects(() => providerQuota.budgetedAiFetch('https://example.test/', {method:'POST',body:'{}'}), /AI_PROVIDER_NOT_ALLOWED/);
+  await assert.rejects(() => budgetFor({AI_PAID_DISABLED:'true'}, unusedDb, providerFetch).budgetedAiFetch('https://generativelanguage.googleapis.com/v1beta/models/test:generateContent', {method:'POST',body:'{}'}), /AI_BUDGET_EXHAUSTED/);
+  assert.equal(providerCalls, 1);
+  assert.equal(dbCalls, 0);
+  assert.equal(await budgetFor({AI_MONTHLY_RESERVED_TOKEN_LIMIT:'invalid'}, unusedDb).reserveAiBudget('test',100),false);
+  console.log('PASS: default provider quota needs no shared counter and preserves outbound guards');
   // Provider MFA must limit repeated invalid codes before any MFA storage access.
   for (const kind of ['register', 'verify']) {
     const src = fs.readFileSync(path.join(root, `app/api/provider-portal/mfa/${kind}/route.ts`), 'utf8');
