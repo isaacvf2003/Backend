@@ -1,7 +1,7 @@
 import { prisma } from "@/app/lib/prisma";
 
-// Shared, fail-closed quota across all serverless instances. Conservative token
-// reservations are charged before each provider attempt, including fallback.
+// Optional shared, fail-closed quota across serverless instances. When explicitly
+// configured, conservative reservations are charged before each provider attempt.
 let ready: Promise<unknown> | undefined;
 function ensureBudgetTable() {
   if (!ready) {
@@ -29,9 +29,19 @@ export function qaBudgetTopUp(env: NodeJS.ProcessEnv, now: Date): number {
   if (!Number.isSafeInteger(amount) || amount <= 0 || amount > 1000000 || !Number.isFinite(expires)) return 0;
   return now.getTime() < expires ? amount : 0;
 }
+// Provider quotas are the default, matching the original deployment configuration.
+// Explicit budget values (including zero or malformed values) still enforce the
+// shared budget. No new environment variables are required.
+export function sharedBudgetEnabled(env: NodeJS.ProcessEnv): boolean {
+  return env.AI_ENFORCE_SHARED_BUDGET === "true" ||
+    [env.AI_DAILY_RESERVED_TOKEN_LIMIT, env.AI_MONTHLY_RESERVED_TOKEN_LIMIT]
+      .some(value => value !== undefined && value.trim() !== "");
+}
+
 type BudgetFailure = "paid_disabled" | "request_exceeds_limit" | "limit_exhausted" | "storage_error";
 export async function reserveAiBudget(prompt: string, maxOutputTokens: number, onFailure?: (reason: BudgetFailure) => void): Promise<boolean> {
   if (process.env.AI_PAID_DISABLED === "true") { onFailure?.("paid_disabled"); return false; }
+  if (!sharedBudgetEnabled(process.env)) return true;
   // UTF-8 bytes are a conservative input proxy, not a provider billing measurement.
   const cost = Buffer.byteLength(prompt, "utf8") + maxOutputTokens + 1024;
   const configuredDaily = configuredLimit("AI_DAILY_RESERVED_TOKEN_LIMIT", 1000000);
@@ -70,7 +80,7 @@ export async function reserveAiBudget(prompt: string, maxOutputTokens: number, o
   }
 }
 
-/** Used by legacy admin AI clients so retries and alternate models share the same quota. */
+/** Admin AI requests retain provider allowlists, size limits and optional shared quotas. */
 export async function budgetedAiFetch(url: string, init: RequestInit = {}): Promise<Response> {
   const endpoint = new URL(url);
   if (endpoint.protocol !== "https:" || !["api.openai.com", "generativelanguage.googleapis.com"].includes(endpoint.hostname)) throw new Error("AI_PROVIDER_NOT_ALLOWED");
