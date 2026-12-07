@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { rateLimitShared, rateLimitSharedGlobal, rejectLargeRequest } from "@/app/api/_lib/security";
+import { createHash } from "node:crypto";
 import {
   verifyMfaSetupToken,
   verifyTOTP,
@@ -12,6 +14,12 @@ import {
 } from "@/app/api/_lib/providerPortal";
 
 export async function POST(req: Request) {
+  const large = rejectLargeRequest(req, 4096);
+  if (large) return large;
+  const limited = await rateLimitShared(req, "provider_mfa_register", 30, 5 * 60_000);
+  if (limited) return limited;
+  const globalLimited = await rateLimitSharedGlobal("provider_mfa_register", 300, 5 * 60_000);
+  if (globalLimited) return globalLimited;
   try {
     const { mfaToken, code } = await req.json();
     if (!mfaToken || !code) {
@@ -22,6 +30,10 @@ export async function POST(req: Request) {
     if (!payload) {
       return NextResponse.json({ ok: false, error: "Token de configuración inválido o vencido." }, { status: 400 });
     }
+
+    const tokenHash = createHash("sha256").update(String(mfaToken)).digest("hex");
+    const tokenLimited = await rateLimitSharedGlobal(`provider_mfa_register_token:${tokenHash}`, 6, 5 * 60_000);
+    if (tokenLimited) return tokenLimited;
 
     const cleanedCode = String(code).trim().replace(/\s/g, "");
     const isValid = verifyTOTP(cleanedCode, payload.tempSecret);
