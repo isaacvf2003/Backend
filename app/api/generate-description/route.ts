@@ -4,6 +4,8 @@ import { authenticateAutomationRequest, extractBearerToken } from "@/app/api/_li
 import { rateLimitShared, rateLimitSharedGlobal, withConcurrencyLimit, rejectLargeRequest } from "@/app/api/_lib/security";
 import { callUniversalSearchLLM } from "@/app/lib/aiSmartSearch";
 
+export const maxDuration = 60;
+
 const OBVIOUS_BOT_UA =
   /bot|spider|crawler|curl|wget|python|aiohttp|httpclient|node-fetch|axios|postmanruntime|insomnia/i;
 
@@ -32,15 +34,13 @@ function isAllowedBrowserOrigin(req: Request): boolean {
     process.env.NEXT_PUBLIC_SITE_URL,
     process.env.APP_URL,
     ...((process.env.API_CORS_ORIGINS || "").split(",")),
-    "https://travelgrin.com",
-    "https://www.travelgrin.com",
   ]
     .map((v) => normalizeOrigin(v ?? null))
     .filter(Boolean);
 
   const allowedOrigins = new Set([sameHostOrigin, ...configured].filter(Boolean));
   const isLocalhost = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(requestOrigin);
-  return allowedOrigins.has(requestOrigin) || isLocalhost;
+  return allowedOrigins.has(requestOrigin) || (process.env.NODE_ENV !== "production" && isLocalhost);
 }
 
 function cleanText(value: unknown, maxLen = 500) {
@@ -70,7 +70,7 @@ export async function POST(request: Request) {
       const assistantContext = (request.headers.get("x-tg-assistant-context") || "").trim().toLowerCase();
       if (!isAllowedBrowserOrigin(request) || assistantContext !== "modal-oferente" || !ua || OBVIOUS_BOT_UA.test(ua)) {
         return Response.json(
-          { error: "Unauthorized" },
+          { code: "ASSISTANT_UNAUTHORIZED", error: "Unauthorized" },
           { status: 401 }
         );
       }
@@ -100,7 +100,7 @@ export async function POST(request: Request) {
 
     if (!userMessage || userMessage.length < 2) {
       return Response.json(
-        { error: "Service information is required (minimum 2 characters)." },
+        { code: "ASSISTANT_INPUT_REQUIRED", error: "Service information is required (minimum 2 characters)." },
         { status: 400 }
       );
     }
@@ -109,7 +109,7 @@ export async function POST(request: Request) {
     const guidanceOnly = body.mode === "guidance";
     if (!guidanceOnly && !isAuthorizedAdmin && (!selectedCategory || (requiresTypeProfile && !typeProfile))) {
       return Response.json(
-        { error: "Complete required form fields before using the assistant." },
+        { code: "ASSISTANT_FIELDS_REQUIRED", error: "Complete required form fields before using the assistant." },
         { status: 400 }
       );
     }
@@ -122,25 +122,34 @@ Field description: describe the specific offer, recipient and practical benefit.
 Mode: ${guidanceOnly ? "guidance only; never produce a draft" : "draft or guidance as appropriate"}.
 Return only JSON: {"kind":"draft"|"answer","text":"plain text"}.
 Context: ${JSON.stringify(context)}`;
+    let budgetBlocked = false;
+    let providerConfigured = false;
+    let providerRejected = false;
     const locked = await withConcurrencyLimit("provider-assistant-ai", 4, () => callUniversalSearchLLM(prompt, {
       provider: "auto",
       diagnosticContext: "provider-assistant",
-      timeoutMs: 15000,
+      timeoutMs: 12000,
+      onDiagnostic: (_provider, reason, status) => {
+        if (reason.startsWith("budget_")) budgetBlocked = true;
+        if (reason !== "not_configured") providerConfigured = true;
+        if (status === 429) providerRejected = true;
+      },
       validate: value => (value.kind === "answer" || (!guidanceOnly && value.kind === "draft")) && typeof value.text === "string" && value.text.trim().length >= 2 && value.text.trim().length <= (value.kind === "draft" ? 500 : 1200) && !/<\/?[a-z][^>]*>/i.test(value.text)
     }));
-    if (!locked.acquired) return Response.json({ error: "Assistant busy" }, { status: 429, headers: { "Retry-After": "5" } });
+    if (!locked.acquired) return Response.json({ code: "ASSISTANT_BUSY", error: "Assistant busy" }, { status: 429, headers: { "Retry-After": "5" } });
     const result = locked.value;
     if (!result) {
-      return Response.json({ error: "Assistant temporarily unavailable. Your form was not changed." }, { status: 503 });
+      const code = budgetBlocked ? "ASSISTANT_BUDGET_UNAVAILABLE" : !providerConfigured ? "ASSISTANT_NOT_CONFIGURED" : providerRejected ? "ASSISTANT_PROVIDER_LIMIT" : "ASSISTANT_PROVIDER_UNAVAILABLE";
+      return Response.json({ code, error: "Assistant temporarily unavailable. Your form was not changed." }, { status: 503 });
     }
     const content = String(result.text).trim();
     return Response.json({ kind: result.kind, description: result.kind === "draft" ? content : "", answer: result.kind === "answer" ? content : "", characterCount: content.length, generatedWith: "ai" });
 
   } catch (error) {
-    console.error("Error generating description:", error);
+    console.error("[provider-assistant] request failed", error instanceof Error ? error.name : "unknown");
 
     return Response.json(
-      { error: "Could not generate the description. Please try again." },
+      { code: "ASSISTANT_INTERNAL", error: "Could not generate the description. Please try again." },
       { status: 500 }
     );
   }

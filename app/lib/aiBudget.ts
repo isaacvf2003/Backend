@@ -22,14 +22,12 @@ function configuredLimit(name: string, fallback: number) {
   return Number.isSafeInteger(number) && number >= 0 ? number : 0;
 }
 
-// Temporary, bounded QA allowance. Never applies to other deployments or after expiry.
+// Optional bounded allowance, configured only in the backend environment.
 export function qaBudgetTopUp(env: NodeJS.ProcessEnv, now: Date): number {
-  if (env.VERCEL_ENV !== "production" || env.VERCEL_PROJECT_PRODUCTION_URL !== "backend-mu-snowy-24.vercel.app") return 0;
-  try {
-    const frontend = new URL(env.FRONTEND_URL || env.NEXT_PUBLIC_SITE_URL || "");
-    if (frontend.origin !== "https://travelgrin-frontend-virid.vercel.app") return 0;
-  } catch { return 0; }
-  return now.getTime() < Date.parse("2026-12-08T18:00:00Z") ? 1000000 : 0;
+  const amount = Number(env.AI_QA_RESERVED_TOKEN_TOP_UP || "0");
+  const expires = Date.parse(env.AI_QA_TOP_UP_EXPIRES_AT || "");
+  if (!Number.isSafeInteger(amount) || amount <= 0 || amount > 1000000 || !Number.isFinite(expires)) return 0;
+  return now.getTime() < expires ? amount : 0;
 }
 type BudgetFailure = "paid_disabled" | "request_exceeds_limit" | "limit_exhausted" | "storage_error";
 export async function reserveAiBudget(prompt: string, maxOutputTokens: number, onFailure?: (reason: BudgetFailure) => void): Promise<boolean> {
