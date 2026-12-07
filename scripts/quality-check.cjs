@@ -113,6 +113,10 @@ function load(file) {
   const only = (country, passport) => ({country, fields:{receivingCountriesMode:'only',receivingCountries:[passport]}});
   const except = (country, passport) => ({country,fields:{receivingCountriesMode:'except',receivingCountries:[passport]}});
   const contextual = (q,passport,destination) => search.resolveSearchConstraints(search.parseContextualIntent(q),passport,destination);
+  const volunteering = contextual('Busco voluntariados en Brasil que incluyan alojamiento','','');
+  assert.equal(volunteering.intent, 'volunteering');
+  assert.ok(volunteering.intents.includes('housing'));
+  assert.deepEqual(volunteering.targetCountries, ['brasil']);
   const typed = contextual('Quiero estudiar en Italia con pasaporte argentino','','');
   assert.equal(typed.targetPassport,'argentina');
   assert.deepEqual(typed.targetCountries,['italia']);
