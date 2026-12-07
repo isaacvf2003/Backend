@@ -1,3 +1,4 @@
+import { budgetedAiFetch } from "@/app/lib/aiBudget";
 /**
  * Travelgrin AI Publication Agents Architecture
  * 
@@ -1177,7 +1178,7 @@ export async function executeModelCall(
     process.env.GEMINI_KEY ||
     process.env.GOOGLE_API_KEY ||
     process.env.GOOGLE_GEMINI_API_KEY ||
-    process.env.NEXT_PUBLIC_GEMINI_API_KEY ||
+
     "";
   const geminiKey = rawGemini.trim();
 
@@ -1185,7 +1186,7 @@ export async function executeModelCall(
     (isValidOpenAiKey ? customKey : "") ||
     process.env.OPENAI_API_KEY ||
     process.env.OPENAI_KEY ||
-    process.env.NEXT_PUBLIC_OPENAI_API_KEY ||
+
     "";
   const openaiKey = rawOpenai.trim();
 
@@ -1214,7 +1215,7 @@ export async function executeModelCall(
       };
 
       try {
-        let res = await fetch(
+        let res = await budgetedAiFetch(
           `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`,
           {
             method: "POST",
@@ -1229,7 +1230,7 @@ export async function executeModelCall(
             contents: payload.contents,
             generationConfig: { temperature: 0.85, maxOutputTokens: Math.min(effectiveMaxTokens, 8192) },
           };
-          res = await fetch(
+          res = await budgetedAiFetch(
             `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`,
             {
               method: "POST",
@@ -1333,7 +1334,7 @@ export async function executeModelCall(
     let lastErr: any = null;
     for (const model of models) {
       try {
-        const res = await fetch("https://api.openai.com/v1/chat/completions", {
+        const res = await budgetedAiFetch("https://api.openai.com/v1/chat/completions", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -3265,7 +3266,7 @@ HIERARQUÍA DE AUTORIDAD EDITORIAL (REGLAS SUPREMAS):
    - 'detectedFoundingYear': Año real y verdadero en que se fundó la institución o comenzó sus actividades históricas SOLO si se menciona explícitamente en el texto del sitio web analizado o si es un hecho institucional histórico comprobado de esa misma institución (ej: "1987", "1969", "1903", "1995", "1821"). Si no existe un año real de fundación comprobado de la entidad en la web, DEBES DEVOLVER OBLIGATORIAMENTE "0". TOTALMENTE PROHIBIDO inventar años, TOTALMENTE PROHIBIDO usar años de fundación de ciudades o provincias, y TOTALMENTE PROHIBIDO tomar el año de copyright del pie de página de la web (como "2024", "2025" o "2026").
    - Fecha de referencia: ${new Date().toLocaleDateString("es-AR", { timeZone: "America/Argentina/Buenos_Aires" })}. Devuelve applicationDeadline en YYYY-MM-DD cuando la fuente indique el cierre de postulación de esta oferta.
    - Devuelve activityCity y activityCountry exclusivamente para el lugar explícito de la actividad. Ignora sedes, contactos y Google Maps para estos campos. Usa cadena vacía cuando falte evidencia.
-    - PRECIO Y PERÍODO (REGLA ESTRICTA): Devuelve "offerPrice" ÚNICAMENTE con el importe numérico real si está publicado explícitamente en la web (y "offerCurrency" con su código ISO, ej: ARS, USD, EUR; y "offerPricePeriod" con uno de: "one_time", "hour", "day", "week", "month", "year" o "" si no especifica). Si en la web NO aparece ningún precio numérico concreto, DEBES devolver "offerPrice": "Precio a convenir", "offerCurrency": "" y "offerPricePeriod": "".
+    - PRECIO Y PERÍODO (REGLA ESTRICTA): Devuelve "offerPrice" ÚNICAMENTE con el importe numérico real si está publicado explícitamente en la web (y "offerCurrency" con su código ISO, ej: ARS, USD, EUR; y "offerPricePeriod" con uno de: "one_time", "hour", "day", "week", "month", "year" o "" si no especifica). Si la fuente indica explícitamente que la oferta es gratuita, devuelve "offerPrice": "Gratis", con moneda y período vacíos. En los demás casos sin precio numérico concreto, DEBES devolver "offerPrice": "Precio a convenir", "offerCurrency": "" y "offerPricePeriod": "".
     - PAÍSES QUE RECIBE / FILTRO POR PASAPORTE (REGLA ESTRICTA): Devuelve "receivingCountriesMode" ("all" | "only" | "except") y "receivingCountries" (array de países en español).
       * Si la web indica explícitamente que aplica a nacionalidades/pasaportes específicos (ej: "ciudadanos del Mercosur", "solo ciudadanos de España, Italia y Francia", "países con convenio Working Holiday: ..."), devuelve "receivingCountriesMode": "only" y lista esos países exactos en "receivingCountries".
       * Si la web indica explícitamente que excluye ciertas nacionalidades (ej: "para extranjeros no residentes en Argentina"), devuelve "receivingCountriesMode": "except" y el/los país(es) excluidos (ej: ["Argentina"]).
@@ -3912,7 +3913,7 @@ GENERA EL OBJETO JSON COMPLETO CUMPLIENDO ESTRICTAMENTE TODAS LAS DIRECTIVAS EDI
         activityCity: String(parsed.activityCity || "").trim(),
         activityCountry: String(parsed.activityCountry || "").trim(),
         applicationDeadline: String(parsed.applicationDeadline || "").trim(),
-        offerPrice: /\d/.test(String(parsed.offerPrice || "")) ? String(parsed.offerPrice).trim() : "Precio a convenir",
+        offerPrice: /\d/.test(String(parsed.offerPrice ?? "")) ? String(parsed.offerPrice).trim() : /^(?:gratis|gratuito|gratuita|sin costo|sin cargo)$/i.test(String(parsed.offerPrice ?? "").trim()) ? "Gratis" : "Precio a convenir",
         offerCurrency: /\d/.test(String(parsed.offerPrice || "")) ? String(parsed.offerCurrency || "").trim() : "",
         offerPricePeriod: (() => {
           if (!/\d/.test(String(parsed.offerPrice || ""))) return "";

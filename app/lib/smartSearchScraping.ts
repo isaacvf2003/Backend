@@ -1,3 +1,4 @@
+import { safeFetchExternalUrl } from "@/app/api/_lib/security";
 export * from "./smartSearchClient";
 
 export interface SanitizedSuggestionItem {
@@ -25,6 +26,7 @@ export interface OfficialWebScrapeResult {
   textSnippet: string;
   extractedAddresses: string[];
   subpageChecked?: string;
+  evidencePages?: Array<{url:string; text:string}>;
   fetchedAt: number;
 }
 
@@ -47,7 +49,7 @@ export interface LivePreviewResultItem {
   score: number;
 }
 
-const SCRAPE_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const SCRAPE_CACHE_TTL_MS = 60 * 60 * 1000;
 const MAX_SCRAPE_CACHE_SIZE = 400;
 const MAX_HTML_BYTES = 150_000;
 const MAX_REDIRECTS = 2;
@@ -874,47 +876,18 @@ async function readBoundedHtml(res: Response, maxBytes: number): Promise<string>
 }
 
 async function safeFetchHtml(urlRaw: string, timeoutMs = 1500): Promise<{ finalUrl: string; html: string } | null> {
-  let currentUrl = urlRaw;
-  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    const validated = await validateSafeExternalUrl(currentUrl);
-    if (!validated) return null;
-
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      const res = await fetch(validated.toString(), {
-        method: "GET",
-        redirect: "manual",
-        headers: {
-          "User-Agent": "Mozilla/5.0 (compatible; TravelgrinSmartSearchBot/2.1)",
-          Accept: "text/html,application/xhtml+xml",
-        },
-        signal: controller.signal,
-      });
-      clearTimeout(timer);
-
-      if (res.status >= 300 && res.status < 400) {
-        const location = res.headers.get("location");
-        if (!location || hop === MAX_REDIRECTS) return null;
-        currentUrl = new URL(location, validated).toString();
-        continue;
-      }
-
-      if (!res.ok) return null;
-      const html = await readBoundedHtml(res, MAX_HTML_BYTES);
-      return { finalUrl: validated.toString(), html };
-    } catch {
-      clearTimeout(timer);
-      return null;
-    }
-  }
-  return null;
+  try {
+    const res = await safeFetchExternalUrl(urlRaw, {
+      headers: { "User-Agent": "Mozilla/5.0 (compatible; TravelgrinSmartSearchBot/2.1)", Accept: "text/html,application/xhtml+xml" },
+    }, timeoutMs, MAX_REDIRECTS);
+    if (!res.ok) return null;
+    return { finalUrl: res.url || urlRaw, html: await readBoundedHtml(res, MAX_HTML_BYTES) };
+  } catch { return null; }
 }
 
 function extractHtmlSignals(html: string, baseUrl: string, focusKeywords: string[]) {
-  const cleanHtml = html
-    .replace(/<script[\s\S]*?<\/script>/gi, " ")
-    .replace(/<style[\s\S]*?<\/style>/gi, " ");
+  const linkHtml = html.replace(/<script[\s\S]*?<\/script>/gi, " ").replace(/<style[\s\S]*?<\/style>/gi, " ");
+  const cleanHtml = linkHtml.replace(/<(nav|footer|header|aside)\b[^>]*>[\s\S]*?<\/\1>/gi, " ");
 
   const titleMatch = cleanHtml.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || "";
   const metaDescMatch =
@@ -924,9 +897,9 @@ function extractHtmlSignals(html: string, baseUrl: string, focusKeywords: string
   const headings = Array.from(cleanHtml.matchAll(/<h[1-3][^>]*>([\s\S]*?)<\/h[1-3]>/gi))
     .slice(0, 15)
     .map((m) => sanitizeSuggestionText(m[1], 140));
-  const paragraphs = Array.from(cleanHtml.matchAll(/<(?:p|li)[^>]*>([\s\S]*?)<\/(?:p|li)>/gi))
-    .slice(0, 30)
-    .map((m) => sanitizeSuggestionText(m[1], 220))
+  const paragraphs = Array.from(cleanHtml.matchAll(/<(?:p|li|tr|article)[^>]*>([\s\S]*?)<\/(?:p|li|tr|article)>/gi))
+    .slice(0, 250)
+    .map((m) => sanitizeSuggestionText(m[1], 480))
     .filter((t) => t.length > 20);
   const addressTags = Array.from(cleanHtml.matchAll(/<address[^>]*>([\s\S]*?)<\/address>/gi))
     .slice(0, 5)
@@ -966,7 +939,7 @@ function extractHtmlSignals(html: string, baseUrl: string, focusKeywords: string
   }
 
   if (baseOrigin) {
-    const anchorMatches = Array.from(cleanHtml.matchAll(/<a[^>]+href=["']([^"'#]+)["'][^>]*>([\s\S]*?)<\/a>/gi)).slice(0, 80);
+    const anchorMatches = Array.from(linkHtml.matchAll(/<a[^>]+href=["']([^"'#]+)["'][^>]*>([\s\S]*?)<\/a>/gi)).slice(0, 300);
     for (const m of anchorMatches) {
       const href = String(m[1] ?? "").trim();
       const label = normalizePlainText(sanitizeSuggestionText(m[2], 60));
@@ -993,8 +966,11 @@ function extractHtmlSignals(html: string, baseUrl: string, focusKeywords: string
   }
 
   offeringLinks.sort((a, b) => (linkScores.get(b) || 0) - (linkScores.get(a) || 0));
-  const textSnippet = [titleMatch, metaDescMatch, ...headings, ...paragraphs]
-    .map(text => sanitizeSuggestionText(text, 400)).filter(Boolean).join("\n").slice(0, 3000);
+  // Keep relevant complete passages ahead of generic institutional content. Do
+  // not concatenate a directory of campus addresses into an offering statement.
+  const relevant = [...paragraphs].sort((a,b)=>focusKeywords.filter(k=>normalizePlainText(b).includes(k)).length-focusKeywords.filter(k=>normalizePlainText(a).includes(k)).length).slice(0,30);
+  const textSnippet = [titleMatch, metaDescMatch, ...relevant, ...headings]
+    .map(text => sanitizeSuggestionText(text, 400)).filter(Boolean).join("\n").slice(0, 4200);
 
   return { textSnippet, extractedAddresses, hqLinks, offeringLinks };
 }
@@ -1020,59 +996,49 @@ export async function safeScrapeOfficialWebsite(
     return { ok: false, url, textSnippet: "", extractedAddresses: [], fetchedAt: Date.now() };
   }
 
-  const cacheKey = `${url}|${wantsAddressOrHq ? "hq" : "gen"}|${focusKeywords.join(",")}`;
+  const cacheKey = `evidence-v2|${url}|${wantsAddressOrHq ? "hq" : "gen"}|${focusKeywords.join(",")}`;
   const cache = getSafeScrapeCache();
   const cached = cache.get(cacheKey);
   if (cached && Date.now() - cached.fetchedAt < SCRAPE_CACHE_TTL_MS) {
     return cached;
   }
 
-  const rootRes = await safeFetchHtml(url, timeoutMs);
+  const deadline = Date.now() + Math.min(4500, Math.max(1500, timeoutMs));
+  const rootRes = await safeFetchHtml(url, Math.min(1500,timeoutMs));
   if (!rootRes || !rootRes.html) {
-    const fail: OfficialWebScrapeResult = {
-      ok: false,
-      url,
-      textSnippet: "",
-      extractedAddresses: [],
-      fetchedAt: Date.now(),
-    };
-    setBoundedCache(cacheKey, fail);
-    return fail;
+    // Do not cache a temporary upstream outage for the normal evidence TTL.
+    return {ok:false,url,textSnippet:"",extractedAddresses:[],fetchedAt:Date.now()};
   }
-
   const rootSignals = extractHtmlSignals(rootRes.html, rootRes.finalUrl, focusKeywords);
-  let combinedText = rootSignals.textSnippet;
+  const evidencePages = [{url:rootRes.finalUrl,text:rootSignals.textSnippet}];
   let combinedAddresses = [...rootSignals.extractedAddresses];
   let subpageChecked: string | undefined;
-
-  const needsSubpageForHq = wantsAddressOrHq && combinedAddresses.length === 0 && rootSignals.hqLinks.length > 0;
-  const needsSubpageForOffering = rootSignals.offeringLinks.length > 0;
-
-  const targetSubpage = needsSubpageForHq
-    ? rootSignals.hqLinks[0]
-    : needsSubpageForOffering
-      ? rootSignals.offeringLinks[0]
-      : undefined;
-
-  if (targetSubpage) {
-    const subRes = await safeFetchHtml(targetSubpage, 1100);
-    if (subRes && subRes.html) {
-      const subSignals = extractHtmlSignals(subRes.html, subRes.finalUrl, focusKeywords);
-      combinedText = `${subSignals.textSnippet}\n${combinedText}`.slice(0, 4200);
-      combinedAddresses = Array.from(
-        new Set([...combinedAddresses, ...subSignals.extractedAddresses])
-      ).slice(0, 4);
-      subpageChecked = subRes.finalUrl;
+  const origin = new URL(rootRes.finalUrl).origin;
+  const visited = new Set([rootRes.finalUrl,url]);
+  let next = [...new Set([...(wantsAddressOrHq?rootSignals.hqLinks.slice(0,1):[]),...rootSignals.offeringLinks])];
+  let requests=0;
+  // At most three internal requests after the root, across two levels.
+  // Fetch the career/service page, then a relevant campus/program page.
+  for(let depth=0;depth<2&&requests<3&&Date.now()<deadline;depth++){
+    const targets=next.filter(link=>!visited.has(link)&&new URL(link).origin===origin).slice(0,depth===0?2:3-requests);
+    if(!targets.length) break;
+    targets.forEach(link=>visited.add(link));
+    requests+=targets.length;
+    const responses=await Promise.all(targets.map(link=>safeFetchHtml(link,Math.min(1400,Math.max(1,deadline-Date.now())))));
+    next=[];
+    for(const res of responses){
+      if(!res?.html||new URL(res.finalUrl).origin!==origin)continue;
+      const signals=extractHtmlSignals(res.html,res.finalUrl,focusKeywords);
+      evidencePages.push({url:res.finalUrl,text:signals.textSnippet});
+      combinedAddresses=[...new Set([...combinedAddresses,...signals.extractedAddresses])].slice(0,4);
+      subpageChecked=res.finalUrl;
+      next.push(...signals.offeringLinks);
     }
   }
-
   const result: OfficialWebScrapeResult = {
-    ok: true,
-    url: rootRes.finalUrl,
-    textSnippet: combinedText,
-    extractedAddresses: combinedAddresses,
-    subpageChecked,
-    fetchedAt: Date.now(),
+    ok:true,url:rootRes.finalUrl,evidencePages,
+    textSnippet:[...evidencePages].reverse().map(page=>page.text).join("\n").slice(0,10000),
+    extractedAddresses:combinedAddresses,subpageChecked,fetchedAt:Date.now(),
   };
 
   setBoundedCache(cacheKey, result);
