@@ -211,14 +211,34 @@ export async function isPromoCodeAlreadyUsedByEmail(
   await ensurePromoCodesTable();
 
   try {
+    const redemptions = await prisma.$queryRawUnsafe<Array<{ promo_id: string }>>(
+      `
+        SELECT r.promo_id
+        FROM promo_redemptions r
+        JOIN promo_codes c ON c.id = r.promo_id
+        WHERE LOWER(r.email) = $1
+          AND UPPER(c.code) = $2
+          AND ($3::text IS NULL OR r.service_id != $3)
+        LIMIT 1
+      `,
+      email,
+      code,
+      excludeServiceId || null,
+    );
+    if (redemptions.length > 0) return true;
+  } catch {
+    // fallback if promo_redemptions table is not initialized yet
+  }
+
+  try {
     const services = await prisma.$queryRawUnsafe<Array<{ id: string; whatSearching: string | null }>>(
       `
         SELECT id, "whatSearching"
         FROM travel_services
         WHERE LOWER(email) = $1
           AND ($2::text IS NULL OR id != $2)
-          AND LOWER(COALESCE(status, '')) NOT IN ('pendiente_pago', 'pago_cancelado', 'pago_fallido', 'rechazado', 'rejected', 'cancelled', 'eliminado', 'draft')
-          AND UPPER(COALESCE("whatStop", '')) NOT IN ('RECHAZADO', 'REJECTED', 'CANCELLED', 'ELIMINADO')
+          AND LOWER(COALESCE(NULLIF("whatStop", ''), status, '')) NOT IN ('pendiente_pago', 'pago_cancelado', 'pago_fallido', 'rechazado', 'rejected', 'cancelled', 'canceled', 'eliminado', 'draft')
+          AND UPPER(COALESCE("whatStop", '')) NOT IN ('PENDIENTE_PAGO', 'PAGO_CANCELADO', 'PAGO_FALLIDO', 'RECHAZADO', 'REJECTED', 'CANCELLED', 'CANCELED', 'ELIMINADO', 'DRAFT')
       `,
       email,
       excludeServiceId || null,

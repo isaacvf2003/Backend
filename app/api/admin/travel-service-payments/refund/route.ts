@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import prisma from "@/app/lib/prisma";
+import { ensureSameOriginRequest } from "@/app/api/_lib/auth";
 import { requireAdmin } from "@/app/api/_lib/guard";
 import { createDlocalGoRefund } from "@/app/api/_lib/dlocalgo";
 import { getLatestTravelServicePaymentByServiceId } from "@/app/api/_lib/travelServiceBilling";
@@ -99,12 +100,17 @@ function pickEffectivePayment<T extends { status?: unknown; returnStatus?: unkno
 
 function mapProviderRefundStatus(value: unknown) {
   const normalized = normalizeRefundStatus(value);
-  if (normalized === "success") return "refunded" as const;
-  if (normalized === "pending") return "refund_processing" as const;
+  if (["success", "completed", "approved", "paid", "refunded"].includes(normalized)) return "refunded" as const;
+  if (["pending", "processing", "in_process", "authorized"].includes(normalized)) return "refund_processing" as const;
   return "refund_failed" as const;
 }
 
 export async function POST(request: NextRequest) {
+  try {
+    await ensureSameOriginRequest();
+  } catch {
+    return NextResponse.json({ ok: false, error: "Origen no autorizado." }, { status: 403 });
+  }
   const { error } = await requireAdmin();
   if (error) return error;
 

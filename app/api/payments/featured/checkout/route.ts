@@ -1,9 +1,9 @@
 import { ensureMailDelivery, queueReceipt, deliverReceipt } from "@/app/api/_lib/mailDelivery";
 import { NextResponse } from "next/server";
 import { resolveFeaturedPlanPriceByCountry } from "@/app/api/_lib/featuredPlanPricing";
-import { createDlocalGoFeaturedCheckout } from "@/app/api/_lib/dlocalgo";
+import { createDlocalGoFeaturedCheckout, DlocalGoApiError } from "@/app/api/_lib/dlocalgo";
 import { createPendingTravelServicePayment, createCompletedTravelServicePayment, updateTravelServicePaymentByReference, ensureTravelServicePaymentsTable } from "../../../_lib/travelServiceBilling";
-import { checkPromoCodeValidity, bindPromoReservation, ensurePromoRedemptionsTable, normalizePromoCode, reservePromoRedemption, type PromoCodeRecord } from "@/app/api/_lib/promoCodes";
+import { checkPromoCodeValidity, bindPromoReservation, ensurePromoRedemptionsTable, normalizePromoCode, releasePromoReservation, reservePromoRedemption, type PromoCodeRecord } from "@/app/api/_lib/promoCodes";
 import { isVerifiedPartner, mayAccessCheckout, verifiedPortalEmail } from "@/app/api/_lib/checkoutAccess";
 import { prisma } from "@/app/lib/prisma";
 import { rateLimitShared, rateLimitSharedGlobal, rejectLargeRequest } from "@/app/api/_lib/security";
@@ -17,8 +17,29 @@ function parseJsonObject(value: unknown): Record<string, unknown> {
     return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
   } catch { return {}; }
 }
+function resolveTrustedFrontendBase(req: Request) {
+  const configured = [
+    process.env.FRONTEND_URL,
+    process.env.NEXT_PUBLIC_SITE_URL,
+    process.env.NEXT_PUBLIC_APP_URL,
+    process.env.APP_URL,
+    ...String(process.env.API_CORS_ORIGINS ?? "").split(","),
+  ]
+    .map((value) => String(value ?? "").trim().replace(/\/$/, ""))
+    .filter(Boolean);
+  const rawOrigin = String(req.headers.get("origin") ?? "").trim().replace(/\/$/, "");
+  if (rawOrigin) {
+    try {
+      const origin = new URL(rawOrigin).origin.replace(/\/$/, "");
+      if (configured.includes(origin)) return origin;
+    } catch {}
+  }
+  return String(process.env.FRONTEND_URL || process.env.NEXT_PUBLIC_SITE_URL || "https://www.travelgrin.com").replace(/\/$/, "");
+}
+
 const denied = () => NextResponse.json({ ok: false, error: "Solicitud no autorizada." }, { status: 403 });
 export async function POST(req: Request) {
+  let pendingCheckout: { serviceId: string; externalReference: string; hasPromo: boolean } | null = null;
   try {
     const limited = await rateLimitShared(req, "featured_checkout", 8, 60_000);
     if (limited) return limited;
@@ -51,7 +72,7 @@ export async function POST(req: Request) {
     const email = service.email.trim().toLowerCase();
     const country = String(service.country || service.destinationCountry || "").trim();
     const locale = ["es", "en", "pt", "it"].includes(body.locale) ? body.locale : "es";
-    const frontendBase = String(process.env.FRONTEND_URL || process.env.NEXT_PUBLIC_SITE_URL || "https://www.travelgrin.com").replace(/\/$/, "");
+    const frontendBase = resolveTrustedFrontendBase(req);
     const successUrl = `${frontendBase}/featured-payment-return?status=success&serviceId=${encodeURIComponent(serviceId)}&locale=${locale}`;
     const cancelUrl = `${frontendBase}/featured-payment-return?status=cancel&serviceId=${encodeURIComponent(serviceId)}&locale=${locale}`;
     await ensureTravelServicePaymentsTable();
@@ -64,7 +85,7 @@ export async function POST(req: Request) {
     if (existing[0]?.status === "paid") return NextResponse.json({ ok: true, redirectUrl: successUrl, providerMode: "already_paid", externalReference: existing[0].external_reference });
     if (existing[0]?.checkout_url) return NextResponse.json({ ok: true, redirectUrl: existing[0].checkout_url, providerMode: "existing", externalReference: existing[0].external_reference });
     if (existing.length) return NextResponse.json({ ok: false, error: "El pago ya está en preparación o necesita revisión. No se ha generado un nuevo cobro." }, { status: 409 });
-    if (!["pendiente_pago", "pago_cancelado", "pago_fallido"].includes(String(service.whatStop || service.status))) return NextResponse.json({ ok: false, error: "La solicitud no está pendiente de pago." }, { status: 409 });
+    if (!["pendiente_pago", "pago_cancelado", "pago_fallido"].includes(String(service.whatStop || service.status || "").trim().toLowerCase())) return NextResponse.json({ ok: false, error: "La solicitud no está pendiente de pago." }, { status: 409 });
 
     const rule = await resolveFeaturedPlanPriceByCountry(country, "featured_120d");
     if (rule.id === "fallback" || !Number.isFinite(rule.amount) || rule.amount <= 0) return NextResponse.json({ ok: false, error: "El destacado no tiene un precio activo." }, { status: 409 });
@@ -108,20 +129,54 @@ export async function POST(req: Request) {
     }
     // Outside the transaction: external requests can take time and cannot be rolled back.
     // A timeout leaves an auditable pending operation; do not blindly create a second charge.
+    // A deterministic 4xx rejection from dLocal Go guarantees no payment was created, so we mark it rejected and release any coupon reservation.
+    pendingCheckout = { serviceId, externalReference: pending.externalReference, hasPromo: Boolean(promo) };
     const checkout = await createDlocalGoFeaturedCheckout({
       serviceId, externalReference: pending.externalReference, country, currency, amount: finalAmount, promoCode, email,
       title: "Travelgrin Featured Publication",
       description: `Travelgrin Featured Publication - ${durationDays} days`,
       locale, successUrl, cancelUrl, planType: "featured_120d",
     });
+    pendingCheckout = null;
     await updateTravelServicePaymentByReference(pending.externalReference, {
       providerPaymentId: checkout.id, merchantCheckoutToken: checkout.merchant_checkout_token, checkoutUrl: checkout.redirectUrl,
       raw: { providerMode: checkout.providerMode, durationDays, providerRaw: checkout.raw ?? null },
     });
     return NextResponse.json({ ok: true, redirectUrl: checkout.redirectUrl, providerMode: checkout.providerMode, externalReference: pending.externalReference });
   } catch (error) {
+    if (pendingCheckout && error instanceof DlocalGoApiError && error.isClientError) {
+      const failed = pendingCheckout;
+      await prisma.$transaction(async tx => {
+        await updateTravelServicePaymentByReference(failed.externalReference, {
+          status: "failed",
+          returnStatus: "rejected",
+          raw: { providerHttpStatus: error.status, providerRejectedBeforeCreate: true },
+        }, tx);
+        if (failed.hasPromo) {
+          await releasePromoReservation(tx, failed.serviceId, failed.externalReference);
+        }
+        const currentRows = await tx.$queryRaw<Array<{ whatSearching: string | null }>>`
+          SELECT "whatSearching" FROM travel_services WHERE id = ${failed.serviceId} FOR UPDATE
+        `;
+        if (currentRows[0]) {
+          const currentExtra = parseJsonObject(currentRows[0].whatSearching);
+          const nextExtra = {
+            ...currentExtra,
+            paymentStatus: "failed",
+            paymentReturnStatus: "rejected",
+            ...(failed.hasPromo ? { promoCodeCounted: false, promoReservationReleasedAt: new Date().toISOString() } : {}),
+          };
+          await tx.travelService.update({
+            where: { id: failed.serviceId },
+            data: { whatSearching: JSON.stringify(nextExtra), whatStop: "pago_fallido" },
+          });
+        }
+      }).catch(() => null);
+      console.error("[featured checkout] provider rejected payment creation", { status: error.status });
+      return NextResponse.json({ ok: false, error: "El proveedor de pagos rechazó la operación. Verificá los datos o intentá nuevamente." }, { status: 502 });
+    }
     if (error instanceof Error && ["PROMO_NOT_AVAILABLE","CHECKOUT_CONFLICT"].includes(error.message)) return NextResponse.json({ ok: false, error: "El cupón o la solicitud cambió. Recarga antes de continuar." }, { status: 409 });
-    console.error("[featured checkout] request failed");
+    console.error("[featured checkout] request failed", error instanceof DlocalGoApiError ? { status: error.status } : undefined);
     return NextResponse.json({ ok: false, error: "No se pudo iniciar el pago. Consulta el estado antes de reintentar." }, { status: 503 });
   }
 }

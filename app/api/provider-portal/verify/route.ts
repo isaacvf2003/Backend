@@ -28,19 +28,31 @@ export async function GET(req: Request) {
   const url = new URL(req.url);
   const token = String(url.searchParams.get("token") ?? "").trim();
   const resumeToken = String(url.searchParams.get("resume") ?? "").trim();
-
-  // If the user already has an active session cookie on their browser, redirect to panel without error
   const activeSession = await getProviderPortalSession();
-  if (activeSession?.email) {
-    return NextResponse.redirect(buildRedirectUrl("ok"));
-  }
 
   if (!token) {
+    if (activeSession?.email) {
+      return NextResponse.redirect(buildRedirectUrl("ok"));
+    }
     return NextResponse.redirect(buildRedirectUrl("invalid"));
   }
 
   const email = await consumeProviderPortalMagicLink(token);
   if (!email) {
+    // If the user already clicked this link and has an active session, preserve any valid resume action.
+    if (activeSession?.email) {
+      let existingResumeParams: { action?: "resume_submission"; submissionId?: string } | undefined;
+      if (resumeToken) {
+        const resumePayload = verifyProviderPortalResumeToken(resumeToken);
+        if (resumePayload && resumePayload.email === activeSession.email) {
+          existingResumeParams = {
+            action: "resume_submission",
+            submissionId: resumePayload.submissionId,
+          };
+        }
+      }
+      return NextResponse.redirect(buildRedirectUrl("ok", existingResumeParams));
+    }
     return NextResponse.redirect(buildRedirectUrl("invalid"));
   }
 

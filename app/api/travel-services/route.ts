@@ -8,7 +8,7 @@ import { prisma } from '@/app/lib/prisma'
 import { NextResponse } from 'next/server'
 import { sendNeedsInfoEmail, sendPublicationChangeStatusEmail, sendRejectedEmail, sendTravelServiceStatusEmail } from '@/app/api/_lib/adminMail';
 import { getTravelServiceHistorySourceById, upsertDashboardServiceHistory } from '@/app/api/_lib/dashboardHistory';
-import { checkPromoCodeValidity, findPromoCodeByCode, normalizePromoCode, promoCodeStatus } from '@/app/api/_lib/promoCodes';
+import { checkPromoCodeValidity, normalizePromoCode } from '@/app/api/_lib/promoCodes';
 import { createProviderPortalMagicLink, createProviderPortalResumeMagicLink, getFrontendBaseUrl, getProviderPortalProfileName } from '@/app/api/_lib/providerPortal';
 import { createCompletedTravelServicePayment, getLatestTravelServicePaymentByServiceId } from '@/app/api/_lib/travelServiceBilling';
 import { normalizeProviderPaymentStatusForService } from '@/app/api/_lib/travelServicePaymentFlow';
@@ -247,7 +247,7 @@ async function findSourcePublicationForProvider(extra: Record<string, unknown>, 
   if (sourcePublicationId) {
     const rows = await prisma.$queryRawUnsafe<Array<Record<string, unknown>>>(
       `
-        SELECT id, title, featured, fields, "descriptionI18n"
+        SELECT id, title, "titleI18n", featured, fields, "descriptionI18n", images, expiration
         FROM publications
         WHERE id = $1
         LIMIT 1
@@ -260,7 +260,7 @@ async function findSourcePublicationForProvider(extra: Record<string, unknown>, 
   if (!sourceServiceId) return null;
   const rows = await prisma.$queryRawUnsafe<Array<Record<string, unknown>>>(
     `
-      SELECT id, title, featured, fields, "descriptionI18n"
+      SELECT id, title, "titleI18n", featured, fields, "descriptionI18n", images, expiration
       FROM publications
       WHERE COALESCE(fields->>'sourceServiceId', '') = $1
         AND LOWER(COALESCE(fields->>'providerEmail', fields->>'portalOwnerEmail', fields->>'ownerEmail', '')) = $2
@@ -293,8 +293,15 @@ async function applyPublicationRenewalRequest(extra: Record<string, unknown>, se
     : requestKind === "renew_featured_120d"
       ? "featured"
       : "basic_free";
-  const nextExpiration = approvalExpiryForPlan(planType, new Date(), Number(extra.planDurationDays ?? 120)).toISOString();
-  const nowIso = new Date().toISOString();
+  const now = new Date();
+  const existingExp = publication.expiration ? new Date(String(publication.expiration)) : null;
+  const isSamePlan = (planType === "featured" && Boolean(publication.featured)) || (planType === "basic_free" && !Boolean(publication.featured));
+  const renewalBase = isSamePlan && existingExp && !Number.isNaN(existingExp.getTime()) && existingExp.getTime() > now.getTime()
+    ? existingExp
+    : now;
+  const nextExpiration = approvalExpiryForPlan(planType, renewalBase, Number(extra.planDurationDays ?? 120)).toISOString();
+  extra.expirationAt = nextExpiration;
+  const nowIso = now.toISOString();
   const patch = {
     lastRenewalRequestId: serviceId,
     lastRenewedAt: nowIso,
@@ -588,111 +595,47 @@ export async function GET() {
 
     const schema = await detectServiceSchema();
 
-    // Auto-heal any stuck free promo submissions (e.g. status 'pendiente_pago' with $0 promo)
+    // Reconcile only rows that already have a confirmed paid payment record or an atomically counted free promo.
+    // Never grant free status from unverified promo codes or client-supplied metadata.
     try {
       const stuckRows = await prisma.$queryRawUnsafe<Array<{ id: string; whatSearching: string | null; email: string | null }>>(`
-        SELECT id, ${q(schema.searchingCol)} as "whatSearching", email
-        FROM ${q('travel_services')}
-        WHERE LOWER(COALESCE(${q(schema.statusCol)}, '')) = 'pendiente_pago'
+        SELECT ts.id, ts.${q(schema.searchingCol)} as "whatSearching", ts.email
+        FROM ${q('travel_services')} ts
+        WHERE LOWER(COALESCE(ts.${q(schema.statusCol)}, '')) = 'pendiente_pago'
+          AND EXISTS (
+            SELECT 1 FROM travel_service_payments p
+            WHERE p.service_id = ts.id AND p.status = 'paid'
+          )
       `);
       for (const row of stuckRows) {
         const extra = parseExtraData(row.whatSearching);
-        const code = String(extra.promoCode ?? extra.promo_code ?? "").trim();
-        const promoMeta = extra.promoMeta && typeof extra.promoMeta === "object" ? (extra.promoMeta as Record<string, unknown>) : null;
-        let isFree = false;
-        let effectiveDuration = Number(extra.planDurationDays ?? 120);
+        const effectiveDuration = Math.max(1, Math.round(Number(extra.planDurationDays ?? 120)));
+        const patchedExtra = {
+          ...extra,
+          paymentStatus: "paid",
+          planDurationDays: effectiveDuration,
+          statusUpdatedAt: new Date().toISOString(),
+        };
 
-        if (code) {
-          const promo = await findPromoCodeByCode(code);
-          if (promo && (promo.customPrice === 0 || promo.discountPercent === 100)) {
-            isFree = true;
-            if (promo.durationDays && promo.durationDays > 0) {
-              effectiveDuration = promo.durationDays;
-            }
-          }
-        }
+        await prisma.$executeRawUnsafe(`
+          UPDATE ${q('travel_services')}
+          SET ${q(schema.statusCol)} = 'pendiente',
+              ${q(schema.searchingCol)} = $2,
+              ${q('updatedAt')} = NOW()
+          WHERE id = $1
+        `, row.id, JSON.stringify(patchedExtra));
 
-        if (!isFree && promoMeta) {
-          const disc = Number(promoMeta.discountPercent ?? 0);
-          const customP = promoMeta.customPrice !== null && promoMeta.customPrice !== undefined ? Number(promoMeta.customPrice) : null;
-          if (disc === 100 || customP === 0) {
-            isFree = true;
-            if (Number(promoMeta.durationDays) > 0) {
-              effectiveDuration = Number(promoMeta.durationDays);
-            }
-          }
-        }
-
-        if (!isFree && (extra.paymentStatus === "paid" || extra.isFreePromo === true)) {
-          isFree = true;
-        }
-
-        // Also check if title or plan says 180 days
-        const requestedPlanStr = String(extra.requestedPlan ?? extra.publicationPlan ?? "").toLowerCase();
-        if (requestedPlanStr.includes("180") && effectiveDuration < 180) {
-          effectiveDuration = 180;
-        }
-
-        if (isFree) {
-          const patchedExtra = {
-            ...extra,
-            paymentStatus: "paid",
-            discountedPlanAmount: 0,
-            planDurationDays: effectiveDuration,
-            requestedPlan: extra.publicationPlan === "monthly" ? "Plan mensual" : `Destacado ${effectiveDuration} días`,
-            planType: extra.publicationPlan === "monthly" ? "featured_monthly" : "featured_120d",
-            statusUpdatedAt: new Date().toISOString(),
-          };
-
-          await prisma.$executeRawUnsafe(`
-            UPDATE ${q('travel_services')}
-            SET ${q(schema.statusCol)} = 'pendiente',
-                ${q(schema.searchingCol)} = $2,
-                ${q('updatedAt')} = NOW()
-            WHERE id = $1
-          `, row.id, JSON.stringify(patchedExtra));
-
-          await prisma.$executeRawUnsafe(`
-            UPDATE travel_service_payments
-            SET status = 'paid',
-                amount = 0,
-                currency = COALESCE(currency, 'USD'),
-                provider = 'promo_code',
-                promo_code = COALESCE(NULLIF($2, ''), promo_code),
-                plan_type = $3,
-                requested_plan = $4,
-                paid_at = NOW(),
-                updated_at = NOW()
-            WHERE service_id = $1
-          `, row.id, code, patchedExtra.planType, patchedExtra.requestedPlan);
-
-          // If no payment record existed, create one
-          const existingPayments = await prisma.$queryRawUnsafe<Array<{ id: string }>>(
-            `SELECT id FROM travel_service_payments WHERE service_id = $1 LIMIT 1`,
-            row.id,
-          );
-          if (!existingPayments.length) {
-            await prisma.$executeRawUnsafe(`
-              INSERT INTO travel_service_payments (
-                id, service_id, payer_email, amount, currency, status, provider, promo_code, payment_type, plan_type, requested_plan, paid_at, created_at, updated_at
-              ) VALUES (
-                $1, $2, $3, 0, 'USD', 'paid', 'promo_code', $4, 'one_time', $5, $6, NOW(), NOW(), NOW()
-              )
-            `, crypto.randomUUID(), row.id, row.email || "", code || null, patchedExtra.planType, patchedExtra.requestedPlan);
-          }
-
-          const createdHistory = await getTravelServiceHistorySourceById(row.id);
-          if (createdHistory) {
-            await syncTravelServiceHistorySafely({
-              ...createdHistory,
-              lifecycleStatus: "pendiente",
-              isDeleted: false,
-            });
-          }
+        const createdHistory = await getTravelServiceHistorySourceById(row.id);
+        if (createdHistory) {
+          await syncTravelServiceHistorySafely({
+            ...createdHistory,
+            lifecycleStatus: "pendiente",
+            isDeleted: false,
+          });
         }
       }
     } catch (e) {
-      console.error("[travel-services GET auto-heal] Error healing stuck promo services:", e);
+      console.error("[travel-services GET auto-heal] Error reconciling paid services:", e);
     }
     const rows = await prisma.$queryRawUnsafe<Array<Record<string, unknown>>>(`
       SELECT
@@ -1154,7 +1097,10 @@ export async function PUT(request: Request) {
     const isPublicationChangeRequest = isPublicationLinkedReviewRequest(extra);
     const isPublicationRenewalRequest = isPublicationLinkedRenewalRequest(extra);
     let publicationChangeResult: { applied: boolean; publicationTitle: string; publicationUrl: string } | null = null;
-    if ((isPublicationChangeRequest || isPublicationRenewalRequest) && ["aprobado", "approved", "accepted"].includes(status)) {
+    if (isPublicationRenewalRequest && ["aprobado", "approved", "accepted"].includes(status)) {
+      const ownerEmail = resolvePortalOwnerEmail(extra, target.email);
+      publicationChangeResult = await applyPublicationRenewalRequest(extra, id, ownerEmail);
+    } else if (isPublicationChangeRequest && ["aprobado", "approved", "accepted"].includes(status)) {
       const ownerEmail = resolvePortalOwnerEmail(extra, target.email);
       publicationChangeResult = await applyPublicationChangeRequest(extra, id, ownerEmail);
     }

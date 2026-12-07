@@ -39,7 +39,7 @@ export async function isVerifiedPartner(email: string) {
   const rows = await prisma.$queryRaw<Array<{ id: string }>>`
     SELECT id FROM travel_services
     WHERE LOWER(email) = ${verified} AND "isIntermediario" = TRUE
-      AND LOWER(COALESCE(status, '')) IN ('aprobado','approved','accepted')
+      AND LOWER(COALESCE(NULLIF("whatStop", ''), status, '')) IN ('aprobado','approved','accepted')
     LIMIT 1
   `;
   return rows.length > 0;

@@ -83,6 +83,18 @@ export type DlocalGoRefundDetails = {
   raw: unknown;
 };
 
+export class DlocalGoApiError extends Error {
+  readonly status: number;
+  readonly isClientError: boolean;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "DlocalGoApiError";
+    this.status = status;
+    this.isClientError = status >= 400 && status < 500;
+  }
+}
+
 function cleanEnvValue(val: unknown): string {
   return String(val ?? "")
     .trim()
@@ -258,7 +270,7 @@ function isGlobalCountrySelection(value?: string | null) {
     .normalize("NFD")
     .replace(/\p{Diacritic}/gu, "");
   if (!normalized) return false;
-  return ["all", "all countries", "todos", "todos los paises", "todos los paÃ­ses", "default", "global"].includes(normalized);
+  return ["all", "all countries", "todos", "todos los paises", "default", "global"].includes(normalized);
 }
 
 export function resolveDlocalGoCountry(
@@ -275,18 +287,6 @@ export function resolveDlocalGoCountry(
 
 export function normalizeSubscriptionCountryCode(value?: string | null) {
   return resolveDlocalGoCountry(value, { allowGlobal: true })?.countryCode ?? undefined;
-  const raw = String(value ?? "").trim();
-  if (!raw) return undefined;
-  const normalized = raw
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/\p{Diacritic}/gu, "");
-
-  if (["all", "all countries", "todos los paises", "todos los países", "default", "global"].includes(normalized)) {
-    return "ALL";
-  }
-
-  return normalizeCountryCode(raw);
 }
 
 export function buildDlocalGoSubscriptionCheckoutUrl(input: {
@@ -420,7 +420,7 @@ async function requestDlocalGo(method: "GET" | "POST", path: string, body?: Reco
         }
 
         const errorMsg = String((data as any)?.error ?? (data as any)?.message ?? "Error operando con dLocal Go.");
-        lastError = new Error(errorMsg);
+        lastError = new DlocalGoApiError(errorMsg, response.status);
 
         const isAuthError =
           response.status === 401 ||
@@ -432,6 +432,9 @@ async function requestDlocalGo(method: "GET" | "POST", path: string, body?: Reco
           throw lastError;
         }
       } catch (err) {
+        if (err instanceof DlocalGoApiError && err.status !== 401 && err.status !== 403) {
+          throw err;
+        }
         if (err instanceof Error && !err.message.toLowerCase().includes("credentials") && !err.message.toLowerCase().includes("authorization")) {
           throw err;
         }

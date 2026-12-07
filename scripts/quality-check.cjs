@@ -420,5 +420,29 @@ function load(file) {
   assert.ok(!protectedEmoji.text.includes('👤'), 'Emoji must be replaced by token before translation');
   assert.equal(enc.restoreProtectedEmojis(protectedEmoji.text.replace('¿Para quién?', 'Who is it for?'), protectedEmoji.emojis), '👤 Who is it for? 💡 Info');
 
-  console.log('PASS: admin sessions, OTP isolation, allowlist, private fields, visibility, SSRF, automation token, emoji protection, media path safety and sitemap/media regression checks');
+  // dLocal Go sandbox, partner status, refund mapping and renewal regression checks
+  const dlocal = load('app/api/_lib/dlocalgo');
+  const err400 = new dlocal.DlocalGoApiError('Bad request', 400);
+  const err503 = new dlocal.DlocalGoApiError('Unavailable', 503);
+  assert.equal(err400.isClientError, true);
+  assert.equal(err503.isClientError, false);
+  assert.equal(dlocal.normalizeSubscriptionCountryCode('Argentina'), 'AR');
+  assert.equal(dlocal.normalizeSubscriptionCountryCode('Todos los países'), undefined);
+
+  const checkoutAccessSource = fs.readFileSync(path.join(root, 'app/api/_lib/checkoutAccess.ts'), 'utf8');
+  assert.ok(checkoutAccessSource.includes('NULLIF("whatStop", \'\')'), 'isVerifiedPartner must read whatStop status column');
+  const promoSource = fs.readFileSync(path.join(root, 'app/api/_lib/promoCodes.ts'), 'utf8');
+  assert.ok(promoSource.includes("'PENDIENTE_PAGO', 'PAGO_CANCELADO', 'PAGO_FALLIDO'"), 'isPromoCodeAlreadyUsedByEmail must exclude unpaid/cancelled whatStop states');
+  assert.ok(serviceSource.includes('applyPublicationRenewalRequest(extra, id, ownerEmail)'), 'PUT /api/travel-services must apply renewal helper for renewal requests');
+  assert.ok(serviceSource.includes('SELECT id, title, "titleI18n", featured, fields, "descriptionI18n", images, expiration'), 'findSourcePublicationForProvider must select titleI18n, images and expiration');
+  const refundSource = fs.readFileSync(path.join(root, 'app/api/admin/travel-service-payments/refund/route.ts'), 'utf8');
+  const refundMapStart = refundSource.indexOf('function mapProviderRefundStatus(');
+  const refundMapEnd = refundSource.indexOf('export async function POST(', refundMapStart);
+  assert.ok(refundMapStart >= 0 && refundMapEnd > refundMapStart);
+  const mapRefund = new Function('normalizeRefundStatus', ts.transpileModule(refundSource.slice(refundMapStart, refundMapEnd), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText + '\nreturn mapProviderRefundStatus;')(v => String(v ?? '').trim().toLowerCase());
+  for (const okStatus of ['SUCCESS', 'COMPLETED', 'APPROVED', 'PAID', 'REFUNDED']) assert.equal(mapRefund(okStatus), 'refunded');
+  for (const pendingStatus of ['PENDING', 'PROCESSING', 'IN_PROCESS', 'AUTHORIZED']) assert.equal(mapRefund(pendingStatus), 'refund_processing');
+  assert.equal(mapRefund('REJECTED'), 'refund_failed');
+
+  console.log('PASS: admin sessions, OTP isolation, allowlist, private fields, visibility, SSRF, automation token, emoji protection, dLocalGo/refund/renewal and media regression checks');
 })().catch(error => { console.error(error); process.exitCode = 1; });
