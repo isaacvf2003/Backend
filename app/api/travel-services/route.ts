@@ -1,3 +1,4 @@
+import { providerLinksAreSafe } from "@/app/lib/providerLinks";
 import { ensureMailDelivery, queueReceipt, deliverReceipt } from "@/app/api/_lib/mailDelivery";
 import { isVerifiedPartner, setCheckoutAccess, verifiedPortalEmail, verifySubmissionChallengeDetailed } from "@/app/api/_lib/checkoutAccess";
 import { resolveFeaturedPlanPriceByCountry } from "@/app/api/_lib/featuredPlanPricing";
@@ -427,7 +428,10 @@ async function applyPublicationChangeRequest(extra: Record<string, unknown>, ser
       const title = String(entry.title ?? "").trim().toLowerCase();
       return title !== "incluye" && title !== "no incluye";
     });
-  let resolvedExtraDescriptions = [...existingExtras, ...extraDescriptionsList];
+  const extraProviderBlocks = [{key:"requirements",titles:{es:"Requisitos",en:"Requirements",pt:"Requisitos",it:"Requisiti"}},{key:"availability",titles:{es:"Disponibilidad y duración",en:"Availability and duration",pt:"Disponibilidade e duração",it:"Disponibilità e durata"}}] as const;
+  const safePlain=(value:unknown)=>text(value,500).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+  let resolvedExtraDescriptions = [...existingExtras.filter(entry=>!extraProviderBlocks.some(block=>entry.providerFieldKey===block.key && extra[block.key]!==undefined)), ...extraDescriptionsList];
+  for(const block of extraProviderBlocks){const content=safePlain(extra[block.key]);if(content)resolvedExtraDescriptions.push({providerFieldKey:block.key,title:block.titles[locale as keyof typeof block.titles]||block.titles.es,titleI18n:block.titles,body:content,bodyI18n:{[locale]:content},visibleInCard:false});}
 
   if (requestKind === "downgrade_free") {
     resolvedImageAssets = [];
@@ -458,7 +462,7 @@ async function applyPublicationChangeRequest(extra: Record<string, unknown>, ser
     publicationPlan: planType,
     planType,
     publisherName: text(extra.name, 160) || currentFields.publisherName || null,
-    categorySelections: category,
+    categorySelections: Array.from(new Set([...category,...arrayOfText(extra.filterSelections,20)])),
     subcategorySelections: category.slice(1),
     typeProfile,
     providerTypes: typeProfile,
@@ -472,11 +476,18 @@ async function applyPublicationChangeRequest(extra: Record<string, unknown>, ser
       city: text(extra.headquarterCity ?? extra.city, 120),
       mapUrl: text(extra.headquarterMapUrl ?? extra.destinationMapUrl, 700),
     }].filter((entry) => entry.country || entry.city || entry.mapUrl),
-    receivingCountriesMode: text(extra.receivingCountriesMode, 20) === "only" ? "only" : "all",
+    receivingCountriesMode: ["only","except"].includes(text(extra.receivingCountriesMode,20)) ? text(extra.receivingCountriesMode,20) : "all",
+    providerActivities: extra.activity===undefined?currentFields.providerActivities:arrayOfText(extra.activity,12),
+    providerModalities: extra.modality===undefined?currentFields.providerModalities:arrayOfText(extra.modality,12),
+    providerStartYear: text(extra.providerStartYear,4)||currentFields.providerStartYear||null,
+    providerInfo: safePlain(extra.providerDescription)||currentFields.providerInfo||null,
+    ...(text(extra.providerDescription,500)?{providerInfoI18n:{...(currentFields.providerInfoI18n&&typeof currentFields.providerInfoI18n==="object"?currentFields.providerInfoI18n:{}),[locale]:safePlain(extra.providerDescription)}}:{}),
+    ...(extra.requirements!==undefined?{requirements:text(extra.requirements,500)}:{}),
+    ...(extra.availability!==undefined?{availability:text(extra.availability,500)}:{}),
     receivingCountries: arrayOfText(extra.receivingCountries, 80),
     priceByCurrency,
     priceNegotiable: extra.priceNegotiable === true,
-    pricePeriod: text(extra.pricePeriod, 40) || "month",
+    pricePeriod: text(extra.pricePeriod,40),
     socialLinksDetailed,
     socialLinks: socialLinksRecord,
     extraDescriptions: resolvedExtraDescriptions,
@@ -764,6 +775,8 @@ export async function POST(request: Request) {
     const globalLimited = await rateLimitSharedGlobal("travel_service_post_global", 150, 60_000);
     if (globalLimited) return globalLimited;
     const body = await request.json();
+    if (!body || typeof body!=="object" || Array.isArray(body)) return NextResponse.json({ok:false,error:"Invalid form"},{status:400});
+    if (String(body.taxonomyType||"oferente").trim().toLowerCase()==="oferente" && !providerLinksAreSafe(body)) return NextResponse.json({ok:false,errorCode:"unsafe_provider_link",error:"Invalid public website, contact link or map URL."},{status:400});
     const id = crypto.randomUUID();
     const schema = await detectServiceSchema();
     const rawPlan = String(body.publicationPlan ?? "basic_free").trim().toLowerCase();
@@ -903,6 +916,13 @@ export async function POST(request: Request) {
       phone: body.phone ?? "",
       city: body.city ?? "",
       destinationMapUrl: body.destinationMapUrl ?? "",
+      destinationCity: body.destinationCity ?? body.city ?? "",
+      isOfrezco: body.isOfrezco===true,
+      isIntermediario: body.isIntermediario===true,
+      providerDescription: text(body.providerDescription,500),
+      providerStartYear: text(body.providerStartYear,4),
+      requirements: text(body.requirements,500),
+      availability: text(body.availability,500),
       whatSearching: body.whatSearching ?? "",
       whatStop: body.whatStop ?? "",
       headquarterCountry: body.headquarterCountry ?? "",
@@ -910,6 +930,7 @@ export async function POST(request: Request) {
       headquarterMapUrl: body.headquarterMapUrl ?? "",
       activity: body.activity ?? [],
       modality: body.modality ?? [],
+      filterSelections: arrayOfText(body.filterSelections,20),
       languages: body.languages ?? [],
       receivingCountriesMode: body.receivingCountriesMode ?? "all",
       receivingCountries: body.receivingCountries ?? [],
@@ -929,6 +950,7 @@ export async function POST(request: Request) {
       currency: body.currency ?? "",
       priceByCurrency: body.priceByCurrency ?? [],
       priceNegotiable: body.priceNegotiable === true,
+      pricePeriod: ["month","week","day","year","once"].includes(String(body.pricePeriod))?String(body.pricePeriod):"",
       promoCode: requestedPromoCode,
       promoMeta,
       category: body.category ?? [],

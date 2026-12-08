@@ -1,3 +1,4 @@
+import { providerLinksAreSafe } from "@/app/lib/providerLinks";
 import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { prisma } from "@/app/lib/prisma";
@@ -137,13 +138,21 @@ function sanitizePublicationChange(body: Record<string, unknown>, planType: "bas
     isIntermediario: body.isIntermediario === true,
     destinationCountry: text(body.destinationCountry ?? body.country, 120),
     country: text(body.country ?? body.destinationCountry, 120),
-    city: cleanVenue.city,
-    destinationMapUrl: cleanVenue.mapUrl,
+    city: text(body.destinationCity??body.city,120),
+    destinationCity: text(body.destinationCity??body.city,120),
+    destinationMapUrl: text(body.destinationMapUrl,700),
+    activity: textArray(body.activity,12),
+    modality: textArray(body.modality,12),
+    filterSelections: textArray(body.filterSelections,20),
+    providerDescription: text(body.providerDescription,500),
+    providerStartYear: text(body.providerStartYear,4),
+    requirements: text(body.requirements,500),
+    availability: text(body.availability,500),
     headquarterCountry: cleanVenue.country,
     headquarterCity: cleanVenue.city,
     headquarterMapUrl: cleanVenue.mapUrl,
-    venues: cleanVenue.country || cleanVenue.city || cleanVenue.mapUrl ? [cleanVenue] : [],
-    receivingCountriesMode: text(body.receivingCountriesMode, 20) === "only" ? "only" : "all",
+    venues: planType==="basic_free"?[]:objectArray(body.venues,8).map(entry=>({country:text(entry.country,120),city:text(entry.city,120),mapUrl:text(entry.mapUrl,700)})).filter(entry=>entry.country||entry.city||entry.mapUrl),
+    receivingCountriesMode: ["only","except"].includes(text(body.receivingCountriesMode,20)) ? text(body.receivingCountriesMode,20) : "all",
     receivingCountries: textArray(body.receivingCountries, 80),
     languages: textArray(body.languages, 20),
     contanos: text(body.contanos, 500),
@@ -221,6 +230,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     }
 
     const body = parseObject(await request.json().catch(() => ({})));
+    if (!providerLinksAreSafe(body)) return NextResponse.json({ok:false,errorCode:"unsafe_provider_link",error:"Invalid public website, contact link or map URL."},{status:400});
     const planType = normalizePlanType(fields.publicationPlan ?? fields.requestedPlan ?? fields.planType ?? (publication.featured ? "featured" : "basic_free"));
     const extra = sanitizePublicationChange(body, planType);
     extra.sourcePublicationId = publicationId;

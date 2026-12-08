@@ -1,3 +1,4 @@
+import { providerLinksAreSafe } from "@/app/lib/providerLinks";
 import { NextResponse, type NextRequest } from "next/server";
 import prisma from "@/app/lib/prisma";
 import { getProviderPortalSession } from "@/app/api/_lib/providerPortal";
@@ -419,11 +420,17 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
     const socialLinksDetailed = Array.isArray(body.socialLinksDetailed) ? body.socialLinksDetailed : Array.isArray(currentExtra.socialLinksDetailed) ? currentExtra.socialLinksDetailed : [];
     const priceByCurrency = Array.isArray(body.priceByCurrency) ? body.priceByCurrency : Array.isArray(currentExtra.priceByCurrency) ? currentExtra.priceByCurrency : [];
 
+    if (!providerLinksAreSafe(body)) return NextResponse.json({ok:false,errorCode:"unsafe_provider_link",error:"Invalid public website, contact link or map URL."},{status:400});
     const nextExtra = {
       ...currentExtra,
       name: body.name ?? currentExtra.name ?? "",
       phone: body.phone ?? currentExtra.phone ?? "",
       city: body.city ?? currentExtra.city ?? "",
+      destinationCity: body.destinationCity ?? currentExtra.destinationCity ?? body.city ?? currentExtra.city ?? "",
+      providerDescription: body.providerDescription ?? currentExtra.providerDescription ?? "",
+      providerStartYear: body.providerStartYear ?? currentExtra.providerStartYear ?? "",
+      requirements: body.requirements ?? currentExtra.requirements ?? "",
+      availability: body.availability ?? currentExtra.availability ?? "",
       destinationMapUrl: body.destinationMapUrl ?? currentExtra.destinationMapUrl ?? "",
       whatSearching: body.whatSearching ?? currentExtra.whatSearching ?? "",
       whatStop: body.whatStop ?? currentExtra.whatStop ?? "",
@@ -432,6 +439,7 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
       headquarterMapUrl: body.headquarterMapUrl ?? currentExtra.headquarterMapUrl ?? body.destinationMapUrl ?? currentExtra.destinationMapUrl ?? "",
       activity: body.activity ?? currentExtra.activity ?? [],
       modality: body.modality ?? currentExtra.modality ?? [],
+      filterSelections: body.filterSelections ?? currentExtra.filterSelections ?? [],
       languages: body.languages ?? currentExtra.languages ?? [],
       receivingCountriesMode: body.receivingCountriesMode ?? currentExtra.receivingCountriesMode ?? (receivingCountries.length ? "only" : "all"),
       receivingCountries,
