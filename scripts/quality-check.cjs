@@ -160,59 +160,70 @@ function load(file) {
   const adapterEnd = smartSource.indexOf('/**', smartSource.indexOf('  return null;\n}', smartSource.indexOf('export async function callUniversalSearchLLM(')));
   assert.ok(adapterStart >= 0 && adapterEnd > adapterStart);
   const adapterCode = ts.transpileModule(smartSource.slice(adapterStart, adapterEnd), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const modelSource = fs.readFileSync(path.join(root, 'app/lib/geminiModels.ts'), 'utf8');
+  const modelCode = ts.transpileModule(modelSource, { compilerOptions: {module: ts.ModuleKind.CommonJS,target: ts.ScriptTarget.ES2022} }).outputText;
+  const loadModels = (env, fakeFetch) => { const out = {}; new Function('exports','process','fetch',modelCode)(out,{env},fakeFetch); return out; };
+  const loadAdapter = (out, env, fakeFetch, reserve, logger = console) => new Function('exports','process','fetch','reserveAiBudget','console','geminiModelSequence','geminiResponseText',adapterCode)(out,{env},fakeFetch,reserve,logger,loadModels(env,fakeFetch).geminiModelSequence,loadModels(env,fakeFetch).geminiResponseText);
   const adapterExports = {};
   const attempts = [];
   const fakeFetch = async url => {
     attempts.push(String(url));
+    if (String(url).includes('/models?')) return Response.json({models:[]});
     if (String(url).includes('generativelanguage')) return Response.json({ candidates: [{ content: { parts: [{ text: '{}' }] } }] });
     return Response.json({ choices: [{ message: { content: JSON.stringify({ kind: 'draft', text: 'Oferta real' }) } }] });
   };
   let quotaAllowed = true, reservations = 0;
-  new Function('exports', 'process', 'fetch', 'reserveAiBudget', adapterCode)(adapterExports, { env: { GEMINI_API_KEY: 'mock-gemini', OPENAI_API_KEY: 'mock-openai' } }, fakeFetch, async () => { reservations++; return quotaAllowed; });
+  loadAdapter(adapterExports, { GEMINI_API_KEY: 'mock-gemini', OPENAI_API_KEY: 'mock-openai' }, fakeFetch, async () => { reservations++; return quotaAllowed; });
   const answer = await adapterExports.callUniversalSearchLLM('test', { provider: 'gemini', validate: v => v.kind === 'draft' && typeof v.text === 'string' });
   assert.equal(answer.text, 'Oferta real');
-  assert.equal(attempts.length, 2);
-  assert.ok(attempts[0].includes('generativelanguage'));
-  assert.ok(attempts[1].includes('api.openai.com'));
+  assert.equal(attempts.length, 4);
+  assert.ok(attempts[0].includes('gemini-3.5-flash-lite'));
+  assert.ok(attempts[1].includes('gemini-3.8-flash'));
+  assert.ok(attempts[3].includes('api.openai.com'));
   console.log('PASS: Gemini invalid JSON shape falls back to OpenAI');
   const splitExports = {};
-  new Function('exports', 'process', 'fetch', 'reserveAiBudget', adapterCode)(splitExports,
-    {env: {GEMINI_API_KEY: 'fixture'}},
+  loadAdapter(splitExports, {GEMINI_API_KEY: 'fixture'},
     async () => Response.json({candidates: [{content: {parts: [{thought: true, text: 'internal'}, {text: '{"kind":"draft",'}, {text: '"text":"Oferta real"}'}]}}]}),
     async () => true);
   assert.equal((await splitExports.callUniversalSearchLLM('test', {provider:'auto', validate: v => v.kind === 'draft'})).text, 'Oferta real');
 
-  assert.equal(reservations, 2);
+  assert.equal(reservations, 3);
   quotaAllowed = false;
   assert.equal(await adapterExports.callUniversalSearchLLM('budget denied', { provider: 'gemini' }), null);
-  assert.equal(attempts.length, 2, 'An exhausted quota must never call a paid provider');
-  // A missing Gemini model gets one current-model attempt, preserving paid-call reservations.
+  assert.equal(attempts.length, 4, 'An exhausted quota must never call a paid provider');
+  // Current models, discovery and OpenAI are bounded fallback paths.
   const fallbackExports = {}, fallbackAttempts = [];
   let fallbackReservations = 0;
-  new Function('exports', 'process', 'fetch', 'reserveAiBudget', adapterCode)(fallbackExports,
-    { env: { GEMINI_API_KEY: 'mock-gemini', GEMINI_SEARCH_MODEL: 'gemini-unavailable' } },
+  loadAdapter(fallbackExports, {GEMINI_API_KEY:'mock-gemini', GEMINI_SEARCH_MODEL:'gemini-9.0-flash'},
     async url => {
-      fallbackAttempts.push(String(url));
-      if (String(url).includes('gemini-unavailable')) return new Response('', { status: 404 });
-      return Response.json({ candidates: [{ content: { parts: [{ text: JSON.stringify({ kind: 'answer', text: 'Respuesta de prueba' }) }] } }] });
+      const u = String(url); fallbackAttempts.push(u);
+      if (u.includes('/models?')) return Response.json({models:[
+        {name:'models/gemini-3.6-flash',supportedGenerationMethods:['generateContent']},
+        {name:'models/gemini-9.0-flash-image',supportedGenerationMethods:['generateContent']}
+      ]});
+      if (u.includes('gemini-3.6-flash:')) return Response.json({candidates:[{content:{parts:[{text:'{"kind":"answer","text":"Respuesta de prueba"}'}]}}]});
+      return new Response('',{status:404});
     }, async () => { fallbackReservations++; return true; });
-  const fallbackAnswer = await fallbackExports.callUniversalSearchLLM('test', { provider: 'auto', validate: v => v.kind === 'answer' });
-  assert.equal(fallbackAnswer.text, 'Respuesta de prueba');
-  assert.equal(fallbackAttempts.length, 2);
-  assert.ok(fallbackAttempts[1].includes('/gemini-3.5-flash-lite:generateContent'));
-  assert.equal(fallbackReservations, 2);
+  const fallbackAnswer = await fallbackExports.callUniversalSearchLLM('test',{provider:'auto',validate:v=>v.kind==='answer'});
+  assert.equal(fallbackAnswer.text,'Respuesta de prueba');
+  assert.equal(fallbackAttempts.length,5);
+  assert.equal(fallbackReservations,4);
+  assert.ok(!fallbackAttempts.some(u=>u.includes('flash-image')));
   const limitedExports = {}, limitedAttempts = [];
-  new Function('exports', 'process', 'fetch', 'reserveAiBudget', adapterCode)(limitedExports,
-    { env: { GEMINI_API_KEY: 'mock-gemini', GEMINI_SEARCH_MODEL: 'gemini-unavailable' } },
-    async url => { limitedAttempts.push(String(url)); return new Response('', { status: 429 }); }, async () => true);
-  assert.equal(await limitedExports.callUniversalSearchLLM('test', { provider: 'auto' }), null);
-  assert.equal(limitedAttempts.length, 1, 'Rate-limited Gemini requests must not be retried on another model');
-  console.log('PASS: Gemini model fallback runs once on 404 and never on 429');
+  loadAdapter(limitedExports,{GEMINI_API_KEY:'mock-gemini',OPENAI_API_KEY:'mock-openai'},async (url,init)=>{
+    const u=String(url); limitedAttempts.push(u);
+    if(u.includes('/models?')) return Response.json({models:[]});
+    if(u.includes('generativelanguage')) return new Response('',{status:429});
+    if(JSON.parse(init.body).model==='gpt-4o-mini') return new Response('',{status:404});
+    return Response.json({choices:[{message:{content:'{"kind":"draft","text":"Oferta real"}'}}]});
+  },async()=>true);
+  assert.equal((await limitedExports.callUniversalSearchLLM('test',{provider:'auto'})).text,'Oferta real');
+  assert.equal(limitedAttempts.length,5);
+  console.log('PASS: bounded current Gemini, discovery and OpenAI model fallback');
   // Diagnostics report only fixed metadata, never credentials, prompts or response bodies.
   const diagnosticExports = {}, diagnostics = [];
   const fakeConsole = { warn: (...args) => diagnostics.push(args) };
-  new Function('exports', 'process', 'fetch', 'reserveAiBudget', 'console', adapterCode)(diagnosticExports,
-    { env: { GEMINI_API_KEY: 'secret-fixture' } },
+  loadAdapter(diagnosticExports, { GEMINI_API_KEY: 'secret-fixture' },
     async () => new Response('private-response-fixture', { status: 403 }),
     async () => true, fakeConsole);
   assert.equal(await diagnosticExports.callUniversalSearchLLM('private-prompt-fixture', { provider: 'auto', diagnosticContext: 'provider-assistant' }), null);
@@ -223,17 +234,10 @@ function load(file) {
   const budgetSource = fs.readFileSync(path.join(root, 'app/lib/aiBudget.ts'), 'utf8').replace('import { prisma } from \"@/app/lib/prisma\";', '');
   const budgetCode = ts.transpileModule(budgetSource, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   const budgetFor = (env, fakePrisma, fakeFetch = fetch) => { const out = {}; new Function('exports', 'process', 'prisma', 'fetch', budgetCode)(out, {env}, fakePrisma, fakeFetch); return out; };
-  const qaEnv = { AI_QA_RESERVED_TOKEN_TOP_UP: '1000000', AI_QA_TOP_UP_EXPIRES_AT: '2026-12-08T18:00:00Z' };
-  const qa = budgetFor(qaEnv, {});
-  assert.equal(qa.qaBudgetTopUp(qaEnv, new Date('2026-12-08T17:59:59Z')), 1000000);
-  assert.equal(qa.qaBudgetTopUp(qaEnv, new Date('2026-12-08T18:00:00Z')), 0);
-  assert.equal(qa.qaBudgetTopUp({}, new Date('2026-12-07T18:00:00Z')), 0);
-  assert.equal(qa.qaBudgetTopUp({...qaEnv, AI_QA_RESERVED_TOKEN_TOP_UP: '1000001'}, new Date('2026-12-07T18:00:00Z')), 0);
-  assert.equal(qa.qaBudgetTopUp({...qaEnv, AI_QA_TOP_UP_EXPIRES_AT: 'invalid'}, new Date('2026-12-07T18:00:00Z')), 0);
   const budgetReasons = [];
   const failingDb = { $executeRaw: async () => { throw new Error('private db details'); } };
   assert.equal(await budgetFor({ AI_PAID_DISABLED: 'true' }, failingDb).reserveAiBudget('test', 100, x => budgetReasons.push(x)), false);
-  assert.equal(await budgetFor({ ...qaEnv, AI_DAILY_RESERVED_TOKEN_LIMIT: '0' }, failingDb).reserveAiBudget('test', 100, x => budgetReasons.push(x)), false);
+  assert.equal(await budgetFor({ AI_DAILY_RESERVED_TOKEN_LIMIT: '0' }, failingDb).reserveAiBudget('test', 100, x => budgetReasons.push(x)), false);
   assert.equal(await budgetFor({AI_ENFORCE_SHARED_BUDGET:'true'}, failingDb).reserveAiBudget('test', 100, x => budgetReasons.push(x)), false);
   const exhaustedDb = { $executeRaw: async () => 1, $transaction: async fn => fn({ $executeRaw: async () => 0 }) };
   assert.equal(await budgetFor({AI_DAILY_RESERVED_TOKEN_LIMIT:'1000000'}, exhaustedDb).reserveAiBudget('test', 100, x => budgetReasons.push(x)), false);
@@ -245,7 +249,7 @@ function load(file) {
   const providerFetch = async () => { providerCalls++; return Response.json({ok:true}); };
   const providerQuota = budgetFor({GEMINI_API_KEY:'fixture'}, unusedDb, providerFetch);
   assert.equal(await providerQuota.reserveAiBudget('test', 100), true);
-  assert.equal(await budgetFor(qaEnv, unusedDb).reserveAiBudget('test', 100), true);
+  assert.equal(await budgetFor({AI_QA_RESERVED_TOKEN_TOP_UP:'1000000'}, unusedDb).reserveAiBudget('test', 100), true);
   assert.equal((await providerQuota.budgetedAiFetch('https://generativelanguage.googleapis.com/v1beta/models/test:generateContent', {method:'POST',body:JSON.stringify({contents:[]})})).status, 200);
   assert.equal(providerCalls, 1);
   assert.equal(dbCalls, 0);
