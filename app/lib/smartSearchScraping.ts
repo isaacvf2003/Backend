@@ -944,7 +944,7 @@ function extractHtmlSignals(html: string, baseUrl: string, focusKeywords: string
   const paragraphs = Array.from(cleanHtml.matchAll(/<(?:p|li|tr|article)[^>]*>([\s\S]*?)<\/(?:p|li|tr|article)>/gi))
     .slice(0, 250)
     .map((m) => sanitizeSuggestionText(m[1], 480))
-    .filter((t) => t.length > 20);
+    .filter((t) => t.length > 20 || (t.length >= 4 && focusKeywords.some(k => normalizePlainText(t) === k)));
   const addressTags = Array.from(cleanHtml.matchAll(/<address[^>]*>([\s\S]*?)<\/address>/gi))
     .slice(0, 5)
     .map((m) => sanitizeSuggestionText(m[1], 140))
@@ -1013,7 +1013,8 @@ function extractHtmlSignals(html: string, baseUrl: string, focusKeywords: string
   // Keep relevant complete passages ahead of generic institutional content. Do
   // not concatenate a directory of campus addresses into an offering statement.
   const relevant = [...paragraphs].sort((a,b)=>focusKeywords.filter(k=>normalizePlainText(b).includes(k)).length-focusKeywords.filter(k=>normalizePlainText(a).includes(k)).length).slice(0,30);
-  const textSnippet = [titleMatch, metaDescMatch, ...relevant, ...headings]
+  const focusedHeadings = headings.filter(text=>focusKeywords.some(k=>normalizePlainText(text).includes(k)));
+  const textSnippet = [titleMatch, ...focusedHeadings, metaDescMatch, ...relevant, ...headings]
     .map(text => sanitizeSuggestionText(text, 400)).filter(Boolean).join("\n").slice(0, 4200);
 
   return { textSnippet, extractedAddresses, hqLinks, offeringLinks };
@@ -1040,7 +1041,7 @@ export async function safeScrapeOfficialWebsite(
     return { ok: false, url, textSnippet: "", extractedAddresses: [], fetchedAt: Date.now() };
   }
 
-  const cacheKey = `evidence-v2|${url}|${wantsAddressOrHq ? "hq" : "gen"}|${focusKeywords.join(",")}`;
+  const cacheKey = `evidence-v3|${url}|${wantsAddressOrHq ? "hq" : "gen"}|${focusKeywords.join(",")}`;
   const cache = getSafeScrapeCache();
   const cached = cache.get(cacheKey);
   if (cached && Date.now() - cached.fetchedAt < SCRAPE_CACHE_TTL_MS) {
@@ -1048,7 +1049,7 @@ export async function safeScrapeOfficialWebsite(
   }
 
   const deadline = Date.now() + Math.min(4500, Math.max(1500, timeoutMs));
-  const rootRes = await safeFetchHtml(url, Math.min(1500,timeoutMs));
+  const rootRes = await safeFetchHtml(url, Math.min(2200,timeoutMs));
   if (!rootRes || !rootRes.html) {
     // Do not cache a temporary upstream outage for the normal evidence TTL.
     return {ok:false,url,textSnippet:"",extractedAddresses:[],fetchedAt:Date.now()};
