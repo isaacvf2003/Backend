@@ -1,3 +1,4 @@
+import { publicationLocations, choosePublicationLocation, locationCityMatches } from "@/app/lib/publicationLocations";
 import { geminiModelSequence, geminiResponseText } from "@/app/lib/geminiModels";
 import { reserveAiBudget } from "@/app/lib/aiBudget";
 /**
@@ -472,6 +473,16 @@ export function verifyInstitutionCareerOffering(
   const relation = /\b(?:en|in|em|a|at|campus|sede|sedes|ubicacion|location|modalidad|dicta|imparte|ofrece|disponible|cursado|cursar|presencial|available|offered|taught|polo)\b/;
   const split = (value:unknown) => typeof value==="string"
     ? value.replace(/<\/(?:p|li|h[1-6]|tr|div)>|<br\s*\/?>/gi,"\n").replace(/<[^>]+>/g," ").replace(/&nbsp;|&#160;/gi," ").split(/[.!?;|\n]+/).map(normalizeSearchText).filter(Boolean) : [];
+  // Keep the heading and its own body associated, and use structured career
+  // entries with their own campus fields. Never join an unrelated campus list.
+  const linkedBlocks = [fields.extraDescriptions,fields.academicDegrees,fields.careerOfferings].flatMap(list=>Array.isArray(list)?list.flatMap((entry:any)=>{
+    if(!entry||typeof entry!=="object")return [];
+    const heading=normalizeSearchText(entry.name||entry.title||"");
+    if(!aliases.includes(heading)&&!aliases.some(alias=>heading==="carrera de "+alias))return [];
+    const explicitSites=[entry.city,entry.campus,entry.province,...(Array.isArray(entry.locations)?entry.locations.map((loc:any)=>typeof loc==="string"?loc:loc?.city||loc?.region||loc?.province):[])].filter(v=>typeof v==="string");
+    const lines=[entry.body,entry.description,entry.contenido,...Object.values(entry.bodyI18n||{})].flatMap(split).filter(line=>/\b(?:sede|campus|dicta|ofrece|presencial|cursado|ubicacion)\b/.test(line));
+    return [...explicitSites.map(site=>heading+" sede "+normalizeSearchText(site)),...lines.map(line=>heading+" "+line)];
+  }):[]);
   const catalog = [p.title,p.description,...Object.values(p.titleI18n||{}),...Object.values(p.descriptionI18n||{}),
     ...[fields.extraDescriptions,fields.academicDegrees,fields.careerOfferings].flatMap(list=>Array.isArray(list)?list.map(entry=>{
       if(typeof entry==="string")return entry;
@@ -481,13 +492,30 @@ export function verifyInstitutionCareerOffering(
       return [entry.title,entry.name,entry.body,entry.description,entry.contenido,...Object.values(entry.bodyI18n||{}),
         entry.city ? "sede "+entry.city : "",entry.campus ? "campus "+entry.campus : "",
         entry.province ? "sede "+entry.province : ""].filter(v=>typeof v==="string").join(" ");
-    }):[])].flatMap(split);
+    }):[])].flatMap(split).concat(linkedBlocks);
   const pages = Array.isArray(p.__officialEvidencePages) ? p.__officialEvidencePages : [];
-  const official = pages.length ? pages.flatMap((page:any)=>split(page.text)) : split(p.__scrapedWebSnippet);
+  const official = pages.length ? pages.flatMap((page:any)=>{
+    const lines=split(page.text);
+    // Only attach a campus statement to a clearly career-specific page, not
+    // a general institution's campus directory. Keep negative statements too.
+    const heading=lines.slice(0,2).find(line=>aliases.includes(line)||aliases.some(alias=>line==="carrera de "+alias));
+    if(!heading)return lines;
+    const linked=lines.filter(line=>!hasCareer(line)&&/\b(?:se dicta|se ofrece|se imparte|sede de cursado|sedes de cursado|campus de cursado|modalidad presencial|disponible en|cursado en)\b/.test(line));
+    return [...lines,...linked.map(line=>heading+" "+line)];
+  }) : split(p.__scrapedWebSnippet);
   const programContext = /\b(?:carrera|grado|licenciatura|programa|plan de estudios|facultad|estudiar|estudia|ofrecemos|ofrece|dicta|imparte|cursar|cursado|degree|bachelor|program|offered|taught|curso|graduacao|laurea|corso)\b/;
+  // A single program can explicitly list several campuses in one clause.
+  // Allow a list only when the cities are directly connected, not when they
+  // appear in unrelated statements or alongside another program.
+  const listedTogether=(text:string)=>{
+    const orderedNames=[...new Set(allCityNames)].sort((a,b)=>b.length-a.length).map(escapeRegExpSafe).join("|");
+    if(!orderedNames)return false;
+    const listPattern=new RegExp("\\b(?:"+orderedNames+")(?:\\s+(?:y|e|and|or|o)\\s+(?:"+orderedNames+"))+\\b","gi");
+    return [...text.matchAll(listPattern)].some(match=>hasTarget(match[0])&&hasOtherCity(match[0]));
+  };
   const valid = (text:string) => hasCareer(text) && !negative.test(text) &&
     (!cities.length ? (programContext.test(text) || aliases.includes(text)) :
-      (hasTarget(text)&&relation.test(text)&&!hasOtherCity(text)&&!otherCareers.some(career=>hasWord(text,career))));
+      (hasTarget(text)&&relation.test(text)&&(!hasOtherCity(text)||(!exclusive.test(text)&&listedTogether(text)))&&!otherCareers.some(career=>hasWord(text,career))));
   const conflicts = (text:string) => hasCareer(text)&&(
     (negative.test(text)&&(!cities.length||hasTarget(text)))||
     (cities.length>0&&exclusive.test(text)&&hasOtherCity(text)&&!hasTarget(text)));
@@ -1381,7 +1409,7 @@ export async function enrichPublicationsWithWebScraping(
 export function matchesExplicitDestination(pub: any, destination?: string | null): boolean {
   const target = normalizePassportCountryKey(destination);
   if (!target) return true;
-  const countries = [pub.country, ...(Array.isArray(pub.fields?.destinationCountries) ? pub.fields.destinationCountries : []), ...(Array.isArray(pub.fields?.travelDestinations) ? pub.fields.travelDestinations.map((item: any) => item?.country) : [])].map(normalizePassportCountryKey).filter(Boolean);
+  const countries = [pub.country, ...(Array.isArray(pub.fields?.destinationCountries) ? pub.fields.destinationCountries : []), ...publicationLocations(pub).map(loc=>loc.country)].map(normalizePassportCountryKey).filter(Boolean);
   return countries.includes(target) || (pub.primaryGroupKey === "prestacion" && countries.length === 0);
 }
 
@@ -1884,7 +1912,7 @@ export function calculateSmartSearchScore(
       const pubCityText = isEducationPub
         ? `${locationText} ${titleText}`
         : (explicitCardCity ? `${explicitCardCity} ${titleText}` : `${locationText} ${titleText}`);
-      const cityMatches = citiesList.some((c) => pubCityText.includes(c));
+      const cityMatches = citiesList.some((c) => pubCityText.includes(c) || publicationLocations(p).some(loc=>locationCityMatches(loc.city,c)));
       if (!cityMatches) {
         const hasExplicitPubCity = Boolean(p.city && String(p.city).trim());
         const otherCities = KNOWN_LOCATIONS.filter((l) => l.city && !citiesList.includes(l.city)).map((l) => l.city!);
@@ -2372,7 +2400,8 @@ export async function rankPublishedOffers(publications: any[], query: string, in
     const education=isAcademicCatalogPublication(row.pub);
     const namedMatch=Boolean(named?.some(alias=>identity.includes(alias)));
     const lexicalScore=lexical.find(entry=>entry.row===row)?.score||0;
-    return {row,priority:(namedMatch?10000:0)+(academic&&education?1000:0)+Math.min(500,row.score)+lexicalScore};
+    const branchMatch=Boolean(choosePublicationLocation(row.pub,cities,intent.targetCountries||[],normalizePassportCountryKey));
+    return {row,priority:(namedMatch?10000:0)+(academic&&education?1000:0)+(cities.length&&branchMatch?700:0)+Math.min(500,row.score)+lexicalScore};
   }).filter(entry=>entry.priority>0).sort((a,b)=>b.priority-a.priority).slice(0,academic?10:6).map(entry=>entry.row);
   // Scrape first for the strongest candidates, including educational records with
   // zero local score. The evidence may establish a previously unlisted program.

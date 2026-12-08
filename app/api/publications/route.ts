@@ -1,5 +1,6 @@
 import { publicPublication } from "@/app/lib/publicPublication";
-import { publicationMatchesPassport } from "@/app/lib/passportFilter";
+import { choosePublicationLocation, publicationLocations, locationCityMatches, type PublicationLocation } from "@/app/lib/publicationLocations";
+import { publicationMatchesPassport, normalizePassportCountryKey } from "@/app/lib/passportFilter";
 import { rankPublishedOffers, expandQueryWithAI, calculateSmartSearchScore, parseContextualIntent, resolveSearchConstraints, matchesSearchConstraints, queryWithSelectedDestination, verifyInstitutionCareerOffering } from "@/app/lib/aiSmartSearch";
 import { publicationListResponse } from "@/app/lib/publicationListMedia";
 import { NextResponse } from "next/server";
@@ -789,15 +790,7 @@ export async function GET(req: Request) {
     }
     if (city) {
       const targetCity = norm(city);
-      const travelCities = Array.isArray((p as any).fields?.travelDestinations)
-        ? (p as any).fields.travelDestinations
-            .map((d: any) => norm(String(d?.city ?? "")))
-            .filter(Boolean)
-        : [];
-      if (
-        norm((p as any).city) !== targetCity &&
-        !travelCities.includes(targetCity)
-      ) {
+      if (!publicationLocations(p).some(loc=>locationCityMatches(loc.city,targetCity))) {
         return false;
       }
     }
@@ -942,6 +935,20 @@ export async function GET(req: Request) {
 
   // When live verification is busy, return only locally supported degree
   // matches; an absent website response is not a reason to discard real offers.
+  const matchedLocations = new Map<string, PublicationLocation>();
+  const recordMatchedLocation = (pub: any) => {
+    const requested = intent?.targetCities?.length ? intent.targetCities : intent?.targetCity ? [intent.targetCity] : [];
+    let cities = city ? [city] : requested;
+    const countries = destinationCountry ? [destinationCountry] : intent?.targetCountries || [];
+    if (intent?.requiredCareer && (intent.intents || [intent.intent]).includes("education")) {
+      // A branch is not proof that a particular degree is taught there.
+      const candidates = cities.length ? cities : publicationLocations(pub).map(loc=>loc.city).filter(Boolean);
+      cities = candidates.filter(place=>verifyInstitutionCareerOffering(pub,intent.requiredCareer!,[place]).matches);
+      if (!cities.length) return;
+    }
+    const loc = choosePublicationLocation(pub,cities,countries,normalizePassportCountryKey);
+    if(loc && !intent?.excludedCities?.some(place=>locationCityMatches(loc.city,place))) matchedLocations.set(String(pub.id),loc);
+  };
   const rankCatalogFallback = (query: string) => {
     if (!intent) return filtered;
     const career = intent.requiredCareer;
@@ -967,6 +974,7 @@ export async function GET(req: Request) {
       filtered = rankCatalogFallback(intent.catalogQuery || smartQuery);
     } else {
       const originals = new Map(filtered.map(pub => [pub.id, pub]));
+      for (const {pub} of rankResult.value) recordMatchedLocation(pub);
       filtered = rankResult.value.map(({ pub }) => originals.get(pub.id)!);
     }
   }
@@ -1029,7 +1037,11 @@ export async function GET(req: Request) {
   const start = (safePage - 1) * perPage;
   const rawItems = filtered.slice(start, start + perPage);
 
-  const items = rawItems.map((item) => publicPublication(item));
+  const items = rawItems.map((item) => {
+    if (!matchedLocations.has(String(item.id))) recordMatchedLocation(item);
+    const loc = matchedLocations.get(String(item.id));
+    return { ...publicPublication(item), ...(loc ? { matchedLocation: { key: loc.key, country: loc.country, city: loc.city } } : {}) };
+  });
 
   const respond = url.searchParams.get("media") === "compact" ? publicationListResponse : NextResponse.json;
   return respond({
