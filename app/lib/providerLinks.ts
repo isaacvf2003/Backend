@@ -21,7 +21,7 @@ export function normalizeProviderLink(value: unknown, kind="web"): string | null
     const url=new URL(/^https?:\/\//i.test(raw)?raw:"https://"+raw);
     const h=url.hostname.toLowerCase();
     if(!["http:","https:"].includes(url.protocol)||url.username||url.password||url.port||!h.includes(".")||!/^[a-z0-9.-]+$/.test(h)||h.endsWith(".")||!/\.[a-z][a-z0-9-]{1,62}$/.test(h)||/\.(?:local|localhost|internal|test|invalid|example|onion|lan|home|arpa)$/.test(h))return null;
-    if(kind==="map" && !((h==="maps.google.com"||h==="maps.app.goo.gl")||((h==="google.com"||h==="www.google.com"||h==="goo.gl")&&/^\/maps(?:\/|$)/.test(url.pathname))))return null;
+    if(kind==="map" && !((h==="maps.google.com"||h==="maps.app.goo.gl")||((h==="google.com"||h==="www.google.com"||h==="goo.gl"||/^www\.google\.(?:com\.[a-z]{2}|[a-z]{2})$/.test(h))&&/^\/maps(?:\/|$)/.test(url.pathname))))return null;
     return url.href;
   }catch{return null;}
 }
@@ -31,5 +31,11 @@ export function providerLinksAreSafe(body: Record<string,unknown>):boolean{
   if(body.venues!==undefined&&(!Array.isArray(body.venues)||body.venues.length>8||body.venues.some(v=>!v||typeof v!=="object"||!safe(v.mapUrl,"map"))))return false;
   if(body.socialLinksDetailed!==undefined&&(!Array.isArray(body.socialLinksDetailed)||body.socialLinksDetailed.length>12||body.socialLinksDetailed.some(v=>!v||typeof v!=="object"||!["web","email","youtube","instagram","facebook","whatsapp","cellphone","linkedin","other"].includes(v.kind)||!safe(v.url,v.kind))))return false;
   if(body.socialLinks!==undefined&&(!Array.isArray(body.socialLinks)||body.socialLinks.length>12||body.socialLinks.some(v=>!safe(v)&&!safe(v,"email")&&!safe(v,"cellphone"))))return false;
+  const safeImage=(v:unknown)=>v===undefined||v===null||v===""||(typeof v==="string"&&(/^data:image\/(?:png|jpe?g|webp|gif);base64,[a-z0-9+/=]+$/i.test(v)&&v.length<=1500000||normalizeProviderLink(v)!==null));
+  if(!safeImage(body.providerLogo))return false;
+  if(body.images!==undefined&&(!Array.isArray(body.images)||body.images.length>5||body.images.some(v=>!safeImage(v))))return false;
+  const safeAsset=(v:unknown)=>v===null||v===undefined||(typeof v==="object"&&!Array.isArray(v)&&["url","secureUrl","secure_url","rawUrl"].every(k=>safeImage((v as Record<string,unknown>)[k])));
+  if(!safeAsset(body.providerLogoAsset))return false;
+  if(body.imageAssets!==undefined&&(!Array.isArray(body.imageAssets)||body.imageAssets.length>5||body.imageAssets.some(v=>!safeAsset(v))))return false;
   return true;
 }
