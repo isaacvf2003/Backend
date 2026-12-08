@@ -76,6 +76,50 @@ function setBoundedCache(key: string, value: OfficialWebScrapeResult) {
   }
 }
 
+/**
+ * The publication's dedicated website is authoritative for source selection.
+ * Only when it is absent, consider a public URL in its visible descriptions.
+ * Never follow internal scraper prompts or arbitrary hidden metadata.
+ * All actual requests still go through safeFetchExternalUrl (SSRF guard).
+ */
+export function resolvePublicationVerificationSource(pub: any): {url:string; source:"website"|"description"} | null {
+  const asUrl = (value: unknown, allowBare = false): string => {
+    if (typeof value !== "string") return "";
+    let raw = value.trim().replace(/&amp;/gi, "&").replace(/[.,;!?]+$/, "");
+    if (allowBare && /^(?:www\.)?[a-z0-9][a-z0-9.-]*\.[a-z]{2,}(?:[/?#]|$)/i.test(raw)) raw = "https://" + raw;
+    try {
+      const url = new URL(raw);
+      if (!["http:","https:"].includes(url.protocol) || url.username || url.password || (url.port && !["80","443"].includes(url.port))) return "";
+      url.hash = "";
+      return url.href.length <= 500 ? url.href : "";
+    } catch { return ""; }
+  };
+  const dedicated = [pub?.website,pub?.fields?.website].filter(v=>typeof v==="string"&&v.trim());
+  if (dedicated.length) {
+    for(const value of dedicated) {
+      const url = asUrl(value,true);
+      if(url) return {url,source:"website"};
+    }
+    // A populated but malformed website must not cause a different link to
+    // be treated as the official one.
+    return null;
+  }
+  const blocks = Array.isArray(pub?.fields?.extraDescriptions) ? pub.fields.extraDescriptions : [];
+  const visible = [pub?.description,...Object.values(pub?.descriptionI18n||{}),
+    ...blocks.flatMap((block:any)=>typeof block==="string"?[block]:[block?.body,block?.description,...Object.values(block?.bodyI18n||{})])];
+  for(const value of visible) {
+    if(typeof value!=="string") continue;
+    for(const match of value.slice(0,20000).matchAll(/(?:https?:\/\/|www\.)[^\s<>"'`\])}]+/gi)) {
+      const url=asUrl(match[0],true);
+      if(!url) continue;
+      const host=new URL(url).hostname.toLowerCase();
+      if(/(?:^|\.)(?:facebook\.com|instagram\.com|linkedin\.com|tiktok\.com|youtube\.com|youtu\.be|whatsapp\.com|wa\.me|t\.me|x\.com|twitter\.com|maps\.google\.com|maps\.app\.goo\.gl)$/.test(host)) continue;
+      return {url,source:"description"};
+    }
+  }
+  return null;
+}
+
 export function escapeRegExpSafe(str: string): string {
   return String(str ?? "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
