@@ -54,7 +54,7 @@ export function naturalCatalogPhrase(text:string,locale:string):string {
   const rules: Array<[RegExp,[string,string,string,string]]> = [
     [/\b(reunificacion familiar|ricongiungimento familiare|family reunification|reuniao familiar)\b/,["Cómo puedo tramitar la residencia por mi familia","How can I apply for family reunification","Como pedir residência por reunião familiar","Come chiedere il ricongiungimento familiare"]],
     [/\b(apostill[a-z]*|legalizacion de documentos|legalizacao de documentos)\b/,["Necesito legalizar mis documentos para viajar","How can I legalize my documents","Preciso legalizar meus documentos","Devo legalizzare i miei documenti"]],
-    [/\b(visa|visado|tramites migratorios|radicacion|immigration|visto)\b/,["Necesito ayuda con los trámites para vivir en otro país","I need help with immigration paperwork","Preciso de ajuda com a imigração","Mi serve aiuto con le pratiche di immigrazione"]],
+    [/\b(visa|visado|tramites migratorios|gestiones migratorias|radicacion|immigration|visto)\b/,["Necesito ayuda con los trámites para vivir en otro país","I need help with immigration paperwork","Preciso de ajuda com a imigração","Mi serve aiuto con le pratiche di immigrazione"]],
     [/\b(esim|datos moviles|telefonia|roaming|mobile data|dados moveis)\b/,["Quiero tener internet en el celular cuando viaje","I need mobile internet while traveling","Preciso de internet no celular durante a viagem","Mi serve internet sul cellulare in viaggio"]],
     [/\b(obra social|prepaga|seguro medico|seguro de salud|cobertura medica|health insurance|plano de saude)\b/,["Busco cobertura médica para mi viaje","I need health coverage for my trip","Procuro cobertura médica para a viagem","Cerco una copertura sanitaria per il viaggio"]],
     [/\b(curso de espanol|aprende espanol|estudia espanol|clases de espanol|aprender espanol|spanish course)\b/,["Dónde puedo aprender español","Where can I learn Spanish","Onde posso aprender espanhol","Dove posso imparare lo spagnolo"]],
@@ -80,7 +80,8 @@ function localFallback(rows:Candidate[],opts:Options):SanitizedSuggestionItem[]{
   }
   const seen=new Set<string>();
   return rows.flatMap(row=>{
-    const phrase=naturalCatalogPhrase(row.text,opts.locale);
+    const identity=[row.pub.title,row.pub.publisherName,row.pub.category,row.pub.subcategory].filter(Boolean).join(" ");
+    const phrase=naturalCatalogPhrase(identity,opts.locale)||naturalCatalogPhrase(row.text,opts.locale);
     if(!phrase||seen.has(phrase))return [];
     seen.add(phrase);
     return [baseItem(row.pub,opts.locale,phrase)];
@@ -120,7 +121,7 @@ export async function catalogSuggestions(publications:any[],opts:Options):Promis
         if(!row||phrase.length<6||quote.length<8||!row.text.includes(quote)||/https?:|www\.|[\w-]+\.(?:com|org|edu|net|ar|it|br|cl)\b/i.test(phrase))continue;
         const original=normalizePlainText(pickLocalizedField(row.pub.titleI18n,opts.locale,row.pub.title));
         const normalizedPhrase=normalizePlainText(phrase);
-        if(!opts.query.trim() && (normalizedPhrase===original || normalizedPhrase.replace(/^(?:busco|quiero|necesito|looking for|procuro|cerco)\s+/,"")===original || /^(?:busco|quiero|necesito)\s+(?:vivi|vive|aprende|aprende|descubre|conoce|tu|la propuesta)\b/.test(normalizedPhrase)))continue;
+        if(!opts.query.trim() && (normalizedPhrase===original || normalizedPhrase.replace(/^(?:busco|quiero|necesito|looking for|procuro|cerco)\s+/,"")===original || /^(?:busco|quiero|necesito)\s+(?:vivi|vive|aprende|descubre|conoce|tu|la propuesta)\b/.test(normalizedPhrase)))continue;
         const phraseIntent=parseContextualIntent(phrase);
         const requested=parseContextualIntent(opts.query);
         if(!matchesSearchConstraints(row.pub,resolveSearchConstraints(phraseIntent,opts.passportCountry,opts.destinationCountry),opts.destinationCountry))continue;
