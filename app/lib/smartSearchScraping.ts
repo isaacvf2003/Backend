@@ -289,7 +289,7 @@ export function toCasualConversationalSuggestion(
   }
 
   const city = extractKnownCity(clean, context?.city);
-  const country = context?.country ? capitalizeFirst(context.country) : "Argentina";
+  const country = context?.country ? capitalizeFirst(context.country) : "";
   const place = city || country;
   const placeSuffix = place ? ` en ${place}` : "";
 
@@ -565,7 +565,7 @@ export function buildRotatingTitleSuggestions(
       destCountries.some((c: string) => c.includes(destNorm)) ||
       travelCountries.some((c: string) => c.includes(destNorm));
 
-    if (destNorm && !pubMatchesDest && !normQuery) {
+    if (destNorm && !pubMatchesDest) {
       continue;
     }
 
