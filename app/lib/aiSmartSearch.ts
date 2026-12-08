@@ -1428,7 +1428,7 @@ export function matchesSearchConstraints(pub: any, intent: ParsedSearchIntent, s
   const country = normalizePassportCountryKey(pub.country);
   const city = normalizeSearchText(pub.city);
   if(country && intent.excludedCountries?.some(c=>normalizePassportCountryKey(c)===country))return false;
-  if(city && intent.excludedCities?.some(c=>normalizeSearchText(c)===city) && !publicationLocations(pub).some(loc=>loc.city&&!intent.excludedCities?.some(c=>locationCityMatches(loc.city,c))))return false;
+  if(city && intent.excludedCities?.some(c=>normalizeSearchText(c)===city))return false;
   if (!matchesExplicitDestination(pub,selectedDestination)) return false;
   const countries = intent.targetCountries?.length ? intent.targetCountries : intent.targetCountry ? [intent.targetCountry] : [];
   return !countries.length || countries.some(country=>matchesExplicitDestination(pub,country));
