@@ -32,6 +32,27 @@ function load(file) {
   return mod.exports;
 }
 (async () => {
+  // The same model response validator used by the provider form route.
+  const assistantSource = fs.readFileSync(path.join(root,'app/api/generate-description/route.ts'),'utf8');
+  const assistantStart = assistantSource.indexOf('const ASSISTANT_FIELDS =');
+  const assistantEnd = assistantSource.indexOf('export async function POST',assistantStart);
+  assert.ok(assistantStart>=0 && assistantEnd>assistantStart);
+  const validateReply = new Function(ts.transpileModule(assistantSource.slice(assistantStart,assistantEnd),{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText+'\nreturn validateAssistantReply;')();
+  const formOptions={automatic:true,guidanceOnly:false,activeField:'description',availableFields:['title','description'],draftFields:['title','description']};
+  assert.equal(validateReply({kind:'draft',fieldTarget:'title',text:'Asesoría migratoria para viajeros'},formOptions),true);
+  assert.equal(validateReply({kind:'draft',fieldTarget:'description',text:'Ayudo a viajeros con sus trámites.'},{...formOptions,activeField:'title'}),true);
+  assert.equal(validateReply({kind:'draft',fieldTarget:'included',text:'Traslados incluidos'},formOptions),false);
+  assert.equal(validateReply({kind:'draft',fieldTarget:'price',text:'100'},formOptions),false);
+  assert.equal(validateReply({kind:'draft',fieldTarget:null,text:'Texto'},formOptions),false);
+  assert.equal(validateReply({kind:'draft',fieldTarget:'title',text:'x'.repeat(121)},formOptions),false);
+  assert.equal(validateReply({kind:'draft',fieldTarget:'title',text:'Título\nOtra línea'},formOptions),false);
+  assert.equal(validateReply({kind:'draft',fieldTarget:'description',text:'x'.repeat(501)},formOptions),false);
+  assert.equal(validateReply({kind:'draft',fieldTarget:'description',text:'Texto válido'},{...formOptions,draftFields:['title']}),false);
+  assert.equal(validateReply({kind:'answer',fieldTarget:null,text:'Selecciona una categoría.'},formOptions),true);
+  assert.equal(validateReply({kind:'answer',fieldTarget:'title',text:'¿Qué servicio ofreces?'},formOptions),true);
+  assert.equal(validateReply({kind:'draft',text:'Texto previo'},{...formOptions,automatic:false}),true);
+  assert.equal(validateReply({kind:'draft',text:'Texto previo'},{...formOptions,automatic:false,guidanceOnly:true}),false);
+  console.log('PASS: conversational assistant field allowlist, draft length, guidance and legacy contract');
   // Taxonomy edits must only replace explicit selection values.
   const taxonomy = load('app/lib/syncTaxonomyReferences');
   const labels = ['Estudios', 'Salud', 'Arte, diseño'];
