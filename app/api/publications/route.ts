@@ -1001,9 +1001,9 @@ export async function GET(req: Request) {
     languages: pub.languages,
     price: pub.price,
     currency: pub.currency,
-    fields: Object.fromEntries(facetFields.flatMap(key => {
+    fields: Object.fromEntries(facetFields.flatMap((key): [string, string | string[]][] => {
       const value = pub.fields?.[key];
-      return typeof value === "string" ? [[key,value]] : Array.isArray(value) ? [[key,value.filter(v=>typeof v==="string")]] : [];
+      return typeof value === "string" ? [[key,value]] : Array.isArray(value) ? [[key,value.filter((v: unknown)=>typeof v==="string")]] : [];
     })),
     filterOptions: (pub.filterOptions || []).map((entry: any) => ({
       filterOptionId: entry.filterOptionId,
@@ -1015,7 +1015,7 @@ export async function GET(req: Request) {
   let autoCategory: string | undefined;
   if (includeFacets && intent && filtered.length && !categoryList.length && !subcategoryList.length && url.searchParams.get("autoCategory") !== "off") {
     const groupIds = new Set(publicGroups.map(g=>g.id));
-    const roots = categoryTaxonomyTypes.filter(c=>!c.parentId && c.isPublicVisible !== false && c.blockId && groupIds.has(c.blockId) && normalizeTaxonomyTypeKey(c.taxonomyType || "category") === "category");
+    const roots = categoryTaxonomyTypes.filter(c=>!c.parentId && c.isPublicVisible !== false && c.blockId && groupIds.has(c.blockId) && ["category","categories","categoria","categorias"].includes(normalizeTaxonomyTypeKey(c.taxonomyType || "category")));
     const common = roots.filter(c=>filtered.every(pub=>publicationMatchesSelectedCategory(c.description,[],[],publicationCategoryFlexibleValues(pub))));
     if(common.length===1) autoCategory=common[0].description;
     else if(common.length>1){
