@@ -173,7 +173,12 @@ function load(file) {
     {...uni,id:'wrong-city',description:'Medicina se dicta exclusivamente en Córdoba.'},
     {id:'football',title:'Entrena en clubes de fútbol',category:'Deportes',country:'Argentina',city:'Mendoza',description:'Formación deportiva y académica.'}
   ],opts);
+  assert.ok(candidates.some(row=>row.pub.id==='correct'));
   assert.ok(candidates.every(row=>row.pub.id==='correct'));
+  const excluded=search.parseContextualIntent('quiero estudiar medicina pero no en cordoba');
+  assert.ok(excluded.excludedCities.includes('cordoba'));
+  assert.ok(!excluded.targetCities.includes('cordoba'));
+  assert.equal(search.matchesSearchConstraints({city:'Córdoba',country:'Argentina'},excluded),false);
   console.log('PASS: degree and campus evidence must be linked; official contradictions and future programs excluded; website source precedence; typo and suggestion regressions');
   // Provider failover with mocked fetch: no actual AI keys or network calls.
   const smartSource = fs.readFileSync(path.join(root, 'app/lib/aiSmartSearch.ts'), 'utf8');
