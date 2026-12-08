@@ -428,7 +428,10 @@ async function applyPublicationChangeRequest(extra: Record<string, unknown>, ser
       const title = String(entry.title ?? "").trim().toLowerCase();
       return title !== "incluye" && title !== "no incluye";
     });
-  let resolvedExtraDescriptions = [...existingExtras, ...extraDescriptionsList];
+  const extraProviderBlocks = [{key:"requirements",titles:{es:"Requisitos",en:"Requirements",pt:"Requisitos",it:"Requisiti"}},{key:"availability",titles:{es:"Disponibilidad y duración",en:"Availability and duration",pt:"Disponibilidade e duração",it:"Disponibilità e durata"}}] as const;
+  const safePlain=(value:unknown)=>text(value,500).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+  let resolvedExtraDescriptions = [...existingExtras.filter(entry=>!extraProviderBlocks.some(block=>entry.providerFieldKey===block.key && extra[block.key]!==undefined)), ...extraDescriptionsList];
+  for(const block of extraProviderBlocks){const content=safePlain(extra[block.key]);if(content)resolvedExtraDescriptions.push({providerFieldKey:block.key,title:block.titles[locale as keyof typeof block.titles]||block.titles.es,titleI18n:block.titles,body:content,bodyI18n:{[locale]:content},visibleInCard:false});}
 
   if (requestKind === "downgrade_free") {
     resolvedImageAssets = [];
@@ -477,11 +480,14 @@ async function applyPublicationChangeRequest(extra: Record<string, unknown>, ser
     providerActivities: extra.activity===undefined?currentFields.providerActivities:arrayOfText(extra.activity,12),
     providerModalities: extra.modality===undefined?currentFields.providerModalities:arrayOfText(extra.modality,12),
     providerStartYear: text(extra.providerStartYear,4)||currentFields.providerStartYear||null,
-    providerInfo: text(extra.providerDescription,500)||currentFields.providerInfo||null,
+    providerInfo: safePlain(extra.providerDescription)||currentFields.providerInfo||null,
+    ...(text(extra.providerDescription,500)?{providerInfoI18n:{...(currentFields.providerInfoI18n&&typeof currentFields.providerInfoI18n==="object"?currentFields.providerInfoI18n:{}),[locale]:safePlain(extra.providerDescription)}}:{}),
+    ...(extra.requirements!==undefined?{requirements:text(extra.requirements,500)}:{}),
+    ...(extra.availability!==undefined?{availability:text(extra.availability,500)}:{}),
     receivingCountries: arrayOfText(extra.receivingCountries, 80),
     priceByCurrency,
     priceNegotiable: extra.priceNegotiable === true,
-    pricePeriod: text(extra.pricePeriod, 40) || "month",
+    pricePeriod: text(extra.pricePeriod,40),
     socialLinksDetailed,
     socialLinks: socialLinksRecord,
     extraDescriptions: resolvedExtraDescriptions,
@@ -770,7 +776,7 @@ export async function POST(request: Request) {
     if (globalLimited) return globalLimited;
     const body = await request.json();
     if (!body || typeof body!=="object" || Array.isArray(body)) return NextResponse.json({ok:false,error:"Invalid form"},{status:400});
-    if (String(body.taxonomyType||"oferente").toLowerCase()==="oferente" && !providerLinksAreSafe(body)) return NextResponse.json({ok:false,errorCode:"unsafe_provider_link",error:"Invalid public website, contact link or map URL."},{status:400});
+    if (String(body.taxonomyType||"oferente").trim().toLowerCase()==="oferente" && !providerLinksAreSafe(body)) return NextResponse.json({ok:false,errorCode:"unsafe_provider_link",error:"Invalid public website, contact link or map URL."},{status:400});
     const id = crypto.randomUUID();
     const schema = await detectServiceSchema();
     const rawPlan = String(body.publicationPlan ?? "basic_free").trim().toLowerCase();
