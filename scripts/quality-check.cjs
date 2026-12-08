@@ -153,7 +153,17 @@ function load(file) {
   assert.equal(careerCheck({...uni,description:'Medicina se dicta en Mendoza'},'mendoza'),true);
   assert.equal(careerCheck({...uni,fields:{careerOfferings:[{name:'Medicina',city:'Mendoza'}]}},'mendoza'),true);
   assert.equal(careerCheck({...uni,__officialEvidencePages:[{url:'https://example.test/medicina',text:'Carrera de Medicina'},{url:'https://example.test/sedes',text:'Campus Mendoza'}]},'mendoza'),false);
-  console.log('PASS: degree and campus evidence must be linked; official contradictions and future programs excluded');
+  assert.equal(search.verifyInstitutionCareerOffering({...uni,description:'Noticias de medicina y salud'},'medicina',[]).matches,false);
+  assert.equal(search.verifyInstitutionCareerOffering({...uni,description:'Carrera de Medicina en Córdoba'},'medicina',[]).matches,true);
+  const sourceFor=load('app/lib/smartSearchScraping').resolvePublicationVerificationSource;
+  assert.deepEqual(sourceFor({website:'https://university.example/carreras',description:'https://other.example/medicina'}),{url:'https://university.example/carreras',source:'website'});
+  assert.deepEqual(sourceFor({website:'www.university.example',description:'https://other.example'}),{url:'https://www.university.example/',source:'website'});
+  assert.deepEqual(sourceFor({description:'<a href="https://university.example/medicina">Carrera</a>'}),{url:'https://university.example/medicina',source:'description'});
+  assert.deepEqual(sourceFor({description:'https://instagram.com/example https://university.example/medicina.'}),{url:'https://university.example/medicina',source:'description'});
+  assert.equal(sourceFor({website:'javascript:alert(1)',description:'https://other.example'}),null);
+  assert.equal(sourceFor({description:'https://user:secret@university.example/medicina'}),null);
+  assert.equal(sourceFor({fields:{aiScraperMeta:{customDescPrompt:'https://other.example'}}}),null);
+  console.log('PASS: degree and campus evidence must be linked; official contradictions and future programs excluded; website source precedence');
   // Provider failover with mocked fetch: no actual AI keys or network calls.
   const smartSource = fs.readFileSync(path.join(root, 'app/lib/aiSmartSearch.ts'), 'utf8');
   const adapterStart = smartSource.indexOf('function extractJsonObject(');
