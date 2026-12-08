@@ -1,13 +1,14 @@
 import { publicationMatchesPassport } from "@/app/lib/passportFilter";
 import { NextResponse } from "next/server";
 import { prisma } from "@/app/lib/prisma";
-import { rateLimitShared } from "@/app/api/_lib/security";
+import { rateLimitShared, rateLimitSharedGlobal, withConcurrencyLimit } from "@/app/api/_lib/security";
+import { catalogSuggestions } from "@/app/lib/catalogSuggestions";
 import {
-  buildRotatingTitleSuggestions,
   sanitizeSuggestionText,
 } from "@/app/lib/smartSearchScraping";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 20;
 
 const SUGGESTION_CACHE_TTL_MS = 180_000;
 const globalSuggestionStore = globalThis as typeof globalThis & {
@@ -30,6 +31,9 @@ async function loadActivePublicationsForSuggestions() {
       featured: true,
       title: true,
       titleI18n: true,
+      description: true,
+      descriptionI18n: true,
+      subcategory: true,
       category: true,
       categoryI18n: true,
       primaryGroupKey: true,
@@ -64,13 +68,13 @@ export async function GET(req: Request) {
       : defaultLimit;
 
     const publications = (await loadActivePublicationsForSuggestions()).filter(pub => !passportCountry || publicationMatchesPassport(pub, passportCountry));
-    const items = buildRotatingTitleSuggestions(publications, {
-      locale,
-      query: q,
-      destinationCountry,
-      rotateSeed,
-      limit,
-    });
+    const globalLimited = await rateLimitSharedGlobal("smart-search-suggestions-global", 240, 60_000);
+    if (globalLimited) return globalLimited;
+    const locked = await withConcurrencyLimit("smart-search-suggestions-ai", 6, () => catalogSuggestions(publications, {
+      locale, query: q, destinationCountry, passportCountry, rotateSeed, limit,
+    }));
+    if (!locked.acquired) return NextResponse.json({ok:false,items:[]},{status:429,headers:{"Retry-After":"3"}});
+    const items = locked.value;
 
     const cacheHeader = !q && !passportCountry
       ? "public, max-age=180, s-maxage=600, stale-while-revalidate=900"
