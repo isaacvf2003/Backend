@@ -1,3 +1,4 @@
+import { providerLinksAreSafe } from "@/app/lib/providerLinks";
 import { ensureMailDelivery, queueReceipt, deliverReceipt } from "@/app/api/_lib/mailDelivery";
 import { isVerifiedPartner, setCheckoutAccess, verifiedPortalEmail, verifySubmissionChallengeDetailed } from "@/app/api/_lib/checkoutAccess";
 import { resolveFeaturedPlanPriceByCountry } from "@/app/api/_lib/featuredPlanPricing";
@@ -472,7 +473,11 @@ async function applyPublicationChangeRequest(extra: Record<string, unknown>, ser
       city: text(extra.headquarterCity ?? extra.city, 120),
       mapUrl: text(extra.headquarterMapUrl ?? extra.destinationMapUrl, 700),
     }].filter((entry) => entry.country || entry.city || entry.mapUrl),
-    receivingCountriesMode: text(extra.receivingCountriesMode, 20) === "only" ? "only" : "all",
+    receivingCountriesMode: ["only","except"].includes(text(extra.receivingCountriesMode,20)) ? text(extra.receivingCountriesMode,20) : "all",
+    providerActivities: arrayOfText(extra.activity,12),
+    providerModalities: arrayOfText(extra.modality,12),
+    providerStartYear: text(extra.providerStartYear,4)||currentFields.providerStartYear||null,
+    providerInfo: text(extra.providerDescription,500)||currentFields.providerInfo||null,
     receivingCountries: arrayOfText(extra.receivingCountries, 80),
     priceByCurrency,
     priceNegotiable: extra.priceNegotiable === true,
@@ -764,6 +769,8 @@ export async function POST(request: Request) {
     const globalLimited = await rateLimitSharedGlobal("travel_service_post_global", 150, 60_000);
     if (globalLimited) return globalLimited;
     const body = await request.json();
+    if (!body || typeof body!=="object" || Array.isArray(body)) return NextResponse.json({ok:false,error:"Invalid form"},{status:400});
+    if (String(body.taxonomyType||"oferente").toLowerCase()==="oferente" && !providerLinksAreSafe(body)) return NextResponse.json({ok:false,errorCode:"unsafe_provider_link",error:"Invalid public website, contact link or map URL."},{status:400});
     const id = crypto.randomUUID();
     const schema = await detectServiceSchema();
     const rawPlan = String(body.publicationPlan ?? "basic_free").trim().toLowerCase();
@@ -903,6 +910,13 @@ export async function POST(request: Request) {
       phone: body.phone ?? "",
       city: body.city ?? "",
       destinationMapUrl: body.destinationMapUrl ?? "",
+      destinationCity: body.destinationCity ?? body.city ?? "",
+      isOfrezco: body.isOfrezco===true,
+      isIntermediario: body.isIntermediario===true,
+      providerDescription: text(body.providerDescription,500),
+      providerStartYear: text(body.providerStartYear,4),
+      requirements: text(body.requirements,500),
+      availability: text(body.availability,500),
       whatSearching: body.whatSearching ?? "",
       whatStop: body.whatStop ?? "",
       headquarterCountry: body.headquarterCountry ?? "",
@@ -929,6 +943,7 @@ export async function POST(request: Request) {
       currency: body.currency ?? "",
       priceByCurrency: body.priceByCurrency ?? [],
       priceNegotiable: body.priceNegotiable === true,
+      pricePeriod: ["month","week","day","year","once"].includes(String(body.pricePeriod))?String(body.pricePeriod):"",
       promoCode: requestedPromoCode,
       promoMeta,
       category: body.category ?? [],
