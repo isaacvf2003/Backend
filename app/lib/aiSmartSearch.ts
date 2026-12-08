@@ -1360,7 +1360,7 @@ export async function enrichPublicationsWithWebScraping(
         (pub as any).__officialWebStatus = confirmation.status === "verified" && !wantsAddressOrHq ? "not_confirmed" : confirmation.status;
         (pub as any).__officialWebEvidence = confirmation.status === "verified" && !wantsAddressOrHq ? "" : confirmation.evidence;
         if(intent?.requiredCareer) {
-          const webOnly = {...pub,title:pub.title,description:"",descriptionI18n:{},fields:{},__officialEvidencePages:scrape.evidencePages??[]};
+          const webOnly = {...pub,title:pub.title,description:"",descriptionI18n:{},fields:{categorySelections:pub.fields?.categorySelections,subcategorySelections:pub.fields?.subcategorySelections},__officialEvidencePages:scrape.evidencePages??[]};
           // Keep institution identity for classification but never use its title as
           // proof of a program on the official site.
           const verified = verifyInstitutionCareerOffering(webOnly,intent.requiredCareer,intent.targetCities?.length?intent.targetCities:intent.targetCity);
@@ -1396,7 +1396,7 @@ export function resolveSearchConstraints(intent: ParsedSearchIntent, selectedPas
 }
 export function matchesSearchConstraints(pub: any, intent: ParsedSearchIntent, selectedDestination?: string | null): boolean {
   const passport = normalizePassportCountryKey(intent.targetPassport);
-  if (!publicationMatchesPassport(pub,passport)) return false;
+  if (passport && !publicationMatchesPassport(pub,passport)) return false;
   const country = normalizePassportCountryKey(pub.country);
   const city = normalizeSearchText(pub.city);
   if(country && intent.excludedCountries?.some(c=>normalizePassportCountryKey(c)===country))return false;
