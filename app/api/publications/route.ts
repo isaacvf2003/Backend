@@ -1,6 +1,6 @@
 import { publicPublication } from "@/app/lib/publicPublication";
 import { publicationMatchesPassport } from "@/app/lib/passportFilter";
-import { rankPublishedOffers, expandQueryWithAI, calculateSmartSearchScore, parseContextualIntent, resolveSearchConstraints, matchesSearchConstraints } from "@/app/lib/aiSmartSearch";
+import { rankPublishedOffers, expandQueryWithAI, calculateSmartSearchScore, parseContextualIntent, resolveSearchConstraints, matchesSearchConstraints, queryWithSelectedDestination, verifyInstitutionCareerOffering } from "@/app/lib/aiSmartSearch";
 import { publicationListResponse } from "@/app/lib/publicationListMedia";
 import { NextResponse } from "next/server";
 import { createHash } from "node:crypto";
@@ -230,7 +230,7 @@ export async function GET(req: Request) {
   const passportCountry = country;
   const city = url.searchParams.get("city");
   const q = url.searchParams.get("q");
-  const requestedSmartQuery = url.searchParams.get("smartSearch") === "1" && status === "active" ? q?.trim().slice(0, 450) : "";
+  const requestedSmartQuery = url.searchParams.get("smartSearch") === "1" && status === "active" ? queryWithSelectedDestination(q?.trim().slice(0, 450) || "",destinationCountry) : "";
   let smartQuery = requestedSmartQuery || "";
   let smartSearchStatus: "active" | "rate-limited" | "busy" | "timeout" | "off" = smartQuery ? "active" : "off";
   if (smartQuery && !isAdmin) {
@@ -940,14 +940,19 @@ export async function GET(req: Request) {
     return true;
   });
 
-  if (intent && !smartQuery && requestedSmartQuery) {
-    if (intent.requiredCareer && (intent.intents || [intent.intent]).includes("education")) {
-      filtered = [];
-    } else {
-      filtered = filtered.map(pub=>({pub,score:calculateSmartSearchScore(pub,requestedSmartQuery,intent,destinationCountry)}))
-        .filter(row=>row.score>0).sort((a,b)=>b.score-a.score).map(row=>row.pub);
-    }
-  }
+  // When live verification is busy, return only locally supported degree
+  // matches; an absent website response is not a reason to discard real offers.
+  const rankCatalogFallback = (query: string) => {
+    if (!intent) return filtered;
+    const career = intent.requiredCareer;
+    const cities = intent.targetCities?.length ? intent.targetCities : intent.targetCity ? [intent.targetCity] : [];
+    const academic = Boolean(career && (intent.intents || [intent.intent]).includes("education"));
+    return filtered
+      .filter(pub => !academic || verifyInstitutionCareerOffering(pub,career!,cities).matches)
+      .map(pub=>({pub,score:calculateSmartSearchScore(pub,query,intent,destinationCountry)}))
+      .filter(row=>row.score>0).sort((a,b)=>b.score-a.score).map(row=>row.pub);
+  };
+  if (intent && !smartQuery && requestedSmartQuery) filtered = rankCatalogFallback(requestedSmartQuery);
   if (smartQuery && intent) {
     const aiBudgetMs = 12000;
     // Keep the concurrency slot occupied until the actual work finishes, even if the HTTP caller times out.
@@ -959,15 +964,7 @@ export async function GET(req: Request) {
     ]).finally(() => { if (timer) clearTimeout(timer); });
     if (!rankResult.acquired || rankResult.value === null) {
       smartSearchStatus = !rankResult.acquired ? "busy" : "timeout";
-      // Do not replace an in-progress web verification with unchecked academic
-      // recommendations. On busy/timeout a specific degree search returns no
-      // verified results instead of inventing program availability.
-      if (intent.requiredCareer && (intent.intents || [intent.intent]).includes("education")) {
-        filtered = [];
-      } else {
-        filtered = filtered.map(pub => ({ pub, score: calculateSmartSearchScore(pub, intent.catalogQuery || smartQuery, intent, destinationCountry) }))
-          .filter(row => row.score > 0).sort((a, b) => b.score - a.score).map(row => row.pub);
-      }
+      filtered = rankCatalogFallback(intent.catalogQuery || smartQuery);
     } else {
       const originals = new Map(filtered.map(pub => [pub.id, pub]));
       filtered = rankResult.value.map(({ pub }) => originals.get(pub.id)!);
