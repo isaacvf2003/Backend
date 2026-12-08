@@ -494,11 +494,28 @@ export function verifyInstitutionCareerOffering(
         entry.province ? "sede "+entry.province : ""].filter(v=>typeof v==="string").join(" ");
     }):[])].flatMap(split).concat(linkedBlocks);
   const pages = Array.isArray(p.__officialEvidencePages) ? p.__officialEvidencePages : [];
-  const official = pages.length ? pages.flatMap((page:any)=>split(page.text)) : split(p.__scrapedWebSnippet);
+  const official = pages.length ? pages.flatMap((page:any)=>{
+    const lines=split(page.text);
+    // Only attach a campus statement to a clearly career-specific page, not
+    // a general institution's campus directory. Keep negative statements too.
+    const heading=lines.slice(0,2).find(line=>aliases.includes(line)||aliases.some(alias=>line==="carrera de "+alias));
+    if(!heading)return lines;
+    const linked=lines.filter(line=>!hasCareer(line)&&/\b(?:se dicta|se ofrece|se imparte|sede de cursado|sedes de cursado|campus de cursado|modalidad presencial|disponible en|cursado en)\b/.test(line));
+    return [...lines,...linked.map(line=>heading+" "+line)];
+  }) : split(p.__scrapedWebSnippet);
   const programContext = /\b(?:carrera|grado|licenciatura|programa|plan de estudios|facultad|estudiar|estudia|ofrecemos|ofrece|dicta|imparte|cursar|cursado|degree|bachelor|program|offered|taught|curso|graduacao|laurea|corso)\b/;
+  // A single program can explicitly list several campuses in one clause.
+  // Allow a list only when the cities are directly connected, not when they
+  // appear in unrelated statements or alongside another program.
+  const listedTogether=(text:string)=>{
+    const orderedNames=[...new Set(allCityNames)].sort((a,b)=>b.length-a.length).map(escapeRegExpSafe).join("|");
+    if(!orderedNames)return false;
+    const listPattern=new RegExp("\\b(?:"+orderedNames+")(?:\\s+(?:y|e|and|or|o)\\s+(?:"+orderedNames+"))+\\b","gi");
+    return [...text.matchAll(listPattern)].some(match=>hasTarget(match[0])&&hasOtherCity(match[0]));
+  };
   const valid = (text:string) => hasCareer(text) && !negative.test(text) &&
     (!cities.length ? (programContext.test(text) || aliases.includes(text)) :
-      (hasTarget(text)&&relation.test(text)&&!hasOtherCity(text)&&!otherCareers.some(career=>hasWord(text,career))));
+      (hasTarget(text)&&relation.test(text)&&(!hasOtherCity(text)||(!exclusive.test(text)&&listedTogether(text)))&&!otherCareers.some(career=>hasWord(text,career))));
   const conflicts = (text:string) => hasCareer(text)&&(
     (negative.test(text)&&(!cities.length||hasTarget(text)))||
     (cities.length>0&&exclusive.test(text)&&hasOtherCity(text)&&!hasTarget(text)));
