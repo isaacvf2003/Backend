@@ -1669,7 +1669,9 @@ Return ONLY valid JSON with:
 // A concrete requested product/service must not be substituted by a broad
 // taxonomy match. Keep the original visitor query for this check.
 export function requestsOfficeSpace(query:string):boolean {
-  return /\b(?:oficinas?|coworking|co working|espacios? de trabajo|office spaces?|offices?|escritorios? compartidos?|escritorios? privados?|uffici|escritorios? comerciais?)\b/.test(correctSearchQuery(query));
+  const q=correctSearchQuery(query);
+  if (/\b(?:oficina de (?:migraciones|informes|atencion|admisiones|pasaportes)|oficina consular|oficina publica)\b/.test(q) && !/\b(?:alquiler|alquileres|alquilar|renta|arrendar|rent|lease|coworking)\b/.test(q)) return false;
+  return /\b(?:oficinas?|coworking|co working|espacios? de trabajo|office spaces?|offices?|escritorios? compartidos?|escritorios? privados?|uffici|escritorios? comerciais?)\b/.test(q);
 }
 function officeOffering(text:string):boolean {
   const normalized=normalizeSearchText(text);
@@ -2095,15 +2097,16 @@ export function calculateSmartSearchScore(
       }
     } else {
       const anchors = DOMAIN_CORE_ANCHORS[it] || [];
-      const hasCategoryMatch = intent.targetCategories.some((cat) => categoryText.includes(cat) || tagsText.includes(cat));
-      const hasSubcategoryMatch = intent.targetSubcategories.some((sub) => categoryText.includes(sub) || tagsText.includes(sub) || titleText.includes(sub));
       const hasAnchorMatch = anchors.some((anchor) => {
         const regex = new RegExp(`\\b${anchor}\\b`, "i");
-        return regex.test(titleText) || regex.test(publisherText) || regex.test(categoryText) || regex.test(providerInfoText);
+        return regex.test(titleText) || regex.test(publisherText) || regex.test(providerInfoText) || regex.test(descText);
       });
 
       // Broad admin labels may retrieve candidates but cannot establish an offer.
-      if (hasAnchorMatch || (it === "business" && requestsOfficeSpace(queryRaw) && supportsConcreteSearchOffer(p,queryRaw))) {
+      const meaningfulTerms = rawTokens.filter(word=>word.length>=3&&!CONVERSATIONAL_STOPWORDS.has(word)&&!LOCATION_WORD_SET.has(word)&&!/^(?:alquiler|alquileres|alquilar|busco|buscar|buscando|necesito|quiero|servicios?)$/.test(word));
+      const offerSurface = normalizeSearchText(offerEvidenceText(p));
+      const hasExplicitTopic = meaningfulTerms.some(word=>getSearchTokenVariations(word).some(v=>v.length>=3&&new RegExp("\\b"+escapeRegExpSafe(v)+(v.length<=4?"\\b":""),"i").test(offerSurface)));
+      if ((hasAnchorMatch && hasExplicitTopic) || (it === "business" && requestsOfficeSpace(queryRaw) && supportsConcreteSearchOffer(p,queryRaw))) {
         domainMatched = true;
       }
     }
