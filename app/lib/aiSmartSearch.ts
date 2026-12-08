@@ -1538,8 +1538,16 @@ Return ONLY valid JSON with:
       const unfinishedDestination = !baseIntent.targetCity && !baseIntent.targetCountry && /\b(?:en|in|em|a)\s+[a-z]{1,2}$/i.test(correctSearchQuery(queryRaw));
       const parsedCountry = unfinishedDestination || parsed.targetCountry === null ? null : typeof parsed.targetCountry === "string" ? normalizeSearchText(parsed.targetCountry) : baseIntent.targetCountry;
       const parsedCity = unfinishedDestination || parsed.targetCity === null ? null : typeof parsed.targetCity === "string" ? normalizeSearchText(parsed.targetCity) : baseIntent.targetCity;
-      const mergedCities = Array.isArray(parsed.targetCities) ? parsed.targetCities.map(normalizeSearchText).filter(Boolean) : (parsedCity ? [parsedCity] : baseIntent.targetCities);
-      const mergedCountries = Array.isArray(parsed.targetCountries) ? [...new Set<string>(parsed.targetCountries.filter((v: unknown) => typeof v === "string").map(normalizeSearchText).filter(Boolean))].slice(0, 8) : parsedCountry ? [parsedCountry] : parsed.targetCountry === null ? [] : (baseIntent.targetCountries ?? []);
+      const normalizeLocationList = (value: unknown): string[] =>
+        Array.isArray(value)
+          ? [...new Set<string>(value.filter((entry: unknown): entry is string => typeof entry === "string").map(normalizeSearchText).filter(Boolean))].slice(0, 8)
+          : [];
+      const mergedCities: string[] = Array.isArray(parsed.targetCities)
+        ? normalizeLocationList(parsed.targetCities)
+        : parsedCity ? [parsedCity] : (baseIntent.targetCities ?? []);
+      const mergedCountries: string[] = Array.isArray(parsed.targetCountries)
+        ? normalizeLocationList(parsed.targetCountries)
+        : parsedCountry ? [parsedCountry] : parsed.targetCountry === null ? [] : (baseIntent.targetCountries ?? []);
 
       const aiIntent: ParsedSearchIntent = {
         catalogQuery: sanitizeSuggestionText(parsed.catalogQuery || distilledCoreKeywords.join(" "), 300) || undefined,
@@ -1571,8 +1579,8 @@ Return ONLY valid JSON with:
         targetLocation: parsedCity || parsedCountry || null,
         targetCountry: parsedCountry && !baseIntent.excludedCountries?.includes(parsedCountry) ? parsedCountry : null,
         targetCity: parsedCity && !baseIntent.excludedCities?.includes(parsedCity) ? parsedCity : null,
-        targetCities: unfinishedDestination ? [] : (mergedCities||[]).filter(c=>!baseIntent.excludedCities?.includes(c)),
-        targetCountries: unfinishedDestination ? [] : (mergedCountries||[]).filter(c=>!baseIntent.excludedCountries?.includes(c)),
+        targetCities: unfinishedDestination ? [] : mergedCities.filter(c=>!baseIntent.excludedCities?.includes(c)),
+        targetCountries: unfinishedDestination ? [] : mergedCountries.filter(c=>!baseIntent.excludedCountries?.includes(c)),
         excludedCities: baseIntent.excludedCities,
         excludedCountries: baseIntent.excludedCountries,
         targetPassport: baseIntent.targetPassport || (typeof parsed.targetPassport === "string" ? normalizePassportCountryKey(parsed.targetPassport) : null),
