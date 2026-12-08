@@ -941,8 +941,12 @@ export async function GET(req: Request) {
   });
 
   if (intent && !smartQuery && requestedSmartQuery) {
-    filtered = filtered.map(pub=>({pub,score:calculateSmartSearchScore(pub,requestedSmartQuery,intent,destinationCountry)}))
-      .filter(row=>row.score>0).sort((a,b)=>b.score-a.score).map(row=>row.pub);
+    if (intent.requiredCareer && (intent.intents || [intent.intent]).includes("education")) {
+      filtered = [];
+    } else {
+      filtered = filtered.map(pub=>({pub,score:calculateSmartSearchScore(pub,requestedSmartQuery,intent,destinationCountry)}))
+        .filter(row=>row.score>0).sort((a,b)=>b.score-a.score).map(row=>row.pub);
+    }
   }
   if (smartQuery && intent) {
     const aiBudgetMs = 12000;
