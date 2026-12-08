@@ -270,7 +270,7 @@ export async function GET(req: Request) {
       .map(c => c.description),
     ...publicGroups.flatMap(g => [g.label, ...g.options.map(o => o.label)]),
   ].map(label => String(label ?? "").trim()).filter(Boolean)));
-  const intent = requestedSmartQuery ? resolveSearchConstraints(smartQuery ? await expandQueryWithAI(smartQuery, { timeoutMs: 2400, taxonomyVersion, taxonomyLabels }) : parseContextualIntent(requestedSmartQuery),passportCountry,destinationCountry) : null;
+  const intent = requestedSmartQuery ? resolveSearchConstraints(smartQuery ? await expandQueryWithAI(smartQuery, { timeoutMs: 2400, taxonomyVersion, taxonomyLabels, selectedPassport: passportCountry || undefined, selectedDestination: destinationCountry || undefined }) : parseContextualIntent(requestedSmartQuery),passportCountry,destinationCountry) : null;
   const knownCategoryLabels = categoryTaxonomyTypes.map((category) => String(category.description ?? "")).filter(Boolean);
   const categoryList = splitCsvWithKnownValues(rawCategory, knownCategoryLabels);
   const subcategoryList = splitCsvWithKnownValues(rawSubcategory, knownCategoryLabels);
@@ -989,6 +989,41 @@ export async function GET(req: Request) {
       return vb - va;
     });
   }
+  // Facets come from the same eligible, ranked, filtered set before pagination.
+  // Expose only public taxonomy fields, not descriptions, media or private metadata.
+  const includeFacets = !isAdmin && status === "active" && url.searchParams.get("facets") === "1";
+  const facetFields = ["category","categories","subcategory","subcategories","categorySelections","subcategorySelections","providerActivities","providerActivity","providerTypes","providerType","providerModalities","providerModality","languages","prestaciones"];
+  const facetPublications = includeFacets ? filtered.map(pub => ({
+    id: pub.id,
+    category: pub.category,
+    subcategory: pub.subcategory,
+    primaryGroupKey: pub.primaryGroupKey,
+    languages: pub.languages,
+    price: pub.price,
+    currency: pub.currency,
+    fields: Object.fromEntries(facetFields.flatMap((key): [string, string | string[]][] => {
+      const value = pub.fields?.[key];
+      return typeof value === "string" ? [[key,value]] : Array.isArray(value) ? [[key,value.filter((v: unknown)=>typeof v==="string")]] : [];
+    })),
+    filterOptions: (pub.filterOptions || []).map((entry: any) => ({
+      filterOptionId: entry.filterOptionId,
+      filterOption: { id: entry.filterOption?.id, label: entry.filterOption?.label, value: entry.filterOption?.value, groupId: entry.filterOption?.groupId, group: { taxonomyType: entry.filterOption?.group?.taxonomyType } },
+    })),
+  })) : undefined;
+  // Select only a single real, publicly visible category shared by every result.
+  // Multiple plausible categories remain available without forcing one.
+  let autoCategory: string | undefined;
+  if (includeFacets && intent && filtered.length && !categoryList.length && !subcategoryList.length && url.searchParams.get("autoCategory") !== "off") {
+    const groupIds = new Set(publicGroups.map(g=>g.id));
+    const roots = categoryTaxonomyTypes.filter(c=>!c.parentId && c.isPublicVisible !== false && c.blockId && groupIds.has(c.blockId) && ["category","categories","categoria","categorias"].includes(normalizeTaxonomyTypeKey(c.taxonomyType || "category")));
+    const common = roots.filter(c=>filtered.every(pub=>publicationMatchesSelectedCategory(c.description,[],[],publicationCategoryFlexibleValues(pub))));
+    if(common.length===1) autoCategory=common[0].description;
+    else if(common.length>1){
+      const labels = new Set([...intent.targetCategories,...intent.targetSubcategories].map(norm));
+      const relevant=common.filter(c=>[...descendantsForLabel(c.description)].some(label=>labels.has(label)));
+      if(relevant.length===1) autoCategory=relevant[0].description;
+    }
+  }
   const totalPages = Math.max(1, Math.ceil(total / perPage));
   const safePage = Math.min(page, totalPages);
   const start = (safePage - 1) * perPage;
@@ -1003,6 +1038,7 @@ export async function GET(req: Request) {
     perPage,
     total,
     totalPages,
+    ...(includeFacets ? { facetPublications, autoCategory } : {}),
     items: url.searchParams.get("view") === "sitemap" ? items.map((item) => ({ id: item.id, title: item.title, primaryGroupKey: item.primaryGroupKey, updatedAt: item.updatedAt, createdAt: item.createdAt })) : items,
   }, {
     headers: {
