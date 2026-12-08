@@ -144,6 +144,14 @@ function load(file) {
   assert.equal(search.extractPassportEntities('Quiero viajar a Italia'),null);
   console.log('PASS: passport/destination separation, selected passport precedence and hard catalog eligibility');
   // A campus directory is not proof of a particular degree at that campus.
+  const officeQuery='estoy buscando alquileres oficinas en mendoza';
+  const officeIntent=search.resolveSearchConstraints(search.parseContextualIntent(officeQuery),'Argentina','Argentina');
+  const universityOffice={title:'Potencia tu futuro profesional con educación innovadora',publisherName:'Universidad de prueba',category:'Negocios y emprendimiento',description:'Carreras universitarias. Oficina de informes.',country:'Argentina',city:'Mendoza',fields:{}};
+  const actualOffice={title:'Encuentra oficinas flexibles ideales para potenciar tu negocio',publisherName:'Proveedor de prueba',category:'Negocios y emprendimiento',description:'Alquiler de oficinas privadas en Mendoza.',country:'Argentina',city:'Mendoza',fields:{}};
+  assert.equal(search.supportsConcreteSearchOffer(universityOffice,officeQuery),false);
+  assert.equal(search.calculateSmartSearchScore(universityOffice,officeQuery,officeIntent,'Argentina'),0);
+  assert.equal(search.supportsConcreteSearchOffer(actualOffice,officeQuery),true);
+  assert.ok(search.calculateSmartSearchScore(actualOffice,officeQuery,officeIntent,'Argentina')>0);
   const uni = {title:'Universidad de prueba',category:'Estudios',country:'Argentina',city:'Mendoza',fields:{headquarterLocations:[{city:'Mendoza'},{city:'Córdoba'}]},description:'Ofrecemos Medicina. Tenemos sede en Mendoza.'};
   const careerCheck=(pub,city)=>search.verifyInstitutionCareerOffering(pub,'medicina',[city]).matches;
   assert.equal(careerCheck(uni,'mendoza'),false);
