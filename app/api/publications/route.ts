@@ -971,7 +971,7 @@ export async function GET(req: Request) {
     ]).finally(() => { if (timer) clearTimeout(timer); });
     if (!rankResult.acquired || rankResult.value === null) {
       smartSearchStatus = !rankResult.acquired ? "busy" : "timeout";
-      filtered = rankCatalogFallback(intent.catalogQuery || smartQuery);
+      filtered = rankCatalogFallback(smartQuery);
     } else {
       const originals = new Map(filtered.map(pub => [pub.id, pub]));
       for (const {pub} of rankResult.value) recordMatchedLocation(pub);
