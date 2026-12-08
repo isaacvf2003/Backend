@@ -52,7 +52,26 @@ function load(file) {
   assert.equal(validateReply({kind:'answer',fieldTarget:'title',text:'¿Qué servicio ofreces?'},formOptions),true);
   assert.equal(validateReply({kind:'draft',text:'Texto previo'},{...formOptions,automatic:false}),true);
   assert.equal(validateReply({kind:'draft',text:'Texto previo'},{...formOptions,automatic:false,guidanceOnly:true}),false);
-  console.log('PASS: conversational assistant field allowlist, draft length, guidance and legacy contract');
+  const languageOptions={...formOptions,multilingual:true};
+  for(const [replyLanguage,draftLanguage,example] of [
+    ['es','it','Assistenza per pratiche di immigrazione'],
+    ['en','en','Immigration assistance for travelers'],
+    ['pt','pt','Assessoria para viajantes'],
+    ['it','it','Assistenza per viaggiatori'],
+    ['fr','fr','Aide aux démarches de voyage'],
+    ['zh-hans','zh-hans','旅行手续咨询'],
+  ]) {
+    assert.equal(validateReply({kind:'draft',fieldTarget:'title',text:example,replyLanguage,draftLanguage},languageOptions),true);
+  }
+  assert.equal(validateReply({kind:'answer',fieldTarget:null,text:'Posso aiutarti.',replyLanguage:'it',draftLanguage:null},languageOptions),true);
+  assert.equal(validateReply({kind:'draft',fieldTarget:'title',text:'A title',replyLanguage:'en'},languageOptions),false);
+  assert.equal(validateReply({kind:'answer',fieldTarget:null,text:'Hello'},languageOptions),false);
+  assert.equal(validateReply({kind:'answer',fieldTarget:null,text:'Hello',replyLanguage:'<script>'},languageOptions),false);
+  assert.equal(validateReply({kind:'draft',fieldTarget:'price',text:'100',replyLanguage:'en',draftLanguage:'en'},languageOptions),false);
+  assert.equal(validateReply({kind:'draft',fieldTarget:'title',text:'x'.repeat(121),replyLanguage:'en',draftLanguage:'en'},languageOptions),false);
+  assert.equal(validateReply({kind:'draft',fieldTarget:'title',text:'A title',replyLanguage:'und',draftLanguage:'en'},languageOptions),false);
+  assert.equal(validateReply({kind:'draft',text:'A title',replyLanguage:'es',draftLanguage:'en'},{...languageOptions,automatic:false,activeField:'title'}),true);
+  console.log('PASS: conversational assistant field allowlist, draft length, guidance, multilingual metadata and legacy contract');
   // Taxonomy edits must only replace explicit selection values.
   const taxonomy = load('app/lib/syncTaxonomyReferences');
   const labels = ['Estudios', 'Salud', 'Arte, diseño'];
