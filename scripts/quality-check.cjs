@@ -124,6 +124,9 @@ function load(file) {
   assert.equal(search.matchesSearchConstraints(only('Italia','Chile'),typed),false);
   assert.equal(search.matchesSearchConstraints(except('Italia','Argentina'),typed),false);
   assert.equal(search.matchesSearchConstraints(only('Argentina','Argentina'),typed),false);
+  assert.equal(search.queryWithSelectedDestination('Quiero estudiar medicina','Argentina'),'Quiero estudiar medicina en argentina');
+  assert.equal(search.queryWithSelectedDestination('Quiero estudiar medicina en Italia','Argentina'),'Quiero estudiar medicina en Italia');
+  assert.equal(search.queryWithSelectedDestination('Quiero estudiar medicina en i',''),'Quiero estudiar medicina en i');
   const selected = contextual('Quiero estudiar','Argentina','Italia');
   assert.equal(search.matchesSearchConstraints(only('Italia','Argentina'),selected,'Italia'),true);
   assert.equal(search.matchesSearchConstraints(only('Italia','Chile'),selected,'Italia'),false);
@@ -175,6 +178,11 @@ function load(file) {
   ],opts);
   assert.ok(candidates.some(row=>row.pub.id==='correct'));
   assert.ok(candidates.every(row=>row.pub.id==='correct'));
+  const nationalCatalog=[{...uni,id:'med',description:'Carrera de Medicina en Córdoba.'},{...uni,id:'other-country',country:'Chile',description:'Carrera de Medicina en Santiago.'}];
+  const selectedNational=suggestionPicker(nationalCatalog,{...opts,query:'Quiero estudiar medicina',destinationCountry:'Argentina'});
+  const writtenNational=suggestionPicker(nationalCatalog,{...opts,query:'Quiero estudiar medicina en Argentina',destinationCountry:''});
+  assert.ok(selectedNational.some(row=>row.pub.id==='med'));
+  assert.deepEqual(selectedNational.map(row=>row.pub.id),writtenNational.map(row=>row.pub.id));
   const excluded=search.parseContextualIntent('quiero estudiar medicina pero no en cordoba');
   assert.ok(excluded.excludedCities.includes('cordoba'));
   assert.ok(!excluded.targetCities.includes('cordoba'));
