@@ -1,3 +1,4 @@
+import { geminiModelSequence, geminiResponseText } from "@/app/lib/geminiModels";
 import { budgetedAiFetch } from "@/app/lib/aiBudget";
 import { NextResponse } from "next/server";
 import prisma from "@/app/lib/prisma";
@@ -6458,10 +6459,9 @@ function extractJsonFromModelResponse(text: string): any {
 }
 
 async function callGeminiApi(prompt: string, apiKey: string) {
-  const models = ["gemini-1.5-flash", "gemini-2.0-flash", "gemini-1.5-flash-8b", "gemini-1.5-pro"];
   let lastError: any = null;
 
-  for (const model of models) {
+  for await (const model of geminiModelSequence(apiKey, undefined, Date.now() + 36000)) {
     // Attempt 1: Search-grounded request for real-time Google Maps / place fact verification
     try {
       const response = await budgetedAiFetch(
@@ -6482,8 +6482,7 @@ async function callGeminiApi(prompt: string, apiKey: string) {
 
       if (response.ok) {
         const data = await response.json();
-        const parts = data.candidates?.[0]?.content?.parts || [];
-        const fullText = parts.map((p: any) => p.text || "").join("\n");
+        const fullText = geminiResponseText(data);
         const parsed = extractJsonFromModelResponse(fullText);
         if (parsed && typeof parsed === "object" && (parsed.title || parsed.publisherName || parsed.providerRating)) {
           return parsed;
@@ -6513,8 +6512,7 @@ async function callGeminiApi(prompt: string, apiKey: string) {
 
       if (response.ok) {
         const data = await response.json();
-        const parts = data.candidates?.[0]?.content?.parts || [];
-        const fullText = parts.map((p: any) => p.text || "").join("\n");
+        const fullText = geminiResponseText(data);
         const parsed = extractJsonFromModelResponse(fullText);
         if (parsed && typeof parsed === "object") {
           return parsed;
