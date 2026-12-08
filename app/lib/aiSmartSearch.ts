@@ -1397,6 +1397,19 @@ export function matchesSearchConstraints(pub: any, intent: ParsedSearchIntent, s
   return !countries.length || countries.some(country=>matchesExplicitDestination(pub,country));
 }
 
+// Interpret the selected destination and the text as one search, while keeping
+// passport separate. A written destination or an exclusion is never replaced.
+export function queryWithSelectedDestination(query: string, destination?: string | null): string {
+  const raw = query.trim();
+  const selected = normalizePassportCountryKey(destination);
+  if (!raw || !selected) return raw;
+  const intent = parseContextualIntent(raw);
+  if (intent.targetCountry || intent.targetCity || intent.excludedCountries?.includes(selected)) return raw;
+  // The explicit selector supplies the country, not an inferred city.
+  const clean = raw.replace(/\s+(?:en|in|em|a)(?:\s+[a-z]{1,2})?$/i, "");
+  return clean + " en " + selected;
+}
+
 export async function runLiveSmartSearchPreview(
   publications: any[],
   queryRaw: string,
@@ -1421,7 +1434,8 @@ export async function runLiveSmartSearchPreview(
     return { wantsAddressOrHq: false, items: [] };
   }
 
-  const intent = resolveSearchConstraints(await expandQueryWithAI(cleanQ, { timeoutMs: 1800 }),options.passportCountry,options.destinationCountry);
+  const effectiveQuery = queryWithSelectedDestination(cleanQ,options.destinationCountry);
+  const intent = resolveSearchConstraints(await expandQueryWithAI(effectiveQuery, { timeoutMs: 1800 }),options.passportCountry,options.destinationCountry);
 
   const wantsAddressOrHq = Boolean(detectAddressOrHqIntent(cleanQ) || intent.wantsAddressOrHq);
   const targetCities = intent.targetCities ?? (intent.targetCity ? [intent.targetCity] : []);
@@ -1430,7 +1444,7 @@ export async function runLiveSmartSearchPreview(
     !(pub.expiration && new Date(pub.expiration).getTime() < Date.now()) &&
     normalizeSearchText(pub.category) !== "home how it works" &&
     matchesSearchConstraints(pub,intent,options.destinationCountry));
-  const ranked = await rankPublishedOffers(eligible, cleanQ, intent, options.destinationCountry);
+  const ranked = await rankPublishedOffers(eligible, effectiveQuery, intent, options.destinationCountry);
   const verifiedItems: LivePreviewResultItem[] = ranked.slice(0, limit).map(({ pub, score: finalScore }) => {
     const locCheck = inspectPublicationLocationAndHq(pub, targetCities);
     const webAddresses: string[] = Array.isArray((pub as any).__scrapedWebAddresses)
@@ -1542,9 +1556,11 @@ Return ONLY valid JSON with:
         Array.isArray(value)
           ? [...new Set<string>(value.filter((entry: unknown): entry is string => typeof entry === "string").map(normalizeSearchText).filter(Boolean))].slice(0, 8)
           : [];
+      const literalQuery = " " + correctSearchQuery(queryRaw) + " ";
+      const explicitCity = (city: string) => (baseIntent.targetCities || []).includes(city) || literalQuery.includes(" " + city + " ");
       const mergedCities: string[] = Array.isArray(parsed.targetCities)
-        ? normalizeLocationList(parsed.targetCities)
-        : parsedCity ? [parsedCity] : (baseIntent.targetCities ?? []);
+        ? [...new Set([...(baseIntent.targetCities || []), ...normalizeLocationList(parsed.targetCities).filter(explicitCity)])]
+        : parsedCity && explicitCity(parsedCity) ? [...new Set([...(baseIntent.targetCities || []), parsedCity])] : (baseIntent.targetCities ?? []);
       const mergedCountries: string[] = Array.isArray(parsed.targetCountries)
         ? normalizeLocationList(parsed.targetCountries)
         : parsedCountry ? [parsedCountry] : parsed.targetCountry === null ? [] : (baseIntent.targetCountries ?? []);
@@ -1578,7 +1594,7 @@ Return ONLY valid JSON with:
         prohibitedCategories: baseIntent.prohibitedCategories,
         targetLocation: parsedCity || parsedCountry || null,
         targetCountry: parsedCountry && !baseIntent.excludedCountries?.includes(parsedCountry) ? parsedCountry : null,
-        targetCity: parsedCity && !baseIntent.excludedCities?.includes(parsedCity) ? parsedCity : null,
+        targetCity: mergedCities.find(city => !baseIntent.excludedCities?.includes(city)) || null,
         targetCities: unfinishedDestination ? [] : mergedCities.filter(c=>!baseIntent.excludedCities?.includes(c)),
         targetCountries: unfinishedDestination ? [] : mergedCountries.filter(c=>!baseIntent.excludedCountries?.includes(c)),
         excludedCities: baseIntent.excludedCities,
@@ -2352,6 +2368,10 @@ export async function rankPublishedOffers(publications: any[], query: string, in
   // zero local score. The evidence may establish a previously unlisted program.
   if(Date.now()<deadline) await enrichPublicationsWithWebScraping(webCandidates.map(row=>row.pub),6,query,intent);
   for(const row of webCandidates) row.score=calculateSmartSearchScore(row.pub,intent.catalogQuery||query,intent,destination);
+  // Preserve independently supported academic matches when the semantic reviewer
+  // omits them. The final degree/location evidence gate remains mandatory.
+  const supportedAcademicScores = new Map<RankedPublication,number>();
+  if (academic) for (const row of rows) if (row.score > 0 && verifyInstitutionCareerOffering(row.pub,intent.requiredCareer!,cities).matches) supportedAcademicScores.set(row,row.score);
   const review=[...new Set([...webCandidates,...candidates])].slice(0,54);
   const batches:RankedPublication[][]=[];
   for(let i=0;i<review.length;i+=18)batches.push(review.slice(i,i+18));
@@ -2361,6 +2381,7 @@ export async function rankPublishedOffers(publications: any[], query: string, in
     if(await assessCatalog(batch,query,destination,deadline))batch.forEach(row=>assessed.add(row));
   }));
   for(const row of rows){
+    if (supportedAcademicScores.has(row)) row.score = Math.max(row.score,supportedAcademicScores.get(row)!);
     if(!matchesSearchConstraints(row.pub,intent,destination)){row.score=0;continue;}
     if(academic){
       const identity=normalizeSearchText([row.pub.title,row.pub.publisherName,row.pub.category,row.pub.subcategory].join(" "));
