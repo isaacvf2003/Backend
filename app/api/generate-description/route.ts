@@ -75,10 +75,10 @@ export async function POST(request: Request) {
         );
       }
 
-      const ipLimited = await rateLimitShared(request, "generate_description_public", 6, 5 * 60_000);
+      const ipLimited = await rateLimitShared(request, "generate_description_public", 15, 5 * 60_000);
       if (ipLimited) return ipLimited;
 
-      const globalLimited = await rateLimitSharedGlobal("generate_description_global", 120, 60 * 60_000);
+      const globalLimited = await rateLimitSharedGlobal("generate_description_global", 240, 60 * 60_000);
       if (globalLimited) return globalLimited;
     }
 

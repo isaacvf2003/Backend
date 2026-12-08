@@ -1,3 +1,4 @@
+import { geminiModelSequence, geminiResponseText } from "@/app/lib/geminiModels";
 import { reserveAiBudget } from "@/app/lib/aiBudget";
 /**
  * AI Smart Search Engine for Travelgrin Frontend & Backend
@@ -1113,16 +1114,12 @@ export async function callUniversalSearchLLM(prompt: string, config?: AIProvider
 
   // 2. Google Gemini Provider (default primary when GEMINI_API_KEY is available)
   if ((providerPref === "auto" || providerPref === "gemini") && geminiKey) {
-    const preferredModel = customModel && (providerPref === "gemini" || /^gemini-/i.test(customModel))
-      ? customModel
-      : (process.env.GEMINI_SEARCH_MODEL || "gemini-3.5-flash-lite");
-    // Retry one supported model only for a missing model, not for rate limits or other failures.
-    const geminiModels = [...new Set([preferredModel, "gemini-3.5-flash-lite"])];
-    for (const model of geminiModels) {
+    const preferredModel = customModel && (providerPref === "gemini" || /^gemini-/i.test(customModel)) ? customModel : process.env.GEMINI_SEARCH_MODEL;
+    const deadline = Date.now() + (config?.diagnosticContext === "provider-assistant" ? 24000 : Math.max(5000, timeoutMs * 2));
+    for await (const model of geminiModelSequence(geminiKey, preferredModel, deadline)) {
       if (!await reserveProviderAttempt("gemini")) return null;
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
-      let tryNextModel = false;
+      const timer = setTimeout(() => controller.abort(), Math.max(100, Math.min(timeoutMs, deadline-Date.now())));
       try {
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`;
         const res = await fetch(url, {
@@ -1136,15 +1133,13 @@ export async function callUniversalSearchLLM(prompt: string, config?: AIProvider
         });
         if (res.ok) {
           const json = await res.json();
-          const rawText = (json?.candidates?.[0]?.content?.parts || [])
-            .filter((part: any) => part?.thought !== true && typeof part?.text === "string")
-            .map((part: any) => part.text).join("") || "";
+          const rawText = geminiResponseText(json);
           const parsed = extractJsonObject(rawText);
           if (accepts(parsed)) return parsed;
           diagnostic("gemini", "invalid_response");
         } else {
           diagnostic("gemini", "http_error", res.status);
-          tryNextModel = res.status === 404;
+          if (res.status === 401 || res.status === 403) break;
         }
       } catch (error) {
         diagnostic("gemini", error instanceof Error && error.name === "AbortError" ? "timeout" : "request_failed");
@@ -1152,15 +1147,18 @@ export async function callUniversalSearchLLM(prompt: string, config?: AIProvider
       } finally {
         clearTimeout(timer);
       }
-      if (!tryNextModel) break;
     }
   }
 
   // 3. OpenAI Provider
   if ((providerPref === "auto" || providerPref === "gemini" || providerPref === "openai") && openAiKey) {
+    const models = [...new Set([process.env.OPENAI_SEARCH_MODEL || (providerPref === "openai" && customModel ? customModel : "gpt-4o-mini"), "gpt-4o-mini", "gpt-4o"])];
+    const deadline = Date.now() + (config?.diagnosticContext === "provider-assistant" ? 18000 : Math.max(5000, timeoutMs * 2));
+    for (const model of models) {
+    if (Date.now() >= deadline) break;
     if (!await reserveProviderAttempt("openai")) return null;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const timer = setTimeout(() => controller.abort(), Math.max(100, Math.min(timeoutMs, deadline-Date.now())));
     try {
       const res = await fetch("https://api.openai.com/v1/chat/completions", {
         method: "POST",
@@ -1169,7 +1167,7 @@ export async function callUniversalSearchLLM(prompt: string, config?: AIProvider
           Authorization: `Bearer ${openAiKey}`,
         },
         body: JSON.stringify({
-          model: process.env.OPENAI_SEARCH_MODEL || (providerPref === "openai" && customModel ? customModel : "gpt-4o-mini"),
+          model,
           messages: [{ role: "user", content: prompt }],
           response_format: { type: "json_object" },
           max_tokens: maxOutputTokens,
@@ -1184,12 +1182,14 @@ export async function callUniversalSearchLLM(prompt: string, config?: AIProvider
         diagnostic("openai", "invalid_response");
       } else {
         diagnostic("openai", "http_error", res.status);
+        if ([401, 403, 429].includes(res.status)) break;
       }
     } catch (error) {
       diagnostic("openai", error instanceof Error && error.name === "AbortError" ? "timeout" : "request_failed");
       // Try the next configured provider.
     } finally {
       clearTimeout(timer);
+    }
     }
   }
 

@@ -1,3 +1,4 @@
+import { geminiModelSequence, geminiResponseText } from "@/app/lib/geminiModels";
 import { budgetedAiFetch } from "@/app/lib/aiBudget";
 /**
  * Travelgrin AI Publication Agents Architecture
@@ -1197,7 +1198,9 @@ export async function executeModelCall(
   const executeGemini = async (): Promise<string> => {
     if (!geminiKey) throw new Error("GEMINI_API_KEY no disponible.");
 
+    const geminiDeadline = Date.now() + 45000;
     const callModel = async (model: string): Promise<string | null> => {
+      if (Date.now() >= geminiDeadline) return null;
       // Allow generous output tokens so multi-section custom blocks (e.g., Orientación para tu viaje) never get truncated.
       const effectiveMaxTokens = Math.max(maxOutputTokens || 4096, 4096);
       const payload: any = {
@@ -1220,7 +1223,7 @@ export async function executeModelCall(
           {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            signal: AbortSignal.timeout(28000),
+            signal: AbortSignal.timeout(Math.max(100, Math.min(16000, geminiDeadline-Date.now()))),
             body: JSON.stringify(payload),
           }
         );
@@ -1235,7 +1238,7 @@ export async function executeModelCall(
             {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              signal: AbortSignal.timeout(22000),
+              signal: AbortSignal.timeout(Math.max(100, Math.min(10000, geminiDeadline-Date.now()))),
               body: JSON.stringify(fallbackPayload),
             }
           );
@@ -1243,9 +1246,7 @@ export async function executeModelCall(
 
         if (res.ok) {
           const json = await res.json();
-          const parts = json.candidates?.[0]?.content?.parts || [];
-          const textPart = parts.find((p: any) => typeof p?.text === "string" && !p?.thought) || parts[parts.length - 1];
-          const raw = textPart?.text || "";
+          const raw = geminiResponseText(json);
           if (raw) return raw.replace(/```json\s*|```/gi, "").trim();
         } else {
           const errDetail = await res.text().catch(() => "");
@@ -1258,77 +1259,19 @@ export async function executeModelCall(
       return null;
     };
 
-    // 1. Fast-path: Usar modelo en caché directamente
-    if (cachedWorkingGeminiModel) {
-      try {
-        const result = await callModel(cachedWorkingGeminiModel);
-        if (result) return result;
-        cachedWorkingGeminiModel = null;
-      } catch (e: any) {
-        if (e?.message === "AI_BUDGET_EXHAUSTED") throw e;
-        cachedWorkingGeminiModel = null;
-      }
-    }
-
-    // Use the same configurable current model as the other AI flows first.
-    const candidateModels = [...new Set([
-      (process.env.GEMINI_SEARCH_MODEL || "gemini-3.5-flash-lite").trim(),
-      "gemini-2.0-flash",
-      "gemini-2.0-flash-lite",
-      "gemini-1.5-flash",
-      "gemini-1.5-flash-8b",
-    ].filter(Boolean))];
-
     let lastErr: any = null;
     const errorsList: string[] = [];
-
-    for (const model of candidateModels) {
+    for await (const model of geminiModelSequence(geminiKey, process.env.GEMINI_SEARCH_MODEL || cachedWorkingGeminiModel || undefined, geminiDeadline)) {
       try {
         const result = await callModel(model);
-        if (result) {
-          cachedWorkingGeminiModel = model;
-          return result;
-        }
-        errorsList.push(`${model} (falló generación)`);
+        if (result) { cachedWorkingGeminiModel = model; return result; }
+        errorsList.push(model + " (falló generación)");
       } catch (e: any) {
         if (e?.message === "AI_BUDGET_EXHAUSTED") throw e;
-        errorsList.push(`${model} (${e.message})`);
         lastErr = e;
       }
     }
-
-    // 3. Descubrimiento dinámico de modelos vía ListModels si los fijos no responden
-    try {
-      const listRes = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models?key=${geminiKey}`,
-        { signal: AbortSignal.timeout(4000) }
-      );
-      if (listRes.ok) {
-        const listData = await listRes.json();
-        const availableModels = (listData.models || [])
-          .filter((m: any) => m.supportedGenerationMethods?.includes("generateContent"))
-          .map((m: any) => m.name.replace(/^models\//, ""))
-          .filter(
-            (m: string) =>
-              m.includes("gemini") &&
-              !candidateModels.includes(m) &&
-              !/(?:tts|image|imagen|audio|embedding|veo|learnlm|robotics|computer-use)/i.test(m)
-          );
-
-        for (const model of availableModels) {
-          try {
-            const result = await callModel(model);
-            if (result) {
-              cachedWorkingGeminiModel = model;
-              return result;
-            }
-          } catch (e: any) {
-            if (e?.message === "AI_BUDGET_EXHAUSTED") throw e;
-            lastErr = e;
-          }
-        }
-      }
-    } catch (e: any) { if (e?.message === "AI_BUDGET_EXHAUSTED") throw e; }
+    cachedWorkingGeminiModel = null;
 
     throw lastErr || new Error(`Gemini no pudo responder: ${errorsList.join(" | ")}`);
   };

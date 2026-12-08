@@ -1,3 +1,4 @@
+import { geminiModelSequence, geminiResponseText } from "@/app/lib/geminiModels";
 import { budgetedAiFetch } from "@/app/lib/aiBudget";
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/app/api/_lib/guard";
@@ -66,12 +67,6 @@ function extractJson(text: string): any {
 let cachedRefineModel: string | null = null;
 
 async function callGemini(prompt: string, apiKey: string, temperature = 0.92): Promise<string> {
-  const candidateModels = [
-    "gemini-2.0-flash",
-    "gemini-2.0-flash-lite",
-    "gemini-1.5-flash",
-    "gemini-1.5-flash-8b",
-  ];
   let lastError: any = null;
   const startTime = Date.now();
   const MAX_TOTAL_GEMINI_MS = 28000;
@@ -101,19 +96,6 @@ async function callGemini(prompt: string, apiKey: string, temperature = 0.92): P
         }
       );
 
-      if (res.status === 429 && Date.now() - startTime < MAX_TOTAL_GEMINI_MS - 2500) {
-        await new Promise((r) => setTimeout(r, 400));
-        res = await budgetedAiFetch(
-          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            signal: AbortSignal.timeout(3500),
-            body: JSON.stringify(payload),
-          }
-        );
-      }
-
       if (res.status === 400) {
         // Fallback without responseMimeType in case model doesn't support structured output
         res = await budgetedAiFetch(
@@ -132,9 +114,8 @@ async function callGemini(prompt: string, apiKey: string, temperature = 0.92): P
 
       if (res.ok) {
         const data = await res.json();
-        const parts: any[] = data?.candidates?.[0]?.content?.parts || [];
-        const nonThoughtParts = parts.filter((p) => !p?.thought && typeof p?.text === "string");
-        const text = (nonThoughtParts.length > 0 ? nonThoughtParts.map((p) => p.text).join("") : parts?.[0]?.text) || "{}";
+        const text = geminiResponseText(data);
+        if (!text.trim()) return null;
         return text.replace(/```json\s*|```/gi, "").trim();
       } else {
         const errText = await res.text().catch(() => "");
@@ -146,60 +127,12 @@ async function callGemini(prompt: string, apiKey: string, temperature = 0.92): P
     return null;
   };
 
-  if (cachedRefineModel) {
-    try {
-      const result = await tryModel(cachedRefineModel);
-      if (result) return result;
-      cachedRefineModel = null;
-    } catch {
-      cachedRefineModel = null;
-    }
+  for await (const model of geminiModelSequence(apiKey, process.env.GEMINI_SEARCH_MODEL || cachedRefineModel || undefined, startTime + MAX_TOTAL_GEMINI_MS)) {
+    const result = await tryModel(model);
+    if (result) { cachedRefineModel = model; return result; }
+    if (lastError?.message === "AI_BUDGET_EXHAUSTED") throw lastError;
   }
-
-  for (const model of candidateModels) {
-    if (Date.now() - startTime > MAX_TOTAL_GEMINI_MS) break;
-    try {
-      const result = await tryModel(model);
-      if (result) {
-        cachedRefineModel = model;
-        return result;
-      }
-    } catch (e: any) {
-      lastError = e;
-    }
-  }
-
-  // Fast dynamic discovery via ListModels only if within time budget
-  if (Date.now() - startTime < 4500) {
-    try {
-      const listRes = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models?key=${apiKey}`,
-        { signal: AbortSignal.timeout(2500) }
-      );
-      if (listRes.ok) {
-        const listData = await listRes.json();
-        const available = (listData.models || [])
-          .filter((m: any) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes("generateContent"))
-          .map((m: any) => m.name.replace(/^models\//, ""))
-          .filter((m: string) => !candidateModels.includes(m) && m.includes("gemini"));
-
-        for (const model of available) {
-          if (Date.now() - startTime > MAX_TOTAL_GEMINI_MS) break;
-          try {
-            const result = await tryModel(model);
-            if (result) {
-              cachedRefineModel = model;
-              return result;
-            }
-          } catch (e: any) {
-            lastError = e;
-          }
-        }
-      }
-    } catch (e) {
-      console.error("ListModels discovery fallback error:", e);
-    }
-  }
+  cachedRefineModel = null;
 
   throw lastError || new Error("No se pudo obtener respuesta rápida de Gemini con tu API Key. Revisa que tu clave sea válida.");
 }

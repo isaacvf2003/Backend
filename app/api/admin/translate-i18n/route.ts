@@ -1,3 +1,4 @@
+import { geminiModelSequence, geminiResponseText } from "@/app/lib/geminiModels";
 import { budgetedAiFetch } from "@/app/lib/aiBudget";
 import { NextResponse } from "next/server";
 import { requireAdmin } from "@/app/api/_lib/guard";
@@ -334,8 +335,7 @@ Ejemplo de formato:
 
     // 1. Try Gemini
     if (geminiKey) {
-      const models = ["gemini-1.5-flash", "gemini-2.0-flash", "gemini-1.5-pro"];
-      for (const model of models) {
+      for await (const model of geminiModelSequence(geminiKey, undefined, Date.now() + 24000)) {
         try {
           const resp = await fetchWithTimeout(
             `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${geminiKey}`,
@@ -354,7 +354,7 @@ Ejemplo de formato:
           );
           if (resp.ok) {
             const data = await resp.json();
-            const rawJsonText = data.candidates?.[0]?.content?.parts?.[0]?.text || "{}";
+            const rawJsonText = geminiResponseText(data);
             const cleaned = rawJsonText.replace(/```json\s*|```/gi, "").trim();
             const parsed = JSON.parse(cleaned);
             const out: Record<string, string> = {};
@@ -372,6 +372,7 @@ Ejemplo de formato:
 
     // 2. Try OpenAI
     if (openaiKey) {
+      for (const model of ["gpt-4o-mini", "gpt-4o"]) {
       try {
         const resp = await fetchWithTimeout(
           "https://api.openai.com/v1/chat/completions",
@@ -382,7 +383,7 @@ Ejemplo de formato:
               Authorization: `Bearer ${openaiKey}`,
             },
             body: JSON.stringify({
-              model: "gpt-4o-mini",
+              model,
               messages: [
                 {
                   role: "system",
@@ -410,6 +411,7 @@ Ejemplo de formato:
         }
       } catch (e) {
         console.warn("OpenAI translation attempt failed:", e);
+      }
       }
     }
 

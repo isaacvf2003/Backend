@@ -22,13 +22,6 @@ function configuredLimit(name: string, fallback: number) {
   return Number.isSafeInteger(number) && number >= 0 ? number : 0;
 }
 
-// Optional bounded allowance, configured only in the backend environment.
-export function qaBudgetTopUp(env: NodeJS.ProcessEnv, now: Date): number {
-  const amount = Number(env.AI_QA_RESERVED_TOKEN_TOP_UP || "0");
-  const expires = Date.parse(env.AI_QA_TOP_UP_EXPIRES_AT || "");
-  if (!Number.isSafeInteger(amount) || amount <= 0 || amount > 1000000 || !Number.isFinite(expires)) return 0;
-  return now.getTime() < expires ? amount : 0;
-}
 // Provider quotas are the default, matching the original deployment configuration.
 // Explicit budget values (including zero or malformed values) still enforce the
 // shared budget. No new environment variables are required.
@@ -44,12 +37,8 @@ export async function reserveAiBudget(prompt: string, maxOutputTokens: number, o
   if (!sharedBudgetEnabled(process.env)) return true;
   // UTF-8 bytes are a conservative input proxy, not a provider billing measurement.
   const cost = Buffer.byteLength(prompt, "utf8") + maxOutputTokens + 1024;
-  const configuredDaily = configuredLimit("AI_DAILY_RESERVED_TOKEN_LIMIT", 1000000);
-  const configuredMonthly = configuredLimit("AI_MONTHLY_RESERVED_TOKEN_LIMIT", 15000000);
-  // Explicit zero limits remain disabled, including in the QA environment.
-  const topUp = configuredDaily > 0 && configuredMonthly > 0 ? qaBudgetTopUp(process.env, new Date()) : 0;
-  const daily = Math.min(Number.MAX_SAFE_INTEGER, configuredDaily + topUp);
-  const monthly = Math.min(Number.MAX_SAFE_INTEGER, configuredMonthly + topUp);
+  const daily = configuredLimit("AI_DAILY_RESERVED_TOKEN_LIMIT", 1000000);
+  const monthly = configuredLimit("AI_MONTHLY_RESERVED_TOKEN_LIMIT", 15000000);
   if (cost > daily || cost > monthly) { onFailure?.("request_exceeds_limit"); return false; }
   try {
     await ensureBudgetTable();
