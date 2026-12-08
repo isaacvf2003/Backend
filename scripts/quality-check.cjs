@@ -163,7 +163,23 @@ function load(file) {
   assert.equal(sourceFor({website:'javascript:alert(1)',description:'https://other.example'}),null);
   assert.equal(sourceFor({description:'https://user:secret@university.example/medicina'}),null);
   assert.equal(sourceFor({fields:{aiScraperMeta:{customDescPrompt:'https://other.example'}}}),null);
-  console.log('PASS: degree and campus evidence must be linked; official contradictions and future programs excluded; website source precedence');
+  assert.equal(search.correctSearchQuery('estidiar medisina en argntina'),'estudiar medicina en argentina');
+  assert.equal(search.correctSearchQuery('estidiar medisina en i'),'estudiar medicina en i');
+  assert.equal(search.parseContextualIntent('estidiar medisina en i').targetCountry,null);
+  const suggestionPicker=load('app/lib/catalogSuggestions').selectCatalogSuggestionCandidates;
+  const opts={locale:'es',query:'estidiar medisina en mendoza',destinationCountry:'',passportCountry:'',rotateSeed:0,limit:8};
+  const candidates=suggestionPicker([
+    {...uni,id:'correct',description:'Carrera de Medicina en Mendoza.'},
+    {...uni,id:'wrong-city',description:'Medicina se dicta exclusivamente en Córdoba.'},
+    {id:'football',title:'Entrena en clubes de fútbol',category:'Deportes',country:'Argentina',city:'Mendoza',description:'Formación deportiva y académica.'}
+  ],opts);
+  assert.ok(candidates.some(row=>row.pub.id==='correct'));
+  assert.ok(candidates.every(row=>row.pub.id==='correct'));
+  const excluded=search.parseContextualIntent('quiero estudiar medicina pero no en cordoba');
+  assert.ok(excluded.excludedCities.includes('cordoba'));
+  assert.ok(!excluded.targetCities.includes('cordoba'));
+  assert.equal(search.matchesSearchConstraints({city:'Córdoba',country:'Argentina'},excluded),false);
+  console.log('PASS: degree and campus evidence must be linked; official contradictions and future programs excluded; website source precedence; typo and suggestion regressions');
   // Provider failover with mocked fetch: no actual AI keys or network calls.
   const smartSource = fs.readFileSync(path.join(root, 'app/lib/aiSmartSearch.ts'), 'utf8');
   const adapterStart = smartSource.indexOf('function extractJsonObject(');
