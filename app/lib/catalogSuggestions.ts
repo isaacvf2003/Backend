@@ -26,7 +26,7 @@ export function selectCatalogSuggestionCandidates(publications:any[],opts:Option
     return buildRotatingTitleSuggestions(eligible,{locale,destinationCountry,rotateSeed,limit:Math.min(limit,16)})
       .map(item=>byId.get(item.id)).filter(Boolean).map(pub=>({pub,text:publicText(pub,locale),score:1,exact:true}));
   }
-  const placeWords=new Set([...(intent.targetCountries||[]),...(intent.targetCities||[])].flatMap(s=>s.split(" ")));
+  const placeWords=new Set([...(intent.targetCountries||[]),...(intent.targetCities||[]),...(intent.excludedCountries||[]),...(intent.excludedCities||[])].flatMap(s=>s.split(" ")));
   const terms=corrected.split(/\s+/).filter(w=>w.length>=3&&!CONVERSATIONAL_STOPWORDS.has(w)&&!placeWords.has(w));
   const specific=terms.filter(w=>!broadWords.has(w));
   const academic=Boolean(intent.requiredCareer&&(intent.intents||[]).includes("education"));
@@ -37,7 +37,7 @@ export function selectCatalogSuggestionCandidates(publications:any[],opts:Option
     const score=calculateSmartSearchScore(pub,corrected,intent,destinationCountry);
     const linked=!academic||verifyInstitutionCareerOffering(pub,intent.requiredCareer!,intent.targetCities||[]).matches;
     const exact=academic?linked: specific.length>0?specific.every(hit):terms.some(hit);
-    return {pub,text,exact,score:linked&&score>0?Math.min(1000,score)+(exact?1500:0)+terms.filter(hit).length*40:0};
+    return {pub,text,exact,score:linked&&(score>0||(intent.intent==="general"&&exact))?Math.min(1000,Math.max(0,score))+(exact?1500:0)+terms.filter(hit).length*40:0};
   }).filter(row=>row.score>0).sort((a,b)=>b.score-a.score).slice(0,Math.min(16,Math.max(limit,8)));
 }
 
@@ -51,7 +51,7 @@ function localFallback(rows:Candidate[],opts:Options):SanitizedSuggestionItem[]{
     // different destination or service when no model is available.
     if(!rows.some(r=>r.exact))return [];
     const row=rows.find(r=>r.exact)!;
-    const q=sanitizeSuggestionText(correctSearchQuery(opts.query),100);
+    const q=sanitizeSuggestionText(correctSearchQuery(opts.query).replace(/\s+(?:en|in|em|a)(?:\s+[a-z]{1,2})?$/i,""),100);
     return q?[baseItem(row.pub,opts.locale,q.charAt(0).toUpperCase()+q.slice(1))]:[];
   }
   return rows.map(({pub})=>{
@@ -94,11 +94,21 @@ export async function catalogSuggestions(publications:any[],opts:Options):Promis
         const phrase=sanitizeSuggestionText(item?.phrase,100);
         const quote=typeof item?.quote==="string"?item.quote.trim():"";
         if(!row||phrase.length<6||quote.length<8||!row.text.includes(quote)||/https?:|www\./i.test(phrase))continue;
+        const phraseIntent=parseContextualIntent(phrase);
+        const requested=parseContextualIntent(opts.query);
+        if(!matchesSearchConstraints(row.pub,resolveSearchConstraints(phraseIntent,opts.passportCountry,opts.destinationCountry),opts.destinationCountry))continue;
+        if(phraseIntent.requiredCareer && phraseIntent.intents.includes("education") && !verifyInstitutionCareerOffering(row.pub,phraseIntent.requiredCareer,phraseIntent.targetCities||[]).matches)continue;
+        if(requested.requiredCareer && requested.intents.includes("education") && requested.requiredCareer!==phraseIntent.requiredCareer)continue;
+        if(requested.targetCities?.length&&!requested.targetCities.some(city=>phraseIntent.targetCities?.includes(city)))continue;
+        if(requested.targetCountries?.length&&!requested.targetCountries.some(country=>phraseIntent.targetCountries?.includes(country)))continue;
+        if(requested.excludedCities?.some(city=>!phraseIntent.excludedCities?.includes(city)))continue;
+        if(requested.excludedCountries?.some(country=>!phraseIntent.excludedCountries?.includes(country)))continue;
+        if(!requested.targetCity&&!requested.targetCountry&&/\b(?:en|in|em|a)\s+[a-z]{1,2}$/i.test(correctSearchQuery(opts.query))&&(phraseIntent.targetCity||phraseIntent.targetCountry))continue;
         const norm=normalizePlainText(phrase);
         if(seen.has(norm))continue;
         seen.add(norm);items.push(baseItem(row.pub,opts.locale,phrase));
       }
-      const out=(Array.isArray(result?.items)?items:fallback).slice(0,opts.limit);
+      const out=(Array.isArray(result?.items)?(result.items.length>0&&items.length===0?fallback:items):fallback).slice(0,opts.limit);
       if(cache.size>=150)cache.delete(cache.keys().next().value!);
       cache.set(key,{expires:Date.now()+(result?180000:30000),items:out});
       return out;
