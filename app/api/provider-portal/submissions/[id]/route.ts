@@ -439,6 +439,7 @@ export async function PUT(request: NextRequest, context: { params: Promise<{ id:
       headquarterMapUrl: body.headquarterMapUrl ?? currentExtra.headquarterMapUrl ?? body.destinationMapUrl ?? currentExtra.destinationMapUrl ?? "",
       activity: body.activity ?? currentExtra.activity ?? [],
       modality: body.modality ?? currentExtra.modality ?? [],
+      filterSelections: body.filterSelections ?? currentExtra.filterSelections ?? [],
       languages: body.languages ?? currentExtra.languages ?? [],
       receivingCountriesMode: body.receivingCountriesMode ?? currentExtra.receivingCountriesMode ?? (receivingCountries.length ? "only" : "all"),
       receivingCountries,
