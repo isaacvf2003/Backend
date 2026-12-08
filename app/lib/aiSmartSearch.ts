@@ -1561,16 +1561,21 @@ Return ONLY valid JSON with:
       const mergedCities: string[] = Array.isArray(parsed.targetCities)
         ? [...new Set([...(baseIntent.targetCities || []), ...normalizeLocationList(parsed.targetCities).filter(explicitCity)])]
         : parsedCity && explicitCity(parsedCity) ? [...new Set([...(baseIntent.targetCities || []), parsedCity])] : (baseIntent.targetCities ?? []);
-      const mergedCountries: string[] = Array.isArray(parsed.targetCountries)
-        ? normalizeLocationList(parsed.targetCountries)
-        : parsedCountry ? [parsedCountry] : parsed.targetCountry === null ? [] : (baseIntent.targetCountries ?? []);
+      const explicitCountries = baseIntent.targetCountries ?? [];
+      const mergedCountries: string[] = explicitCountries.length
+        ? explicitCountries
+        : Array.isArray(parsed.targetCountries) ? normalizeLocationList(parsed.targetCountries)
+        : parsedCountry ? [parsedCountry] : [];
+      const finalCities = unfinishedDestination ? [] : mergedCities.filter(city => !baseIntent.excludedCities?.includes(city));
+      const finalCountries = unfinishedDestination ? [] : mergedCountries.filter(country => !baseIntent.excludedCountries?.includes(country));
+      if (baseIntent.requiredCareer && baseIntent.intents.includes("education") && !allIntents.includes("education")) allIntents.unshift("education");
 
       const aiIntent: ParsedSearchIntent = {
         catalogQuery: sanitizeSuggestionText(parsed.catalogQuery || distilledCoreKeywords.join(" "), 300) || undefined,
         intent: allIntents[0],
         secondaryIntents: allIntents.slice(1),
         intents: allIntents,
-        requiredCareer: parsed.requiredCareer === null ? null : typeof parsed.requiredCareer === "string" ? normalizeSearchText(parsed.requiredCareer) : baseIntent.requiredCareer,
+        requiredCareer: baseIntent.requiredCareer || (typeof parsed.requiredCareer === "string" ? normalizeSearchText(parsed.requiredCareer) : null),
         careerAliases: Array.isArray(parsed.careerAliases)
           ? parsed.careerAliases.map(normalizeSearchText)
           : baseIntent.careerAliases,
@@ -1592,11 +1597,11 @@ Return ONLY valid JSON with:
           ...(Array.isArray(parsed.negativeKeywords) ? parsed.negativeKeywords.map(normalizeSearchText).filter(Boolean) : []),
         ])),
         prohibitedCategories: baseIntent.prohibitedCategories,
-        targetLocation: parsedCity || parsedCountry || null,
-        targetCountry: parsedCountry && !baseIntent.excludedCountries?.includes(parsedCountry) ? parsedCountry : null,
-        targetCity: mergedCities.find(city => !baseIntent.excludedCities?.includes(city)) || null,
-        targetCities: unfinishedDestination ? [] : mergedCities.filter(c=>!baseIntent.excludedCities?.includes(c)),
-        targetCountries: unfinishedDestination ? [] : mergedCountries.filter(c=>!baseIntent.excludedCountries?.includes(c)),
+        targetLocation: finalCities[0] || finalCountries[0] || null,
+        targetCountry: finalCountries[0] || null,
+        targetCity: finalCities[0] || null,
+        targetCities: finalCities,
+        targetCountries: finalCountries,
         excludedCities: baseIntent.excludedCities,
         excludedCountries: baseIntent.excludedCountries,
         targetPassport: baseIntent.targetPassport || (typeof parsed.targetPassport === "string" ? normalizePassportCountryKey(parsed.targetPassport) : null),
