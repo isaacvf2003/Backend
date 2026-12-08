@@ -143,6 +143,7 @@ function sanitizePublicationChange(body: Record<string, unknown>, planType: "bas
     destinationMapUrl: text(body.destinationMapUrl,700),
     activity: textArray(body.activity,12),
     modality: textArray(body.modality,12),
+    filterSelections: textArray(body.filterSelections,20),
     providerDescription: text(body.providerDescription,500),
     providerStartYear: text(body.providerStartYear,4),
     requirements: text(body.requirements,500),
