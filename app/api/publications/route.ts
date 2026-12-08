@@ -941,11 +941,15 @@ export async function GET(req: Request) {
   });
 
   if (intent && !smartQuery && requestedSmartQuery) {
-    filtered = filtered.map(pub=>({pub,score:calculateSmartSearchScore(pub,requestedSmartQuery,intent,destinationCountry)}))
-      .filter(row=>row.score>0).sort((a,b)=>b.score-a.score).map(row=>row.pub);
+    if (intent.requiredCareer && (intent.intents || [intent.intent]).includes("education")) {
+      filtered = [];
+    } else {
+      filtered = filtered.map(pub=>({pub,score:calculateSmartSearchScore(pub,requestedSmartQuery,intent,destinationCountry)}))
+        .filter(row=>row.score>0).sort((a,b)=>b.score-a.score).map(row=>row.pub);
+    }
   }
   if (smartQuery && intent) {
-    const aiBudgetMs = 10000;
+    const aiBudgetMs = 12000;
     // Keep the concurrency slot occupied until the actual work finishes, even if the HTTP caller times out.
     const ranking = withConcurrencyLimit("publications_ai_rank", 4, () => rankPublishedOffers(filtered, smartQuery, intent, destinationCountry));
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -955,8 +959,15 @@ export async function GET(req: Request) {
     ]).finally(() => { if (timer) clearTimeout(timer); });
     if (!rankResult.acquired || rankResult.value === null) {
       smartSearchStatus = !rankResult.acquired ? "busy" : "timeout";
-      filtered = filtered.map(pub => ({ pub, score: calculateSmartSearchScore(pub, intent.catalogQuery || smartQuery, intent, destinationCountry) }))
-        .filter(row => row.score > 0).sort((a, b) => b.score - a.score).map(row => row.pub);
+      // Do not replace an in-progress web verification with unchecked academic
+      // recommendations. On busy/timeout a specific degree search returns no
+      // verified results instead of inventing program availability.
+      if (intent.requiredCareer && (intent.intents || [intent.intent]).includes("education")) {
+        filtered = [];
+      } else {
+        filtered = filtered.map(pub => ({ pub, score: calculateSmartSearchScore(pub, intent.catalogQuery || smartQuery, intent, destinationCountry) }))
+          .filter(row => row.score > 0).sort((a, b) => b.score - a.score).map(row => row.pub);
+      }
     } else {
       const originals = new Map(filtered.map(pub => [pub.id, pub]));
       filtered = rankResult.value.map(({ pub }) => originals.get(pub.id)!);
