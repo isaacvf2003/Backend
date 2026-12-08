@@ -182,6 +182,25 @@ function load(file) {
   const selectedNational=suggestionPicker(nationalCatalog,{...opts,query:'Quiero estudiar medicina',destinationCountry:'Argentina'});
   const writtenNational=suggestionPicker(nationalCatalog,{...opts,query:'Quiero estudiar medicina en Argentina',destinationCountry:''});
   assert.ok(selectedNational.some(row=>row.pub.id==='med'));
+  const academicFixture={id:'medical-program',title:'Tu futuro profesional',publisherName:'Institución de prueba',category:'Estudios',country:'Argentina',city:'Córdoba',fields:{categorySelections:['Universidades'],extraDescriptions:[{title:'Carreras de grado',body:'<ul><li>Medicina</li><li>Derecho</li></ul>'}]}};
+  const coursesFixture={...academicFixture,id:'courses-only',fields:{categorySelections:['Universidades']},description:'Cursos de idiomas y deporte'};
+  const veterinaryFixture={...academicFixture,fields:{categorySelections:['Universidades']},description:'Carrera de Medicina Veterinaria'};
+  for(const query of ['quiero estudiar medicina','estudiar medicina','quiero estudair medicina']){
+    for(const destination of ['', 'Argentina']){
+      const effective=search.queryWithSelectedDestination(query,destination);
+      const intent=search.resolveSearchConstraints(search.parseContextualIntent(effective),'Argentina',destination);
+      assert.equal(intent.requiredCareer,'medicina');
+      assert.ok(search.calculateSmartSearchScore(academicFixture,effective,intent,destination)>0);
+      assert.equal(search.calculateSmartSearchScore(coursesFixture,effective,intent,destination),0);
+      assert.equal(search.verifyInstitutionCareerOffering(veterinaryFixture,'medicina',[]).matches,false);
+      assert.equal(search.calculateSmartSearchScore({...academicFixture,fields:{...academicFixture.fields,receivingCountriesMode:'except',receivingCountries:['Argentina']}},effective,intent,destination),0);
+    }
+  }
+  assert.equal(search.verifyInstitutionCareerOffering(academicFixture,'medicina',['mendoza']).matches,false);
+  const natural=load('app/lib/catalogSuggestions').naturalCatalogPhrase;
+  assert.equal(natural('Vivi tu primera experiencia académica internacional en la UNC','es'),'Quiero hacer un intercambio universitario');
+  assert.equal(natural('Busco a la propuesta oficial','es'),'');
+  assert.equal(natural('Mentores y emprendimiento','es'),'Quiero emprender y necesito orientación');
   assert.deepEqual(selectedNational.map(row=>row.pub.id),writtenNational.map(row=>row.pub.id));
   const excluded=search.parseContextualIntent('quiero estudiar medicina pero no en cordoba');
   assert.ok(excluded.excludedCities.includes('cordoba'));
