@@ -430,7 +430,7 @@ async function applyPublicationChangeRequest(extra: Record<string, unknown>, ser
       const title = String(entry.title ?? "").trim().toLowerCase();
       return title !== "incluye" && title !== "no incluye";
     });
-  const extraProviderBlocks = [{key:"requirements",titles:{es:"Requisitos",en:"Requirements",pt:"Requisitos",it:"Requisiti"}},{key:"availability",titles:{es:"Disponibilidad y duración",en:"Availability and duration",pt:"Disponibilidade e duração",it:"Disponibilità e durata"}}] as const;
+  const extraProviderBlocks = [{key:"travelOrientation",titles:{es:"Orientación para tu viaje",en:"Travel guidance",pt:"Orientação para sua viagem",it:"Orientamento per il tuo viaggio"}},{key:"requirements",titles:{es:"Requisitos",en:"Requirements",pt:"Requisitos",it:"Requisiti"}},{key:"availability",titles:{es:"Disponibilidad y duración",en:"Availability and duration",pt:"Disponibilidade e duração",it:"Disponibilità e durata"}}] as const;
   const safePlain=(value:unknown)=>text(value,500).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
   let resolvedExtraDescriptions = [...existingExtras.filter(entry=>!extraProviderBlocks.some(block=>entry.providerFieldKey===block.key && extra[block.key]!==undefined)), ...extraDescriptionsList];
   for(const block of extraProviderBlocks){const content=safePlain(extra[block.key]);if(content)resolvedExtraDescriptions.push({providerFieldKey:block.key,title:block.titles[locale as keyof typeof block.titles]||block.titles.es,titleI18n:block.titles,body:content,bodyI18n:{[locale]:content},visibleInCard:false});}
@@ -488,6 +488,8 @@ async function applyPublicationChangeRequest(extra: Record<string, unknown>, ser
     ...(extra.requirements!==undefined?{requirements:text(extra.requirements,500)}:{}),
     ...(extra.availability!==undefined?{availability:text(extra.availability,500)}:{}),
     ...(extra.startDate!==undefined?{startDate:text(extra.startDate,10)}:{}),
+    ...(extra.keyCountries!==undefined?{keyCountries:arrayOfText(extra.keyCountries,20)}:{}),
+    ...(extra.travelOrientation!==undefined?{travelOrientation:text(extra.travelOrientation,500)}:{}),
     ...(extra.conditionalAnswers!==undefined?{conditionalAnswers:extra.conditionalAnswers,conditionalDetails:extra.conditionalDetails}:{}),
     receivingCountries: arrayOfText(extra.receivingCountries, 80),
     priceByCurrency,
@@ -696,6 +698,8 @@ export async function GET() {
         destinationCity: String(extra.destinationCity ?? extra.city ?? ''),
         destinationMapUrl: String(extra.destinationMapUrl ?? ""),
         startDate: String(extra.startDate ?? ""),
+        keyCountries: extra.keyCountries ?? [],
+        travelOrientation: String(extra.travelOrientation ?? ""),
         conditionalAnswers: extra.conditionalAnswers ?? {},
         conditionalDetails: extra.conditionalDetails ?? [],
         city: String(extra.destinationCity ?? extra.city ?? ''),
@@ -954,6 +958,9 @@ export async function POST(request: Request) {
       city: text(body.destinationCity ?? body.city,120),
       destinationMapUrl: normalizeProviderLink(body.destinationMapUrl,"map")||"",
       startDate,
+      keyCountries:publicationPlan==="featured"?arrayOfText(body.keyCountries,20):[],
+      travelOrientation:publicationPlan==="featured"?text(body.travelOrientation,500):"",
+      sourceDescription:text(body.sourceDescription,500),
       conditionalAnswers,
       conditionalDetails,
       destinationCity: text(body.destinationCity ?? body.city,120),
