@@ -1,5 +1,5 @@
 import { publicationLocations, choosePublicationLocation, locationCityMatches } from "@/app/lib/publicationLocations";
-import { geminiModelSequence, geminiResponseText } from "@/app/lib/geminiModels";
+import { discoverGeminiFlashModels, geminiModelSequence, geminiResponseText } from "@/app/lib/geminiModels";
 import { reserveAiBudget } from "@/app/lib/aiBudget";
 /**
  * AI Smart Search Engine for Travelgrin Frontend & Backend
@@ -1098,7 +1098,7 @@ export interface AIProviderConfig {
   taxonomyLabels?: string[];
   selectedPassport?: string;
   selectedDestination?: string;
-  diagnosticContext?: "provider-assistant";
+  diagnosticContext?: "provider-assistant" | "provider-form";
   onDiagnostic?: (provider: string, result: string, status?: number) => void;
 }
 
@@ -1132,8 +1132,9 @@ function extractJsonObject(rawText: string): any {
  */
 export async function callUniversalSearchLLM(prompt: string, config?: AIProviderConfig): Promise<any> {
   if (Buffer.byteLength(prompt, "utf8") > 100000) return null;
-  const maxOutputTokens = 2048;
-  const providerPref = (config?.provider || process.env.AI_SEARCH_PROVIDER || "auto").toLowerCase();
+  const providerForm = config?.diagnosticContext === "provider-form";
+  const maxOutputTokens = providerForm ? 4096 : 2048;
+  const providerPref = providerForm ? "gemini" : (config?.provider || process.env.AI_SEARCH_PROVIDER || "auto").toLowerCase();
   const customKey = config?.apiKey || process.env.AI_SEARCH_API_KEY;
   const customModel = config?.model || process.env.AI_SEARCH_MODEL;
   const customBaseUrl = config?.baseUrl || process.env.AI_SEARCH_BASE_URL;
@@ -1146,19 +1147,15 @@ export async function callUniversalSearchLLM(prompt: string, config?: AIProvider
   };
 
   const reserveProviderAttempt = (provider: "gemini" | "openai") =>
-    reserveAiBudget(prompt, maxOutputTokens, reason => diagnostic(provider, `budget_${reason}`));
+    reserveAiBudget(prompt, maxOutputTokens, reason => diagnostic(provider, `budget_${reason}`), providerForm ? "provider-form" : undefined);
 
   const validGeminiCustom = customKey && /^AIza[0-9A-Za-z_-]{20,}$/.test(customKey.trim()) ? customKey.trim() : undefined;
   const validOpenAiCustom = customKey && /^sk-(?:proj-)?[0-9A-Za-z_-]{20,}$/.test(customKey.trim()) && !customKey.trim().startsWith("sk-ant-") ? customKey.trim() : undefined;
   const validAnthropicCustom = customKey && /^sk-ant-[0-9A-Za-z_-]{20,}$/.test(customKey.trim()) ? customKey.trim() : undefined;
 
-  const geminiKey =
-    validGeminiCustom ||
-    process.env.GEMINI_API_KEY || process.env.GEMINI_KEY || process.env.GOOGLE_GEMINI_API_KEY;
+  const geminiKey = providerForm ? process.env.GEMINI_API_KEY?.trim() : (validGeminiCustom || process.env.GEMINI_API_KEY || process.env.GEMINI_KEY || process.env.GOOGLE_GEMINI_API_KEY);
 
-  const openAiKey =
-    validOpenAiCustom ||
-    process.env.OPENAI_API_KEY || process.env.OPENAI_KEY;
+  const openAiKey = providerForm ? process.env.OPENAI_API_KEY?.trim() : (validOpenAiCustom || process.env.OPENAI_API_KEY || process.env.OPENAI_KEY);
 
   const anthropicKey =
     validAnthropicCustom ||
@@ -1207,7 +1204,11 @@ export async function callUniversalSearchLLM(prompt: string, config?: AIProvider
   if ((providerPref === "auto" || providerPref === "gemini") && geminiKey) {
     const preferredModel = customModel && (providerPref === "gemini" || /^gemini-/i.test(customModel)) ? customModel : process.env.GEMINI_SEARCH_MODEL;
     const deadline = Date.now() + (config?.diagnosticContext === "provider-assistant" ? 24000 : Math.max(5000, timeoutMs * 2));
-    for await (const model of geminiModelSequence(geminiKey, preferredModel, deadline)) {
+    const discovered = providerForm ? await discoverGeminiFlashModels(geminiKey, [], 2500) : [];
+    const modelSequence = providerForm && discovered.length ? discovered : geminiModelSequence(geminiKey, preferredModel, deadline);
+    let attempts=0;
+    for await (const model of modelSequence) {
+      if(providerForm && (attempts++>=2 || Date.now()>=deadline)) break;
       if (!await reserveProviderAttempt("gemini")) return null;
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), Math.max(100, Math.min(timeoutMs, deadline-Date.now())));
@@ -1230,7 +1231,7 @@ export async function callUniversalSearchLLM(prompt: string, config?: AIProvider
           diagnostic("gemini", "invalid_response");
         } else {
           diagnostic("gemini", "http_error", res.status);
-          if (res.status === 401 || res.status === 403) break;
+          if (res.status === 401 || res.status === 403 || (providerForm && res.status === 429)) break;
         }
       } catch (error) {
         diagnostic("gemini", error instanceof Error && error.name === "AbortError" ? "timeout" : "request_failed");
@@ -1245,7 +1246,7 @@ export async function callUniversalSearchLLM(prompt: string, config?: AIProvider
   if ((providerPref === "auto" || providerPref === "gemini" || providerPref === "openai") && openAiKey) {
     const models = [...new Set([process.env.OPENAI_SEARCH_MODEL || (providerPref === "openai" && customModel ? customModel : "gpt-4o-mini"), "gpt-4o-mini", "gpt-4o"])];
     const deadline = Date.now() + (config?.diagnosticContext === "provider-assistant" ? 18000 : Math.max(5000, timeoutMs * 2));
-    for (const model of models) {
+    for (const model of (providerForm ? ["gpt-4o-mini"] : models)) {
     if (Date.now() >= deadline) break;
     if (!await reserveProviderAttempt("openai")) return null;
     const controller = new AbortController();
