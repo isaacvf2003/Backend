@@ -810,6 +810,11 @@ export async function POST(request: Request) {
     const sourceServiceId = String(body.sourceServiceId ?? "").trim();
     const sourcePublicationId = String(body.sourcePublicationId ?? "").trim();
     const requestKind = String(body.requestKind ?? "new_publication").trim() || "new_publication";
+    const sourceMode = body.sourceMode === "manual" ? "manual" : body.sourceMode === "web" ? "web" : "";
+    if (requestKind==="new_publication"&&sourceMode) {
+      if(sourceMode==="manual"&&(!text(body.name,120)||!text(body.contanos,500)||!text(body.website,700)||!Array.isArray(body.images)||!body.images.some((image:unknown)=>typeof image==="string"&&image.trim())))return NextResponse.json({ok:false,errorCode:"manual_offer_incomplete",error:"La oferta sin web necesita nombre, descripción, contacto público y una foto."},{status:400});
+      if(publicationPlan==="basic_free"&&((Array.isArray(body.images)&&body.images.length>1)||(Array.isArray(body.imageAssets)&&body.imageAssets.length>1)))return NextResponse.json({ok:false,errorCode:"basic_media_limit",error:"La publicación básica admite una foto."},{status:400});
+    }
     if (!["new_publication", "renew_free", "renew_featured_120d", "upgrade_featured_120d", "downgrade_free", "edit_publication"].includes(requestKind)) return NextResponse.json({ ok: false, error: "Tipo de solicitud no disponible." }, { status: 400 });
     if (sourceServiceId || sourcePublicationId || requestKind !== "new_publication") {
       if (!verifiedEmail || (!sourceServiceId && !sourcePublicationId)) return NextResponse.json({ ok: false, error: "Solicitud vinculada no autorizada." }, { status: 403 });
@@ -915,6 +920,7 @@ export async function POST(request: Request) {
 
     const extraData = {
       publicationTitle: body.publicationTitle ?? "",
+      ...(sourceMode?{sourceMode}:{}),
       name: body.name ?? "",
       phone: body.phone ?? "",
       city: text(body.destinationCity ?? body.city,120),
