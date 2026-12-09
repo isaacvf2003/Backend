@@ -90,7 +90,7 @@ export function genericCatalog(categories:CatalogCategory[],blocks:CatalogBlock[
   // Do not reinterpret existing ambiguous text references or include administrative blocks.
   const options=categories.flatMap(c=>{
     const r=resolve(c);
-    return r&&r.type&&allowedBlocks.has(r.blockId)&&r.visible&&!(r.primary&&r.type==="categoria")&&c.description.trim()&&counts.get(norm(c.description))===1?[{...c,sourceBlockId:r.blockId,effectiveTaxonomy:r.type}]:[];
+    return r&&r.type&&allowedBlocks.has(r.blockId)&&!(r.primary&&r.type==="categoria")&&c.description.trim()&&counts.get(norm(c.description))===1?[{...c,sourceBlockId:r.blockId,effectiveTaxonomy:r.type,formPublicVisible:r.visible}]:[];
   });
   return {blocks:eligibleBlocks,options};
 }
@@ -112,7 +112,7 @@ export function configuredQuestions(categories:CatalogCategory[],blocks:CatalogB
     const selected=new Set(setting?.extraCategoryIds??[]);
     const excluded=new Set(setting?.excludedCategoryIds??[]);
     const taxonomy=questionTaxonomy(b.id);
-    const options=catalog.options.filter(c=>c.effectiveTaxonomy===taxonomy&&(sources.has(c.sourceBlockId)||selected.has(c.id))&&!excluded.has(c.id)).map(c=>({id:c.id,value:c.description,label:localized(c.descriptionI18n,locale,c.description)}));
+    const options=catalog.options.filter(c=>c.effectiveTaxonomy===taxonomy&&((c.formPublicVisible&&sources.has(c.sourceBlockId))||selected.has(c.id))&&!excluded.has(c.id)).map(c=>({id:c.id,value:c.description,label:localized(c.descriptionI18n,locale,c.description)}));
     return [{key:b.id,label:setting?.titles[locale]||b.label,options,maxSelections:taxonomy==="tipos"?1:setting?.maxSelections??b.max}];
   });
 }
