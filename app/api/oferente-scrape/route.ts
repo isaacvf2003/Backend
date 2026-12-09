@@ -85,7 +85,7 @@ export async function POST(req: Request) {
     const challenge = await verifySubmissionChallengeDetailed(body.turnstileToken);
     if (!challenge.ok) return fail("CHALLENGE",403);
     const featured = body.step === "featured";
-    const allowed = featured ? FEATURED_FIELDS : BASIC_FIELDS;
+    const allowed = body.step === "all" ? [...BASIC_FIELDS, ...FEATURED_FIELDS] : featured ? FEATURED_FIELDS : BASIC_FIELDS;
     const locale = ["es","en","pt","it"].includes(body.locale) ? body.locale : "es";
 
     const locked = await withConcurrencyLimit("provider-public-scrape", 3, async () => {
