@@ -112,7 +112,8 @@ export function defaultSourceIds(id:string,blocks:CatalogBlock[]) {
   const def=providerQuestions.find(f=>f.id===id);
   if(!def)return [id];
   if(def.taxonomy!=="categoria")return blocks.filter(b=>b.id).map(b=>b.id!);
-  return blocks.filter(b=>[b.label,b.key].some(v=>def.aliases.includes(semantic(v)))).flatMap(b=>b.id?[b.id]:[]);
+  const aliases=new Set([...def.aliases,...Object.values(def.titles),def.id].map(semantic));
+  return blocks.filter(b=>[b.label,b.key,...(b.labelI18n&&typeof b.labelI18n==="object"?Object.values(b.labelI18n as Record<string,unknown>):[])].some(v=>aliases.has(semantic(v)))).flatMap(b=>b.id?[b.id]:[]);
 }
 export function configuredQuestions(categories:CatalogCategory[],blocks:CatalogBlock[],config:ProviderFormConfig,locale:Locale) {
   const catalog=genericCatalog(categories,blocks);
