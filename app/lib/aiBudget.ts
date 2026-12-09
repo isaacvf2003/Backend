@@ -32,13 +32,13 @@ export function sharedBudgetEnabled(env: NodeJS.ProcessEnv): boolean {
 }
 
 type BudgetFailure = "paid_disabled" | "request_exceeds_limit" | "limit_exhausted" | "storage_error";
-export async function reserveAiBudget(prompt: string, maxOutputTokens: number, onFailure?: (reason: BudgetFailure) => void): Promise<boolean> {
+export async function reserveAiBudget(prompt: string, maxOutputTokens: number, onFailure?: (reason: BudgetFailure) => void, scope?: "provider-form"): Promise<boolean> {
   if (process.env.AI_PAID_DISABLED === "true") { onFailure?.("paid_disabled"); return false; }
-  if (!sharedBudgetEnabled(process.env)) return true;
+  if (!scope && !sharedBudgetEnabled(process.env)) return true;
   // UTF-8 bytes are a conservative input proxy, not a provider billing measurement.
   const cost = Buffer.byteLength(prompt, "utf8") + maxOutputTokens + 1024;
-  const daily = configuredLimit("AI_DAILY_RESERVED_TOKEN_LIMIT", 1000000);
-  const monthly = configuredLimit("AI_MONTHLY_RESERVED_TOKEN_LIMIT", 15000000);
+  const daily = scope ? Math.min(3000000, configuredLimit("AI_DAILY_RESERVED_TOKEN_LIMIT", 3000000)) : configuredLimit("AI_DAILY_RESERVED_TOKEN_LIMIT", 1000000);
+  const monthly = scope ? Math.min(40000000, configuredLimit("AI_MONTHLY_RESERVED_TOKEN_LIMIT", 40000000)) : configuredLimit("AI_MONTHLY_RESERVED_TOKEN_LIMIT", 15000000);
   if (cost > daily || cost > monthly) { onFailure?.("request_exceeds_limit"); return false; }
   try {
     await ensureBudgetTable();
@@ -49,8 +49,8 @@ export async function reserveAiBudget(prompt: string, maxOutputTokens: number, o
     const nextMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
     await prisma.$transaction(async tx => {
       for (const [bucket, limit, expires] of [
-        ["day:" + day, daily, nextDay],
-        ["month:" + month, monthly, nextMonth],
+        [`${scope ? scope + ":" : ""}day:` + day, daily, nextDay],
+        [`${scope ? scope + ":" : ""}month:` + month, monthly, nextMonth],
       ] as const) {
         const count = await tx.$executeRaw`
           INSERT INTO ai_budget_counters (bucket, reserved_tokens, expires_at)
