@@ -1,4 +1,6 @@
-import { providerLinksAreSafe } from "@/app/lib/providerLinks";
+import { readProviderFormSettings } from "@/app/lib/providerFormSettings";
+import { configuredQuestions } from "@/app/lib/providerFormConfig";
+import { providerLinksAreSafe, normalizeProviderLink } from "@/app/lib/providerLinks";
 import { ensureMailDelivery, queueReceipt, deliverReceipt } from "@/app/api/_lib/mailDelivery";
 import { isVerifiedPartner, setCheckoutAccess, verifiedPortalEmail, verifySubmissionChallengeDetailed } from "@/app/api/_lib/checkoutAccess";
 import { resolveFeaturedPlanPriceByCountry } from "@/app/api/_lib/featuredPlanPricing";
@@ -469,7 +471,7 @@ async function applyPublicationChangeRequest(extra: Record<string, unknown>, ser
     isOfrezco: extra.isOfrezco === true,
     isIntermediario: extra.isIntermediario === true,
     travelDestinations: text(extra.destinationCountry ?? extra.country, 120)
-      ? [{ country: text(extra.destinationCountry ?? extra.country, 120), city: text(extra.destinationCity ?? extra.city, 120) }]
+      ? [{ country: text(extra.destinationCountry ?? extra.country, 120), city: text(extra.destinationCity ?? extra.city, 120), mapUrl:normalizeProviderLink(extra.destinationMapUrl,"map")||"" }]
       : [],
     headquarterLocations: venues.length ? venues : [{
       country: text(extra.headquarterCountry, 120),
@@ -485,6 +487,8 @@ async function applyPublicationChangeRequest(extra: Record<string, unknown>, ser
     ...(text(extra.providerDescription,500)?{providerInfoI18n:{...(currentFields.providerInfoI18n&&typeof currentFields.providerInfoI18n==="object"?currentFields.providerInfoI18n:{}),[locale]:safePlain(extra.providerDescription)}}:{}),
     ...(extra.requirements!==undefined?{requirements:text(extra.requirements,500)}:{}),
     ...(extra.availability!==undefined?{availability:text(extra.availability,500)}:{}),
+    ...(extra.startDate!==undefined?{startDate:text(extra.startDate,10)}:{}),
+    ...(extra.conditionalAnswers!==undefined?{conditionalAnswers:extra.conditionalAnswers,conditionalDetails:extra.conditionalDetails}:{}),
     receivingCountries: arrayOfText(extra.receivingCountries, 80),
     priceByCurrency,
     priceNegotiable: extra.priceNegotiable === true,
@@ -690,6 +694,10 @@ export async function GET() {
         headquarterCountry: String(extra.headquarterCountry ?? ''),
         headquarterCity: String(extra.headquarterCity ?? ''),
         destinationCity: String(extra.destinationCity ?? extra.city ?? ''),
+        destinationMapUrl: String(extra.destinationMapUrl ?? ""),
+        startDate: String(extra.startDate ?? ""),
+        conditionalAnswers: extra.conditionalAnswers ?? {},
+        conditionalDetails: extra.conditionalDetails ?? [],
         city: String(extra.destinationCity ?? extra.city ?? ''),
         headquarterMapUrl: String(extra.headquarterMapUrl ?? ''),
         venues: extra.venues ?? [],
@@ -918,13 +926,36 @@ export async function POST(request: Request) {
     const categorySqlValue = schema.categoryIsJson ? "CAST($3 AS jsonb)" : "$3";
     const typeProfileSqlValue = schema.typeProfileIsJson ? "CAST($4 AS jsonb)" : "$4";
 
+    const conditionalAnswers:Record<string,string>=Object.create(null);
+    const conditionalDetails:{question:string;category:string;label:string;value:string}[]=[];
+    if(body.conditionalAnswers&&typeof body.conditionalAnswers==="object"&&!Array.isArray(body.conditionalAnswers)&&Object.keys(body.conditionalAnswers).length){
+      const [cats,groups,settings]=await Promise.all([prisma.category.findMany(),prisma.filterGroup.findMany(),readProviderFormSettings()]);
+      const locale=(["es","en","pt","it"].includes(body.locale)?body.locale:"es") as "es"|"en"|"pt"|"it";
+      const questions=configuredQuestions(cats,groups,settings.settings,locale);
+      for(const [key,raw] of Object.entries(body.conditionalAnswers).slice(0,100)){
+        if(!/^[a-zA-Z0-9_-]+:[a-zA-Z0-9_-]+$/.test(key)||typeof raw!=="string")continue;
+        const [question,id]=key.split(":");
+        const option=questions.find(q=>q.key===question)?.options.find(o=>o.id===id);
+        const spec=settings.settings.questions.find(q=>q.blockId===question)?.conditionalInputs?.[id];
+        const selection=question==="field-type"?body.typeProfile:question==="field-activity"?body.activity:question==="field-modality"?body.modality:question==="field-language"?body.languages:question==="field-included"?body.prestaciones:question==="field-excluded"?body.excludedPrestaciones:body.filterSelections;
+        if(!option||!spec||!arrayOfText(selection,30).includes(option.value))continue;
+        const value=text(raw,160).replace(/[<>]/g,"");
+        if(!value||spec.kind==="date"&&(!/^\d{4}-\d{2}-\d{2}$/.test(value)||!Number.isFinite(Date.parse(value)))||spec.kind==="number"&&!/^-?\d+(?:\.\d+)?$/.test(value))continue;
+        conditionalAnswers[key]=value;
+        conditionalDetails.push({question,category:option.label,label:spec.placeholders[locale]||spec.placeholders.es||option.label,value});
+      }
+    }
+    const startDate=typeof body.startDate==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(body.startDate)&&Number.isFinite(Date.parse(body.startDate))?body.startDate:"";
     const extraData = {
       publicationTitle: body.publicationTitle ?? "",
       ...(sourceMode?{sourceMode}:{}),
       name: body.name ?? "",
       phone: body.phone ?? "",
       city: text(body.destinationCity ?? body.city,120),
-      destinationMapUrl: body.destinationMapUrl ?? "",
+      destinationMapUrl: normalizeProviderLink(body.destinationMapUrl,"map")||"",
+      startDate,
+      conditionalAnswers,
+      conditionalDetails,
       destinationCity: text(body.destinationCity ?? body.city,120),
       isOfrezco: body.isOfrezco===true,
       isIntermediario: body.isIntermediario===true,
@@ -948,8 +979,8 @@ export async function POST(request: Request) {
       venues: body.venues ?? [],
       images: body.images ?? [],
       imageAssets: body.imageAssets ?? [],
-      providerLogo: body.providerLogo ?? "",
-      providerLogoAsset: body.providerLogoAsset ?? null,
+      providerLogo: publicationPlan==="basic_free"&&requestKind==="new_publication"?"":body.providerLogo ?? "",
+      providerLogoAsset: publicationPlan==="basic_free"&&requestKind==="new_publication"?null:body.providerLogoAsset ?? null,
       included: body.included ?? "",
       notIncluded: body.notIncluded ?? "",
       professionalLink: body.professionalLink ?? "",
