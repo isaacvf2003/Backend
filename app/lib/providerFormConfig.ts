@@ -1,4 +1,6 @@
+export type ConditionalInput = { kind:"text"|"date"|"number"; placeholders:Partial<Record<"es"|"en"|"pt"|"it",string>> };
 export type FormQuestionConfig = {
+  conditionalInputs?: Record<string,ConditionalInput>;
   blockId: string;
   titles: Partial<Record<"es"|"en"|"pt"|"it", string>>;
   extraBlockIds: string[];
@@ -25,8 +27,19 @@ export function sanitizeFormConfig(input: unknown): ProviderFormConfig {
       const v = candidate.titles?.[lang];
       if (typeof v === "string" && v.trim()) titles[lang] = v.trim().slice(0,160);
     }
+    const conditionalInputs: Record<string,ConditionalInput> = Object.create(null);
+    if(candidate.conditionalInputs&&typeof candidate.conditionalInputs==="object"&&!Array.isArray(candidate.conditionalInputs)){
+      for(const [id,raw] of Object.entries(candidate.conditionalInputs).slice(0,100)){
+        if(!validId(id)||["__proto__","constructor","prototype"].includes(id)||!raw||typeof raw!=="object")continue;
+        const input=raw as ConditionalInput;
+        if(!["text","date","number"].includes(input.kind))continue;
+        const placeholders:ConditionalInput["placeholders"]={};
+        for(const lang of languages){const value=input.placeholders?.[lang];if(typeof value==="string"&&value.trim())placeholders[lang]=value.trim().slice(0,160);}
+        conditionalInputs[id]={kind:input.kind,placeholders};
+      }
+    }
     const max = Number(candidate.maxSelections);
-    questions.push({blockId:candidate.blockId,titles,extraBlockIds:ids(candidate.extraBlockIds).filter(id=>id!==candidate.blockId),extraCategoryIds:ids(candidate.extraCategoryIds),excludedCategoryIds:ids(candidate.excludedCategoryIds),maxSelections:Number.isInteger(max)&&max>=1&&max<=12?max:10,useDefaultSources:candidate.useDefaultSources!==false});
+    questions.push({blockId:candidate.blockId,titles,conditionalInputs,extraBlockIds:ids(candidate.extraBlockIds).filter(id=>id!==candidate.blockId),extraCategoryIds:ids(candidate.extraCategoryIds),excludedCategoryIds:ids(candidate.excludedCategoryIds),maxSelections:Number.isInteger(max)&&max>=1&&max<=12?max:10,useDefaultSources:candidate.useDefaultSources!==false});
   }
   return {questions};
 }
