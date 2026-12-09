@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/app/lib/prisma";
 import { requireAdmin } from "@/app/api/_lib/guard";
 import { ensureSameOriginRequest } from "@/app/api/_lib/auth";
-import { genericCatalog, sanitizeFormConfig } from "@/app/lib/providerFormConfig";
+import { genericCatalog, sanitizeFormConfig, providerQuestions, questionTaxonomy } from "@/app/lib/providerFormConfig";
 import { readProviderFormSettings, saveProviderFormSettings } from "@/app/lib/providerFormSettings";
 export const dynamic="force-dynamic";
 const fail=(error:string,status=400)=>NextResponse.json({ok:false,error},{status});
@@ -24,9 +24,10 @@ export async function PUT(req:Request) {
     const [categories,blocks]=await Promise.all([prisma.category.findMany(),prisma.filterGroup.findMany()]);
     const catalog=genericCatalog(categories,blocks);
     const blockIds=new Set(catalog.blocks.map(b=>b.id));
-    const categoryIds=new Set(catalog.options.map(c=>c.id));
+    const categoryById=new Map(catalog.options.map(c=>[c.id,c]));
+    const fixedIds=new Set(providerQuestions.map(q=>q.id));
     for(const q of settings.questions){
-      if(!blockIds.has(q.blockId)||q.extraBlockIds.some(id=>!blockIds.has(id))||[...q.extraCategoryIds,...q.excludedCategoryIds].some(id=>!categoryIds.has(id)))return fail("Hay bloques o categorías que ya no están disponibles. Actualiza el catálogo.");
+      if((!fixedIds.has(q.blockId)&&!blockIds.has(q.blockId))||q.extraBlockIds.some(id=>!blockIds.has(id))||[...q.extraCategoryIds,...q.excludedCategoryIds].some(id=>categoryById.get(id)?.effectiveTaxonomy!==questionTaxonomy(q.blockId)))return fail("Hay bloques o categorías que ya no están disponibles. Actualiza el catálogo.");
     }
     const revision=await saveProviderFormSettings(settings,body.revision);
     if(!revision)return fail("La configuración cambió en otra sesión. Recarga antes de guardar.",409);
