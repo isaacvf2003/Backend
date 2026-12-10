@@ -32,6 +32,11 @@ function load(file) {
   return mod.exports;
 }
 (async () => {
+  const {supportedPrice}=load('app/lib/providerScrapePrice');
+  assert.deepEqual(supportedPrice({mode:'amount',amount:'120',currency:'USD',period:'week',evidence:'Precio 120 USD por semana.'},'Precio 120 USD por semana.'),{mode:'amount',amount:'120',currency:'USD',period:'week'});
+  assert.equal(supportedPrice({mode:'amount',amount:'120',currency:'USD',period:'month',evidence:'Precio 120 USD por semana.'},'Precio 120 USD por semana.'),null);
+  assert.equal(supportedPrice({mode:'amount',amount:'120',currency:'ARS',period:'week',evidence:'Precio 120 USD por semana.'},'Precio 120 USD por semana.'),null);
+  assert.deepEqual(supportedPrice({mode:'negotiable',evidence:'Precio a consultar con el oferente.'},'Precio a consultar con el oferente.'),{mode:'negotiable'});
   const titleGuide=load('app/lib/providerTitleGuidance').providerTitleGuidance('es',new Date('2026-12-11T01:00:00Z'));
   assert.ok(titleGuide.includes('2026-12-10')&&titleGuide.includes('never exceed 100')&&titleGuide.includes('tuteo'));
   const {explicitlyAcceptsAllPassports}=load('app/lib/providerScrapeEligibility');
@@ -43,12 +48,27 @@ function load(file) {
   // Scraped provider names must actually occur in their cited source, even if
   // the model returns a different name with an otherwise valid quotation.
   const scrapeSource=fs.readFileSync(path.join(root,'app/api/oferente-scrape/route.ts'),'utf8');
+  const emailSource=scrapeSource.slice(scrapeSource.indexOf('function singlePublicEmail('),scrapeSource.indexOf('\nfunction publicSource('));
+  const emailJs=ts.transpileModule(emailSource,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+  const singlePublicEmail=new Function('decodeHtmlEntities',emailJs+'; return singlePublicEmail;')(x=>x);
+  assert.equal(singlePublicEmail('<a href="mailto:hola@ejemplo.com">Contacto</a><script>"other@test.com"</script>'),'hola@ejemplo.com');
+  assert.equal(singlePublicEmail('<p>uno@ejemplo.com dos@ejemplo.com</p>'),'');
+  const imageSource=scrapeSource.slice(scrapeSource.indexOf('async function publicPreviewImage('),scrapeSource.indexOf('\nfunction supportedFields('));
+  const imageJs=ts.transpileModule(imageSource,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+  let imageFetches=0;
+  const publicPreviewImage=new Function('publicSource','decodeHtmlEntities','safeFetchExternalUrl','Buffer',imageJs+'; return publicPreviewImage;')(
+    url=>url.startsWith('https://example.com/')?url:null,x=>x,async()=>{imageFetches++;return new Response(Buffer.from([137,80,78,71,13,10,26,10,0,0,0,0]));},Buffer);
+  assert.match(await publicPreviewImage('<meta property="og:image" content="/photo.png">','https://example.com/'),/^data:image\/png;base64,/);
+  assert.equal(await publicPreviewImage('<meta property="og:image" content="http://127.0.0.1/photo.png">','https://example.com/'),'');
+  assert.equal(imageFetches,1);
   const supportedSource=scrapeSource.slice(scrapeSource.indexOf('function supportedFields('),scrapeSource.indexOf('\nexport async function POST'));
   const supportedJs=ts.transpileModule(supportedSource,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
-  const validateScrapedFields=new Function('LIMITS','evidenceKey','plain',supportedJs+'; return supportedFields;')({name:160},s=>s.normalize('NFKC').replace(/\s+/g,' ').trim().toLowerCase(),s=>s.replace(/\s+/g,' ').trim());
+  const validateScrapedFields=new Function('LIMITS','evidenceKey','plain',supportedJs+'; return supportedFields;')({name:160,description:4000},s=>s.normalize('NFKC').replace(/\s+/g,' ').trim().toLowerCase(),s=>s.replace(/\s+/g,' ').trim());
   const sourceFixture='Argengoal ofrece experiencias deportivas para jugadores.';
   assert.deepEqual(validateScrapedFields({fields:[{key:'name',value:'Empresa ajena',evidence:sourceFixture}]},['name'],sourceFixture),[]);
   assert.equal(validateScrapedFields({fields:[{key:'name',value:'Argengoal',evidence:sourceFixture}]},['name'],sourceFixture)[0].value,'Argengoal');
+  const longDescription=('**Presentación**\n'+('Experiencias deportivas para jugadores. '.repeat(20))).trim();
+  assert.equal(validateScrapedFields({fields:[{key:'description',value:longDescription,evidence:sourceFixture}]},['description'],sourceFixture)[0].value,longDescription);
   const providerLinks=load('app/lib/providerLinks');
   for(const url of ['javascript:alert(1)','data:text/html,hello','file:///etc/passwd','http://localhost','http://127.0.0.1','http://2130706433','http://0x7f000001','http://[::1]','https://foo.internal','https://user:pass@google.com','https://google.com:1234','//google.com','https://google.com\\@evil.com','https://foo.local'])assert.equal(providerLinks.normalizeProviderLink(url),null);
   assert.equal(providerLinks.normalizeProviderLink('www.travelgrin.com'),'https://www.travelgrin.com/');

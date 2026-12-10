@@ -791,6 +791,7 @@ export async function POST(request: Request) {
     if (globalLimited) return globalLimited;
     const body = await request.json();
     if (!body || typeof body!=="object" || Array.isArray(body)) return NextResponse.json({ok:false,error:"Invalid form"},{status:400});
+    if (typeof body.contanos === "string" && body.contanos.length > 4000) return NextResponse.json({ok:false,errorCode:"description_too_long",error:"La descripción supera el límite permitido."},{status:400});
     if (String(body.taxonomyType||"oferente").trim().toLowerCase()==="oferente" && !providerLinksAreSafe(body)) return NextResponse.json({ok:false,errorCode:"unsafe_provider_link",error:"Invalid public website, contact link or map URL."},{status:400});
     const id = crypto.randomUUID();
     const schema = await detectServiceSchema();
