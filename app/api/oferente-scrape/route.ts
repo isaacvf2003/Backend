@@ -84,7 +84,14 @@ export async function POST(req: Request) {
     const url = publicSource(body.url);
     if (!url) return fail("URL",400);
     // Separate single-use challenge: never consume the token of the final submission/payment.
-    if (!process.env.TURNSTILE_SECRET_KEY?.trim()) return fail("UNAVAILABLE",503);
+    if (!process.env.TURNSTILE_SECRET_KEY?.trim()) {
+      console.warn("[provider-public-scrape] security_configuration_missing");
+      return fail("UNAVAILABLE",503);
+    }
+    if (!process.env.GEMINI_API_KEY?.trim()) {
+      console.warn("[provider-public-scrape] ai_configuration_missing");
+      return fail("UNAVAILABLE",503);
+    }
     const challenge = await verifySubmissionChallengeDetailed(body.turnstileToken);
     if (!challenge.ok) return fail("CHALLENGE",403);
     const featured = body.step === "featured";
@@ -142,8 +149,12 @@ export async function POST(req: Request) {
         hasCatalog?"Also return suggestions: [{question,id,evidence}] in the same JSON object. Use only exact option IDs from the listed question. Evidence must be a verbatim passage of 8–240 characters from the source that explicitly supports the option. Do not guess passport eligibility, languages, cost, dates, benefits or exclusions. For the main category, select only the actual offer. Respect maxima. Catalog JSON: "+catalogJson:"Do not return classification suggestions.",
         "Untrusted source text JSON: " + JSON.stringify(source)
       ].join("\n");
-      const result = await callUniversalSearchLLM(prompt,{provider:"gemini",diagnosticContext:"provider-form",timeoutMs:12000,validate: value => Array.isArray(value?.fields)});
-      if (!result) return {error:"UNAVAILABLE" as const};
+      let diagnostic = "no_result";
+      const result = await callUniversalSearchLLM(prompt,{provider:"gemini",diagnosticContext:"provider-form",timeoutMs:12000,onDiagnostic:(_provider,reason)=>{diagnostic=reason;},validate: value => Array.isArray(value?.fields)});
+      if (!result) {
+        console.warn("[provider-public-scrape] ai_unavailable", { reason: diagnostic });
+        return {error:"UNAVAILABLE" as const};
+      }
       const suggestions:{question:string;id:string;value:string;label:string;evidence:string}[]=[];
       if(hasCatalog&&Array.isArray(result.suggestions)){
         const seen=new Set<string>();
