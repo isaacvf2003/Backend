@@ -32,6 +32,8 @@ function load(file) {
   return mod.exports;
 }
 (async () => {
+  const titleGuide=load('app/lib/providerTitleGuidance').providerTitleGuidance('es',new Date('2026-12-11T01:00:00Z'));
+  assert.ok(titleGuide.includes('2026-12-10')&&titleGuide.includes('never exceed 100')&&titleGuide.includes('tuteo'));
   const {explicitlyAcceptsAllPassports}=load('app/lib/providerScrapeEligibility');
   assert.equal(explicitlyAcceptsAllPassports('Recibimos a personas de todas las nacionalidades para este programa.'),true);
   assert.equal(explicitlyAcceptsAllPassports('Aceptamos visitantes extranjeros en Argentina.'),false);
