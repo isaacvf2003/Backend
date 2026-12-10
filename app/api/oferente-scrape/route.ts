@@ -42,6 +42,27 @@ function singlePublicEmail(html: string): string {
   return emails.length===1&&emails[0].length<=254?emails[0]:"";
 }
 
+// Read structured public information and a small number of relevant pages on
+// the same origin. All requests retain the DNS and redirect SSRF checks.
+function structuredText(html:string):string {
+  const blocks=[...html.matchAll(/<script\b[^>]*type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script\s*>/gi)].slice(0,8);
+  return blocks.map(block=>{try{return JSON.stringify(JSON.parse(block[1]));}catch{return "";}}).join(" ").slice(0,8000);
+}
+function relatedLinks(html:string,base:string):string[] {
+  const found:string[]=[];
+  const origin=new URL(base).origin;
+  for(const match of html.matchAll(/<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a\s*>/gi)){
+    try {
+      const u=new URL(decodeHtmlEntities(match[1]),base);
+      const label=plain(match[2].replace(/<[^>]+>/g," "));
+      if(u.origin!==origin||!/(?:contact|contacto|ubicaci[oó]n|location|sucursales|sedes)/i.test(u.pathname+" "+label))continue;
+      const safe=publicSource(u.href);if(safe&&safe!==base&&!found.includes(safe))found.push(safe);
+    }catch{}
+    if(found.length>=2)break;
+  }
+  return found;
+}
+
 function publicSource(raw: unknown): string | null {
   const valid = normalizeProviderLink(raw);
   if (!valid) return null;
@@ -140,8 +161,17 @@ export async function POST(req: Request) {
         if (!safeFinal) return {error:"SOURCE" as const};
         finalUrl = safeFinal;
         html=await decodeResponseHtml(res);
-        source = pageText(html);
+        source = (pageText(html)+" "+structuredText(html)).slice(0,32000);
         publicEmail = singlePublicEmail(html);
+        for(const link of relatedLinks(html,finalUrl)){
+          try{
+            const related=await safeFetchExternalUrl(link,{headers:{Accept:"text/html,application/xhtml+xml","User-Agent":"TravelGrin provider website import"}},4000,2);
+            if(!related.ok||new URL(related.url||link).origin!==new URL(finalUrl).origin||!/^(?:text\/html|application\/xhtml\+xml)\b/i.test(related.headers.get("content-type")||""))continue;
+            const relatedHtml=await decodeResponseHtml(related);
+            source+=" RELATED OFFICIAL PAGE: "+(pageText(relatedHtml)+" "+structuredText(relatedHtml)).slice(0,10000);
+            if(!publicEmail)publicEmail=singlePublicEmail(relatedHtml);
+          }catch{}
+        }
       } catch { return {error:"SOURCE" as const}; }
       if (source.length < 80) return {error:"SOURCE" as const};
 
@@ -184,7 +214,7 @@ export async function POST(req: Request) {
         "Title describes this specific offer; name is the provider. Description, requirements, availability, inclusions and exclusions must refer to the same offer. Use " + locale + " for drafted prose; preserve original proper names and location names. Use single-line plain text except description, which may contain line breaks and Markdown bold labels. Each evidence is a verbatim contiguous passage of 8 to 320 characters. Respect the maximum lengths.",
         providerTitleGuidance(locale),
         providerPresentationGuidance(locale),
-        "Destination country and city describe where the actual activity takes place or where a traveler goes, not an address, contact, website country, nationality or headquarters. Headquarters country/city refer ONLY to a clearly identified current main office. Never infer either from the other. For national or online offers, omit city unless explicit. Location values and founding year must appear verbatim in their own evidence. Founding year must be explicit, not a copyright year.",
+        "Destination country and city describe where the actual activity takes place. For a physical hotel, its explicit hotel address is also its activity location. A clearly identified hotel's only address may also identify its headquarters. Do not assume an office is the activity location for other offer types. Use structured addressCountry and addressLocality when present; country and city must each appear verbatim in their respective evidence, including a two-letter country code if provided. For national or online offers, omit city unless explicit. Founding year must be explicit, not a copyright year.",
         "Allowed fields and maximum value lengths: " + JSON.stringify(Object.fromEntries(allowed.map(key=>[key,LIMITS[key]]))),
         "For this specific offer return passportEligibility:{mode:'all'|'restricted',evidence:'exact quote from source'} only if the source explicitly confirms universal eligibility or any nationality/passport/residency restriction. Omit this object when unknown. Never infer unrestricted eligibility from simply welcoming foreign visitors.",
         "If the specific offer explicitly states its price, return priceQuote:{mode:'amount',amount:'numeric amount exactly as in source',currency:'ISO currency code explicitly in source',period:'day|week|month|year|once',evidence:'exact source quotation with amount, currency and period'}. Use once only for an explicit total or one-time price. If the source explicitly states the price is negotiable or on request, return priceQuote:{mode:'negotiable',evidence:'exact quote with price and on request'}. Omit ambiguous prices, ranges, taxes, deposits and amounts without explicit ISO currency and period.",
