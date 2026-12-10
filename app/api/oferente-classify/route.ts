@@ -23,7 +23,7 @@ export async function POST(req:Request){
     const answers=typeof body?.answers==="string"?body.answers.trim().slice(0,2500):"";
     if(!source || (source.length<20 && answers.length<20))return fail("INPUT",400);
     if(!process.env.TURNSTILE_SECRET_KEY?.trim())return fail("CHALLENGE_UNAVAILABLE",503);
-    if(!process.env.GEMINI_API_KEY?.trim()&&!process.env.OPENAI_API_KEY?.trim())return fail("AI_NOT_CONFIGURED",503);
+    if(!process.env.GEMINI_API_KEY?.trim())return fail("AI_NOT_CONFIGURED",503);
     if(!(await verifySubmissionChallengeDetailed(body.turnstileToken)).ok)return fail("CHALLENGE",403);
     const [categories,blocks,settings]=await Promise.all([prisma.category.findMany(),prisma.filterGroup.findMany(),readProviderFormSettings()]);
     const allowedKeys=new Set(providerQuestions.filter(q=>q.phase==="review"&&q.id!=="field-excluded").map(q=>q.id));

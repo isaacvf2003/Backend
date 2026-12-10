@@ -1155,14 +1155,14 @@ export async function callUniversalSearchLLM(prompt: string, config?: AIProvider
 
   const geminiKey = providerForm ? process.env.GEMINI_API_KEY?.trim() : (validGeminiCustom || process.env.GEMINI_API_KEY || process.env.GEMINI_KEY || process.env.GOOGLE_GEMINI_API_KEY);
 
-  const openAiKey = providerForm ? process.env.OPENAI_API_KEY?.trim() : (validOpenAiCustom || process.env.OPENAI_API_KEY || process.env.OPENAI_KEY);
+  const openAiKey = providerForm ? undefined : (validOpenAiCustom || process.env.OPENAI_API_KEY || process.env.OPENAI_KEY);
 
   const anthropicKey =
     validAnthropicCustom ||
     process.env.ANTHROPIC_API_KEY;
 
   if ((providerPref === "auto" || providerPref === "gemini") && !geminiKey) diagnostic("gemini", "not_configured");
-  if ((providerPref === "auto" || providerPref === "gemini" || providerPref === "openai") && !openAiKey) diagnostic("openai", "not_configured");
+  if (!providerForm && (providerPref === "auto" || providerPref === "gemini" || providerPref === "openai") && !openAiKey) diagnostic("openai", "not_configured");
 
   // 1. Custom OpenAI-compatible provider (e.g. DeepSeek, Groq, OpenRouter, Mistral, Together, local vLLM)
   if (providerPref === "custom" && customBaseUrl && (customKey || openAiKey)) {
@@ -1243,7 +1243,7 @@ export async function callUniversalSearchLLM(prompt: string, config?: AIProvider
   }
 
   // 3. OpenAI Provider
-  if ((providerPref === "auto" || providerPref === "gemini" || providerPref === "openai") && openAiKey) {
+  if (!providerForm && (providerPref === "auto" || providerPref === "gemini" || providerPref === "openai") && openAiKey) {
     const models = [...new Set([process.env.OPENAI_SEARCH_MODEL || (providerPref === "openai" && customModel ? customModel : "gpt-4o-mini"), "gpt-4o-mini", "gpt-4o"])];
     const deadline = Date.now() + (config?.diagnosticContext === "provider-assistant" ? 18000 : Math.max(5000, timeoutMs * 2));
     for (const model of (providerForm ? ["gpt-4o-mini"] : models)) {

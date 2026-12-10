@@ -294,7 +294,7 @@ function load(file) {
   const modelSource = fs.readFileSync(path.join(root, 'app/lib/geminiModels.ts'), 'utf8');
   const modelCode = ts.transpileModule(modelSource, { compilerOptions: {module: ts.ModuleKind.CommonJS,target: ts.ScriptTarget.ES2022} }).outputText;
   const loadModels = (env, fakeFetch) => { const out = {}; new Function('exports','process','fetch',modelCode)(out,{env},fakeFetch); return out; };
-  const loadAdapter = (out, env, fakeFetch, reserve, logger = console) => new Function('exports','process','fetch','reserveAiBudget','console','geminiModelSequence','geminiResponseText',adapterCode)(out,{env},fakeFetch,reserve,logger,loadModels(env,fakeFetch).geminiModelSequence,loadModels(env,fakeFetch).geminiResponseText);
+  const loadAdapter = (out, env, fakeFetch, reserve, logger = console) => new Function('exports','process','fetch','reserveAiBudget','console','geminiModelSequence','geminiResponseText','discoverGeminiFlashModels',adapterCode)(out,{env},fakeFetch,reserve,logger,loadModels(env,fakeFetch).geminiModelSequence,loadModels(env,fakeFetch).geminiResponseText,loadModels(env,fakeFetch).discoverGeminiFlashModels);
   const adapterExports = {};
   const attempts = [];
   const fakeFetch = async url => {
@@ -312,6 +312,14 @@ function load(file) {
   assert.ok(attempts[1].includes('gemini-3.8-flash'));
   assert.ok(attempts[3].includes('api.openai.com'));
   console.log('PASS: Gemini invalid JSON shape falls back to OpenAI');
+  attempts.length = 0;
+  const previousReservations = reservations;
+  const providerAnswer = await adapterExports.callUniversalSearchLLM('test', { provider: 'gemini', diagnosticContext: 'provider-form', validate: v => v.kind === 'draft' });
+  assert.equal(providerAnswer, null);
+  assert.ok(attempts.some(url => url.includes('generativelanguage')));
+  assert.ok(attempts.every(url => !url.includes('api.openai.com')));
+  console.log('PASS: provider form never falls back to OpenAI when Gemini fails');
+  reservations = previousReservations;
   const splitExports = {};
   loadAdapter(splitExports, {GEMINI_API_KEY: 'fixture'},
     async () => Response.json({candidates: [{content: {parts: [{thought: true, text: 'internal'}, {text: '{"kind":"draft",'}, {text: '"text":"Oferta real"}'}]}}]}),
