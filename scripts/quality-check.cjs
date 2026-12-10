@@ -294,7 +294,7 @@ function load(file) {
   const modelSource = fs.readFileSync(path.join(root, 'app/lib/geminiModels.ts'), 'utf8');
   const modelCode = ts.transpileModule(modelSource, { compilerOptions: {module: ts.ModuleKind.CommonJS,target: ts.ScriptTarget.ES2022} }).outputText;
   const loadModels = (env, fakeFetch) => { const out = {}; new Function('exports','process','fetch',modelCode)(out,{env},fakeFetch); return out; };
-  const loadAdapter = (out, env, fakeFetch, reserve, logger = console) => new Function('exports','process','fetch','reserveAiBudget','console','geminiModelSequence','geminiResponseText','discoverGeminiFlashModels',adapterCode)(out,{env},fakeFetch,reserve,logger,loadModels(env,fakeFetch).geminiModelSequence,loadModels(env,fakeFetch).geminiResponseText,loadModels(env,fakeFetch).discoverGeminiFlashModels);
+  const loadAdapter = (out, env, fakeFetch, reserve, logger = console) => new Function('exports','process','fetch','reserveAiBudget','console','geminiModelSequence','geminiResponseText','discoverGeminiFlashModels','preferredGeminiModels',adapterCode)(out,{env},fakeFetch,reserve,logger,loadModels(env,fakeFetch).geminiModelSequence,loadModels(env,fakeFetch).geminiResponseText,loadModels(env,fakeFetch).discoverGeminiFlashModels,loadModels(env,fakeFetch).preferredGeminiModels);
   const adapterExports = {};
   const attempts = [];
   const fakeFetch = async url => {
@@ -320,6 +320,22 @@ function load(file) {
   assert.ok(attempts.every(url => !url.includes('api.openai.com')));
   console.log('PASS: provider form never falls back to OpenAI when Gemini fails');
   reservations = previousReservations;
+  const providerFallback = {}, providerRequests = [];
+  loadAdapter(providerFallback, {GEMINI_API_KEY:'fixture',GEMINI_SEARCH_MODEL:'gemini-3.5-flash-lite'}, async url=>{
+    const u=String(url);
+    if(u.includes('/models?'))return Response.json({models:[
+      {name:'models/gemini-3.8-flash',supportedGenerationMethods:['generateContent']},
+      {name:'models/gemini-3.5-flash-lite',supportedGenerationMethods:['generateContent']}
+    ]});
+    providerRequests.push(u);
+    if(u.includes('gemini-3.5-flash-lite:'))return new Response('',{status:503});
+    return Response.json({candidates:[{content:{parts:[{text:'{"fields":[]}' }]}}]});
+  },async()=>true);
+  assert.deepEqual(await providerFallback.callUniversalSearchLLM('test',{diagnosticContext:'provider-form',validate:v=>Array.isArray(v.fields)}),{fields:[]});
+  assert.equal(providerRequests.length,2);
+  assert.ok(providerRequests[0].includes('gemini-3.5-flash-lite:'));
+  assert.ok(providerRequests[1].includes('gemini-3.8-flash:'));
+  console.log('PASS: provider form prefers the configured Gemini model and retries a 503 with another Gemini model');
   const splitExports = {};
   loadAdapter(splitExports, {GEMINI_API_KEY: 'fixture'},
     async () => Response.json({candidates: [{content: {parts: [{thought: true, text: 'internal'}, {text: '{"kind":"draft",'}, {text: '"text":"Oferta real"}'}]}}]}),

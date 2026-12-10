@@ -1,5 +1,5 @@
 import { publicationLocations, choosePublicationLocation, locationCityMatches } from "@/app/lib/publicationLocations";
-import { discoverGeminiFlashModels, geminiModelSequence, geminiResponseText } from "@/app/lib/geminiModels";
+import { discoverGeminiFlashModels, geminiModelSequence, geminiResponseText, preferredGeminiModels } from "@/app/lib/geminiModels";
 import { reserveAiBudget } from "@/app/lib/aiBudget";
 /**
  * AI Smart Search Engine for Travelgrin Frontend & Backend
@@ -1138,7 +1138,7 @@ export async function callUniversalSearchLLM(prompt: string, config?: AIProvider
   const customKey = config?.apiKey || process.env.AI_SEARCH_API_KEY;
   const customModel = config?.model || process.env.AI_SEARCH_MODEL;
   const customBaseUrl = config?.baseUrl || process.env.AI_SEARCH_BASE_URL;
-  const timeoutMs = Math.max(1000, Math.min(15000, config?.timeoutMs ?? 3500));
+  const timeoutMs = Math.max(1000, Math.min(providerForm ? 18000 : 15000, config?.timeoutMs ?? 3500));
   const accepts = (value: any) => Boolean(value && typeof value === "object" && !Array.isArray(value) && (!config?.validate || config.validate(value)));
   // Only fixed labels and HTTP status codes are logged; never prompts, keys or provider bodies.
   const diagnostic = (provider: string, result: string, status?: number) => {
@@ -1205,7 +1205,12 @@ export async function callUniversalSearchLLM(prompt: string, config?: AIProvider
     const preferredModel = customModel && (providerPref === "gemini" || /^gemini-/i.test(customModel)) ? customModel : process.env.GEMINI_SEARCH_MODEL;
     const deadline = Date.now() + (config?.diagnosticContext === "provider-assistant" ? 24000 : Math.max(5000, timeoutMs * 2));
     const discovered = providerForm ? await discoverGeminiFlashModels(geminiKey, [], 2500) : [];
-    const modelSequence = providerForm && discovered.length ? discovered : geminiModelSequence(geminiKey, preferredModel, deadline);
+    // Match the admin's preferred models first when the key can use them.
+    // Discovery orders by newest version, which need not be the configured model.
+    const ordered = providerForm && discovered.length
+      ? [...new Set([...preferredGeminiModels(preferredModel).filter(model=>discovered.includes(model)), ...discovered])]
+      : [];
+    const modelSequence = ordered.length ? ordered : geminiModelSequence(geminiKey, preferredModel, deadline);
     let attempts=0;
     for await (const model of modelSequence) {
       if(providerForm && (attempts++>=2 || Date.now()>=deadline)) break;

@@ -150,7 +150,7 @@ export async function POST(req: Request) {
         "Untrusted source text JSON: " + JSON.stringify(source)
       ].join("\n");
       let diagnostic = "no_result";
-      const result = await callUniversalSearchLLM(prompt,{provider:"gemini",diagnosticContext:"provider-form",timeoutMs:12000,onDiagnostic:(_provider,reason)=>{diagnostic=reason;},validate: value => Array.isArray(value?.fields)});
+      const result = await callUniversalSearchLLM(prompt,{provider:"gemini",diagnosticContext:"provider-form",timeoutMs:18000,onDiagnostic:(_provider,reason)=>{diagnostic=reason;},validate: value => Array.isArray(value?.fields)});
       if (!result) {
         console.warn("[provider-public-scrape] ai_unavailable", { reason: diagnostic });
         return {error:"UNAVAILABLE" as const};
