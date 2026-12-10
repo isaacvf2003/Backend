@@ -961,7 +961,7 @@ export async function POST(request: Request) {
       startDate,
       keyCountries:publicationPlan==="featured"?arrayOfText(body.keyCountries,20):[],
       travelOrientation:publicationPlan==="featured"?text(body.travelOrientation,500):"",
-      sourceDescription:text(body.sourceDescription,500),
+      sourceDescription:text(body.sourceDescription,4000),
       conditionalAnswers,
       conditionalDetails,
       destinationCity: text(body.destinationCity ?? body.city,120),
