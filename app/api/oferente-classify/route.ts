@@ -3,7 +3,7 @@ import { prisma } from "@/app/lib/prisma";
 import { ensureSameOriginOrInternal, rateLimitShared, rateLimitSharedGlobal, withConcurrencyLimit } from "@/app/api/_lib/security";
 import { verifySubmissionChallengeDetailed } from "@/app/api/_lib/checkoutAccess";
 import { callUniversalSearchLLM } from "@/app/lib/aiSmartSearch";
-import { configuredQuestions, providerQuestions } from "@/app/lib/providerFormConfig";
+import { canonicalTaxonomy, configuredQuestions, providerQuestions } from "@/app/lib/providerFormConfig";
 import { readProviderFormSettings } from "@/app/lib/providerFormSettings";
 export const dynamic="force-dynamic";
 export const maxDuration=60;
@@ -29,7 +29,12 @@ export async function POST(req:Request){
     const allowedKeys=new Set(providerQuestions.filter(q=>q.phase==="review").map(q=>q.id));
     for(const q of settings.settings.questions)if(!q.blockId.startsWith("field-"))allowedKeys.add(q.blockId);
     const questions=configuredQuestions(categories,blocks,settings.settings,locale).filter(q=>allowedKeys.has(q.key)&&q.options.length>0);
-    const catalog=questions.map(q=>({question:q.key,title:q.label,max:q.maxSelections,options:q.options.slice(0,200).map(o=>({id:o.id,label:o.label}))}));
+    const byId=new Map(categories.map(category=>[category.id,category]));
+    const catalog=questions.map(q=>({question:q.key,title:q.label,max:q.maxSelections,options:q.options.slice(0,200).map(o=>{
+      const path:string[]=[];let current=byId.get(o.id);let taxonomy:ReturnType<typeof canonicalTaxonomy>=null;const seen=new Set<string>();
+      while(current&&!seen.has(current.id)&&path.length<8){seen.add(current.id);path.unshift(current.description);taxonomy=taxonomy||canonicalTaxonomy(current.taxonomyType);current=current.parentId?byId.get(current.parentId):undefined;}
+      return {id:o.id,label:o.label,path,taxonomy:taxonomy||providerQuestions.find(definition=>definition.id===q.key)?.taxonomy||"categoria"};
+    })}));
     // Trim oversized catalogs evenly across questions rather than blocking the draft.
     while(JSON.stringify(catalog).length>48000 && catalog.some(q=>q.options.length)){const largest=catalog.reduce((a,b)=>a.options.length>=b.options.length?a:b);largest.options.pop();}
     const name=typeof body?.name==="string"?body.name.trim().slice(0,120):"";

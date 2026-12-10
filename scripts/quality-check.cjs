@@ -32,6 +32,12 @@ function load(file) {
   return mod.exports;
 }
 (async () => {
+  const {explicitlyAcceptsAllPassports}=load('app/lib/providerScrapeEligibility');
+  assert.equal(explicitlyAcceptsAllPassports('Recibimos a personas de todas las nacionalidades para este programa.'),true);
+  assert.equal(explicitlyAcceptsAllPassports('Aceptamos visitantes extranjeros en Argentina.'),false);
+  assert.equal(explicitlyAcceptsAllPassports('No aceptamos todas las nacionalidades, solo residentes.'),false);
+  assert.equal(explicitlyAcceptsAllPassports('All nationalities are welcome except residents of certain countries.'),false);
+  assert.equal(explicitlyAcceptsAllPassports('All passports welcome.'),true);
   // Scraped provider names must actually occur in their cited source, even if
   // the model returns a different name with an otherwise valid quotation.
   const scrapeSource=fs.readFileSync(path.join(root,'app/api/oferente-scrape/route.ts'),'utf8');

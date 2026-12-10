@@ -7,6 +7,7 @@ import { callUniversalSearchLLM } from "@/app/lib/aiSmartSearch";
 import { prisma } from "@/app/lib/prisma";
 import { canonicalTaxonomy, configuredQuestions, providerQuestions } from "@/app/lib/providerFormConfig";
 import { readProviderFormSettings } from "@/app/lib/providerFormSettings";
+import { explicitlyAcceptsAllPassports } from "@/app/lib/providerScrapeEligibility";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -133,9 +134,13 @@ export async function POST(req: Request) {
         const keys=new Set(providerQuestions.map(q=>q.id));
         for(const q of settings.settings.questions)if(!q.blockId.startsWith("field-"))keys.add(q.blockId);
         const configured=configuredQuestions(categories,blocks,settings.settings,locale).filter(q=>keys.has(q.key)&&q.options.length>0);
-        return [{key:"field-primary",label:"Main offer category",maxSelections:3,options:primary},...configured];
+        return [{key:"field-primary",label:"Main offer category",maxSelections:3,options:primary},...configured].map(q=>({...q,options:q.options.map(option=>{
+          const labels:string[]=[];let current=byId.get(option.id);let taxonomy:ReturnType<typeof canonicalTaxonomy>=null;const seen=new Set<string>();
+          while(current&&!seen.has(current.id)&&labels.length<8){seen.add(current.id);labels.unshift(current.description);taxonomy=taxonomy||canonicalTaxonomy(current.taxonomyType);current=current.parentId?byId.get(current.parentId):undefined;}
+          return {...option,path:labels,taxonomy:taxonomy||providerQuestions.find(definition=>definition.id===q.key)?.taxonomy||"categoria"};
+        })}));
       })() : [];
-      const catalog=questions.map(q=>({question:q.key,title:q.label,max:q.maxSelections,options:q.options.slice(0,200).map(o=>({id:o.id,label:o.label}))}));
+      const catalog=questions.map(q=>({question:q.key,title:q.label,max:q.maxSelections,options:q.options.slice(0,200).map(o=>({id:o.id,label:o.label,path:o.path,taxonomy:o.taxonomy}))}));
       // Keep a bounded sample across questions, including configured questions.
       while(JSON.stringify(catalog).length>48000&&catalog.some(q=>q.options.length)){const largest=catalog.reduce((a,b)=>a.options.length>=b.options.length?a:b);largest.options.pop();}
       const catalogJson=JSON.stringify(catalog);
@@ -146,7 +151,8 @@ export async function POST(req: Request) {
         "Title describes this specific offer; name is the provider. Description, requirements, availability, inclusions and exclusions must refer to the same offer. Use " + locale + " for drafted prose; preserve original proper names and location names. Use single-line plain text. Each evidence is a verbatim contiguous passage of 8 to 320 characters. Use short values respecting the maximum lengths.",
         "Destination country and city describe where the actual activity takes place or where a traveler goes, not an address, contact, website country, nationality or headquarters. Headquarters country/city refer ONLY to a clearly identified current main office. Never infer either from the other. For national or online offers, omit city unless explicit. Location values and founding year must appear verbatim in their own evidence. Founding year must be explicit, not a copyright year.",
         "Allowed fields and maximum value lengths: " + JSON.stringify(Object.fromEntries(allowed.map(key=>[key,LIMITS[key]]))),
-        hasCatalog?"Also return suggestions: [{question,id,evidence}] in the same JSON object. Use only exact option IDs from the listed question. Evidence must be a verbatim passage of 8–240 characters from the source that explicitly supports the option. Do not guess passport eligibility, languages, cost, dates, benefits or exclusions. For the main category, select only the actual offer. Respect maxima. Catalog JSON: "+catalogJson:"Do not return classification suggestions.",
+        "Only if this specific offer explicitly accepts every nationality or every passport without exceptions, return passportEligibility:{mode:'all',evidence:'exact quote from source'}. Omit this object if eligibility is unknown, limited, ambiguous, or only says it welcomes international visitors.",
+        hasCatalog?"Also return suggestions: [{question,id,evidence}] in the same JSON object. Use only exact option IDs from the listed question. Evidence must be a verbatim passage of 8–240 characters from the source that explicitly supports the option for this specific offer. Category and activity must describe the main actual offering, not incidental travel needs, example visitors, navigation links, unrelated services, or generic references to visas and accommodation. If the taxonomy lacks a suitable option, omit it. Do not guess passport eligibility, languages, cost, dates, benefits or exclusions. Respect maxima. Catalog JSON: "+catalogJson:"Do not return classification suggestions.",
         "Untrusted source text JSON: " + JSON.stringify(source)
       ].join("\n");
       let diagnostic = "no_result";
@@ -167,12 +173,14 @@ export async function POST(req: Request) {
           suggestions.push({question:q.key,id:option.id,value:option.value,label:option.label,evidence});
         }
       }
-      return {fields:supportedFields(result,allowed,source),source:finalUrl,suggestions};
+      const passportEvidence=typeof result?.passportEligibility?.evidence==="string"?result.passportEligibility.evidence.trim():"";
+      const allPassports=result?.passportEligibility?.mode==="all"&&passportEvidence.length>=8&&passportEvidence.length<=240&&evidenceKey(source).includes(evidenceKey(passportEvidence))&&explicitlyAcceptsAllPassports(passportEvidence)&&explicitlyAcceptsAllPassports(source);
+      return {fields:supportedFields(result,allowed,source),source:finalUrl,suggestions,allPassports};
     });
     if (!locked.acquired) return fail("BUSY",429);
     const output = locked.value;
     if ("error" in output) return fail(output.error || "UNAVAILABLE",output.error==="SOURCE"?422:503);
-    return NextResponse.json({ok:true,fields:output.fields,source:output.source,suggestions:output.suggestions},{headers:{"Cache-Control":"no-store"}});
+    return NextResponse.json({ok:true,fields:output.fields,source:output.source,suggestions:output.suggestions,allPassports:output.allPassports},{headers:{"Cache-Control":"no-store"}});
   } catch (err) {
     console.warn("[provider-public-scrape] failed",err instanceof Error ? err.name : "unknown");
     return fail("UNAVAILABLE",503);
