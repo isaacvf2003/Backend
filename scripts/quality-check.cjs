@@ -336,6 +336,17 @@ function load(file) {
   assert.ok(providerRequests[0].includes('gemini-3.5-flash-lite:'));
   assert.ok(providerRequests[1].includes('gemini-3.8-flash:'));
   console.log('PASS: provider form prefers the configured Gemini model and retries a 503 with another Gemini model');
+  const liteFallback = {}, liteAttempts = [];
+  loadAdapter(liteFallback, {GEMINI_API_KEY:'fixture',GEMINI_SEARCH_MODEL:'gemini-3.5-flash-lite'}, async url=>{
+    const u=String(url);
+    if(u.includes('/models?'))return Response.json({models:['gemini-3.8-flash','gemini-3.6-flash-lite','gemini-3.5-flash-lite'].map(name=>({name:'models/'+name,supportedGenerationMethods:['generateContent']}))});
+    liteAttempts.push(u);
+    if(u.includes('gemini-3.5-flash-lite:'))return new Response('',{status:503});
+    return Response.json({candidates:[{content:{parts:[{text:'{"fields":[]}' }]}}]});
+  },async()=>true);
+  assert.deepEqual(await liteFallback.callUniversalSearchLLM('test',{diagnosticContext:'provider-form',validate:v=>Array.isArray(v.fields)}),{fields:[]});
+  assert.ok(liteAttempts[0].includes('gemini-3.5-flash-lite:'));
+  assert.ok(liteAttempts[1].includes('gemini-3.6-flash-lite:'));
   const splitExports = {};
   loadAdapter(splitExports, {GEMINI_API_KEY: 'fixture'},
     async () => Response.json({candidates: [{content: {parts: [{thought: true, text: 'internal'}, {text: '{"kind":"draft",'}, {text: '"text":"Oferta real"}'}]}}]}),

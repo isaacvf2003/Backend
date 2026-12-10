@@ -7,7 +7,7 @@ export function preferredGeminiModels(configured?: string): string[] {
     "gemini-3.5-flash-lite", "gemini-3.8-flash",
   ])];
 }
-export async function discoverGeminiFlashModels(key: string, attempted: string[], timeoutMs = 2500): Promise<string[]> {
+export async function discoverGeminiFlashModels(key: string, attempted: string[], timeoutMs = 2500, maxModels = 2): Promise<string[]> {
   if (!key || timeoutMs < 100) return [];
   try {
     const result = await fetch("https://generativelanguage.googleapis.com/v1beta/models?pageSize=100", {
@@ -21,7 +21,7 @@ export async function discoverGeminiFlashModels(key: string, attempted: string[]
       .map((m: any) => m.name.replace(/^models\//, ""))
       .filter((name: string) => TEXT_FLASH_MODEL.test(name) && !attempted.includes(name));
     const rank = (name: string) => Number(name.match(/^gemini-(\d+(?:\.\d+)?)/)?.[1] || 0);
-    return [...new Set(models)].sort((a,b) => rank(b)-rank(a) || Number(b.includes("-lite"))-Number(a.includes("-lite")) || a.localeCompare(b)).slice(0,2);
+    return [...new Set(models)].sort((a,b) => rank(b)-rank(a) || Number(b.includes("-lite"))-Number(a.includes("-lite")) || a.localeCompare(b)).slice(0,Math.max(1,Math.min(maxModels,20)));
   } catch { return []; }
 }
 export async function* geminiModelSequence(key: string, configured?: string, deadline = Infinity): AsyncGenerator<string> {

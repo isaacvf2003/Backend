@@ -1204,17 +1204,18 @@ export async function callUniversalSearchLLM(prompt: string, config?: AIProvider
   if ((providerPref === "auto" || providerPref === "gemini") && geminiKey) {
     const preferredModel = customModel && (providerPref === "gemini" || /^gemini-/i.test(customModel)) ? customModel : process.env.GEMINI_SEARCH_MODEL;
     const deadline = Date.now() + (config?.diagnosticContext === "provider-assistant" ? 24000 : Math.max(5000, timeoutMs * 2));
-    const discovered = providerForm ? await discoverGeminiFlashModels(geminiKey, [], 2500) : [];
+    const discovered = providerForm ? await discoverGeminiFlashModels(geminiKey, [], 2500, 20) : [];
     // Match the admin's preferred models first when the key can use them.
     // Discovery orders by newest version, which need not be the configured model.
     const ordered = providerForm && discovered.length
-      ? [...new Set([...preferredGeminiModels(preferredModel).filter(model=>discovered.includes(model)), ...discovered])]
+      ? [...new Set([...preferredGeminiModels(preferredModel).slice(0,1).filter(model=>discovered.includes(model)), ...discovered.filter(model=>model.includes("-lite")), ...preferredGeminiModels(preferredModel).filter(model=>discovered.includes(model)), ...discovered])]
       : [];
     const modelSequence = ordered.length ? ordered : geminiModelSequence(geminiKey, preferredModel, deadline);
     let attempts=0;
     for await (const model of modelSequence) {
       if(providerForm && (attempts++>=2 || Date.now()>=deadline)) break;
       if (!await reserveProviderAttempt("gemini")) return null;
+      if (providerForm && /^gemini-\d+(?:\.\d+)?-flash(?:-lite)?(?:-\d{3})?$/i.test(model)) console.warn("[provider-assistant-ai]", {provider:"gemini",result:"attempt",model});
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), Math.max(100, Math.min(timeoutMs, deadline-Date.now())));
       try {
