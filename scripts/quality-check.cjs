@@ -32,6 +32,15 @@ function load(file) {
   return mod.exports;
 }
 (async () => {
+  // Scraped provider names must actually occur in their cited source, even if
+  // the model returns a different name with an otherwise valid quotation.
+  const scrapeSource=fs.readFileSync(path.join(root,'app/api/oferente-scrape/route.ts'),'utf8');
+  const supportedSource=scrapeSource.slice(scrapeSource.indexOf('function supportedFields('),scrapeSource.indexOf('\nexport async function POST'));
+  const supportedJs=ts.transpileModule(supportedSource,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+  const validateScrapedFields=new Function('LIMITS','evidenceKey','plain',supportedJs+'; return supportedFields;')({name:160},s=>s.normalize('NFKC').replace(/\s+/g,' ').trim().toLowerCase(),s=>s.replace(/\s+/g,' ').trim());
+  const sourceFixture='Argengoal ofrece experiencias deportivas para jugadores.';
+  assert.deepEqual(validateScrapedFields({fields:[{key:'name',value:'Empresa ajena',evidence:sourceFixture}]},['name'],sourceFixture),[]);
+  assert.equal(validateScrapedFields({fields:[{key:'name',value:'Argengoal',evidence:sourceFixture}]},['name'],sourceFixture)[0].value,'Argengoal');
   const providerLinks=load('app/lib/providerLinks');
   for(const url of ['javascript:alert(1)','data:text/html,hello','file:///etc/passwd','http://localhost','http://127.0.0.1','http://2130706433','http://0x7f000001','http://[::1]','https://foo.internal','https://user:pass@google.com','https://google.com:1234','//google.com','https://google.com\\@evil.com','https://foo.local'])assert.equal(providerLinks.normalizeProviderLink(url),null);
   assert.equal(providerLinks.normalizeProviderLink('www.travelgrin.com'),'https://www.travelgrin.com/');

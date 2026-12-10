@@ -58,8 +58,8 @@ function supportedFields(value: any, allowed: Field[], source: string) {
     const evidence = plain(entry.evidence).slice(0, 320);
     if (!rawValue || rawValue.length > LIMITS[key] || /[<>\u0000-\u001f\u007f]/.test(rawValue) || /\b(?:https?:\/\/|javascript:|data:)/i.test(rawValue)) continue;
     if (evidence.length < 8 || !haystack.includes(evidenceKey(evidence))) continue;
-    // Location names and years must also appear verbatim in the cited source fragment.
-    if (["destinationCountry","destinationCity","headquarterCountry","headquarterCity","providerStartYear"].includes(key) && !evidenceKey(evidence).includes(evidenceKey(rawValue))) continue;
+    // Provider names, locations and years must appear in their cited source fragment.
+    if (["name","destinationCountry","destinationCity","headquarterCountry","headquarterCity","providerStartYear"].includes(key) && !evidenceKey(evidence).includes(evidenceKey(rawValue))) continue;
     if (key === "providerStartYear" && (!/^\d{4}$/.test(rawValue) || Number(rawValue) < 1000 || Number(rawValue) > new Date().getFullYear())) continue;
     seen.add(key);
     fields.push({key,value:rawValue,evidence});
