@@ -9,3 +9,11 @@ export function explicitlyAcceptsAllPassports(source: string): boolean {
   }
   return false;
 }
+
+/** A detectable restriction takes precedence over an unspecified default. */
+export function mayRestrictPassports(source:string):boolean {
+  const text=source.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/\s+/g," ");
+  const subject="(?:pasaport\\w*|passport\\w*|nacionalidad\\w*|nationalit\\w*|ciudadan\\w*|citizen\\w*|residen\\w*|foreign\\w*|extranj\\w*)";
+  const limitation="(?:solo|solamente|unicamente|exclusiv\\w*|except\\w*|excep\\w*|restring\\w*|restric\\w*|no acept\\w*|only|limited|not eligible|excluding|nao aceit\\w*|non accett\\w*)";
+  return new RegExp(`\\b${limitation}\\b.{0,100}\\b${subject}\\b|\\b${subject}\\b.{0,100}\\b${limitation}\\b`).test(text);
+}

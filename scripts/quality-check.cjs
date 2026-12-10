@@ -39,12 +39,15 @@ function load(file) {
   assert.deepEqual(supportedPrice({mode:'negotiable',evidence:'Precio a consultar con el oferente.'},'Precio a consultar con el oferente.'),{mode:'negotiable'});
   const titleGuide=load('app/lib/providerTitleGuidance').providerTitleGuidance('es',new Date('2026-12-11T01:00:00Z'));
   assert.ok(titleGuide.includes('2026-12-10')&&titleGuide.includes('never exceed 100')&&titleGuide.includes('tuteo'));
-  const {explicitlyAcceptsAllPassports}=load('app/lib/providerScrapeEligibility');
+  const {explicitlyAcceptsAllPassports,mayRestrictPassports}=load('app/lib/providerScrapeEligibility');
   assert.equal(explicitlyAcceptsAllPassports('Recibimos a personas de todas las nacionalidades para este programa.'),true);
   assert.equal(explicitlyAcceptsAllPassports('Aceptamos visitantes extranjeros en Argentina.'),false);
   assert.equal(explicitlyAcceptsAllPassports('No aceptamos todas las nacionalidades, solo residentes.'),false);
   assert.equal(explicitlyAcceptsAllPassports('All nationalities are welcome except residents of certain countries.'),false);
   assert.equal(explicitlyAcceptsAllPassports('All passports welcome.'),true);
+  assert.equal(mayRestrictPassports('Curso de español en Buenos Aires.'),false);
+  assert.equal(mayRestrictPassports('Solo aceptamos pasaportes de Argentina.'),true);
+  assert.equal(mayRestrictPassports('Aceptamos todas las nacionalidades excepto ciudadanos de Chile.'),true);
   // Scraped provider names must actually occur in their cited source, even if
   // the model returns a different name with an otherwise valid quotation.
   const scrapeSource=fs.readFileSync(path.join(root,'app/api/oferente-scrape/route.ts'),'utf8');

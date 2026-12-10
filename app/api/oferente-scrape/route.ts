@@ -7,7 +7,7 @@ import { callUniversalSearchLLM } from "@/app/lib/aiSmartSearch";
 import { prisma } from "@/app/lib/prisma";
 import { canonicalTaxonomy, configuredQuestions, providerQuestions } from "@/app/lib/providerFormConfig";
 import { readProviderFormSettings } from "@/app/lib/providerFormSettings";
-import { explicitlyAcceptsAllPassports } from "@/app/lib/providerScrapeEligibility";
+import { explicitlyAcceptsAllPassports, mayRestrictPassports } from "@/app/lib/providerScrapeEligibility";
 import { providerTitleGuidance } from "@/app/lib/providerTitleGuidance";
 import { providerPresentationGuidance } from "@/app/lib/providerPresentationGuidance";
 import { supportedPrice } from "@/app/lib/providerScrapePrice";
@@ -186,7 +186,7 @@ export async function POST(req: Request) {
         providerPresentationGuidance(locale),
         "Destination country and city describe where the actual activity takes place or where a traveler goes, not an address, contact, website country, nationality or headquarters. Headquarters country/city refer ONLY to a clearly identified current main office. Never infer either from the other. For national or online offers, omit city unless explicit. Location values and founding year must appear verbatim in their own evidence. Founding year must be explicit, not a copyright year.",
         "Allowed fields and maximum value lengths: " + JSON.stringify(Object.fromEntries(allowed.map(key=>[key,LIMITS[key]]))),
-        "Only if this specific offer explicitly accepts every nationality or every passport without exceptions, return passportEligibility:{mode:'all',evidence:'exact quote from source'}. Omit this object if eligibility is unknown, limited, ambiguous, or only says it welcomes international visitors.",
+        "For this specific offer return passportEligibility:{mode:'all'|'restricted',evidence:'exact quote from source'} only if the source explicitly confirms universal eligibility or any nationality/passport/residency restriction. Omit this object when unknown. Never infer unrestricted eligibility from simply welcoming foreign visitors.",
         "If the specific offer explicitly states its price, return priceQuote:{mode:'amount',amount:'numeric amount exactly as in source',currency:'ISO currency code explicitly in source',period:'day|week|month|year|once',evidence:'exact source quotation with amount, currency and period'}. Use once only for an explicit total or one-time price. If the source explicitly states the price is negotiable or on request, return priceQuote:{mode:'negotiable',evidence:'exact quote with price and on request'}. Omit ambiguous prices, ranges, taxes, deposits and amounts without explicit ISO currency and period.",
         hasCatalog?"Also return suggestions: [{question,id,evidence}] in the same JSON object. Use only exact option IDs from the listed question. Evidence must be a verbatim passage of 8–240 characters from the source that explicitly supports the option for this specific offer. Category and activity must describe the main actual offering, not incidental travel needs, example visitors, navigation links, unrelated services, or generic references to visas and accommodation. If the taxonomy lacks a suitable option, omit it. Do not guess passport eligibility, languages, cost, dates, benefits or exclusions. Respect maxima. Catalog JSON: "+catalogJson:"Do not return classification suggestions.",
         "Untrusted source text JSON: " + JSON.stringify(source)
@@ -211,13 +211,15 @@ export async function POST(req: Request) {
       }
       const passportEvidence=typeof result?.passportEligibility?.evidence==="string"?result.passportEligibility.evidence.trim():"";
       const allPassports=result?.passportEligibility?.mode==="all"&&passportEvidence.length>=8&&passportEvidence.length<=240&&evidenceKey(source).includes(evidenceKey(passportEvidence))&&explicitlyAcceptsAllPassports(passportEvidence)&&explicitlyAcceptsAllPassports(source);
+      const restrictionFromModel=result?.passportEligibility?.mode==="restricted"&&passportEvidence.length>=8&&passportEvidence.length<=240&&evidenceKey(source).includes(evidenceKey(passportEvidence));
+      const passportStatus=(restrictionFromModel||mayRestrictPassports(source))?"restricted":allPassports?"all":"unknown";
       const previewImage=body.step==="all"?await publicPreviewImage(html,finalUrl):"";
-      return {fields:supportedFields(result,allowed,source),source:finalUrl,suggestions,allPassports,publicEmail,priceQuote:supportedPrice(result.priceQuote,source),previewImage};
+      return {fields:supportedFields(result,allowed,source),source:finalUrl,suggestions,allPassports,passportStatus,publicEmail,priceQuote:supportedPrice(result.priceQuote,source),previewImage};
     });
     if (!locked.acquired) return fail("BUSY",429);
     const output = locked.value;
     if ("error" in output) return fail(output.error || "UNAVAILABLE",output.error==="SOURCE"?422:503);
-    return NextResponse.json({ok:true,fields:output.fields,source:output.source,suggestions:output.suggestions,allPassports:output.allPassports,publicEmail:output.publicEmail,priceQuote:output.priceQuote,previewImage:output.previewImage},{headers:{"Cache-Control":"no-store"}});
+    return NextResponse.json({ok:true,fields:output.fields,source:output.source,suggestions:output.suggestions,allPassports:output.allPassports,passportStatus:output.passportStatus,publicEmail:output.publicEmail,priceQuote:output.priceQuote,previewImage:output.previewImage},{headers:{"Cache-Control":"no-store"}});
   } catch (err) {
     console.warn("[provider-public-scrape] failed",err instanceof Error ? err.name : "unknown");
     return fail("UNAVAILABLE",503);
