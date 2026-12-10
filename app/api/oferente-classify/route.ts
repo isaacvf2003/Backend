@@ -26,7 +26,7 @@ export async function POST(req:Request){
     if(!process.env.GEMINI_API_KEY?.trim())return fail("AI_NOT_CONFIGURED",503);
     if(!(await verifySubmissionChallengeDetailed(body.turnstileToken)).ok)return fail("CHALLENGE",403);
     const [categories,blocks,settings]=await Promise.all([prisma.category.findMany(),prisma.filterGroup.findMany(),readProviderFormSettings()]);
-    const allowedKeys=new Set(providerQuestions.filter(q=>q.phase==="review"&&q.id!=="field-excluded").map(q=>q.id));
+    const allowedKeys=new Set(providerQuestions.filter(q=>q.phase==="review").map(q=>q.id));
     for(const q of settings.settings.questions)if(!q.blockId.startsWith("field-"))allowedKeys.add(q.blockId);
     const questions=configuredQuestions(categories,blocks,settings.settings,locale).filter(q=>allowedKeys.has(q.key)&&q.options.length>0);
     const catalog=questions.map(q=>({question:q.key,title:q.label,max:q.maxSelections,options:q.options.slice(0,200).map(o=>({id:o.id,label:o.label}))}));
