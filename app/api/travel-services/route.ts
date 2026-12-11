@@ -932,6 +932,7 @@ export async function POST(request: Request) {
     const categorySqlValue = schema.categoryIsJson ? "CAST($3 AS jsonb)" : "$3";
     const typeProfileSqlValue = schema.typeProfileIsJson ? "CAST($4 AS jsonb)" : "$4";
 
+    const conditionalStartDates = new Set<string>();
     const conditionalAnswers:Record<string,string>=Object.create(null);
     const conditionalDetails:{question:string;category:string;label:string;value:string}[]=[];
     if(body.conditionalAnswers&&typeof body.conditionalAnswers==="object"&&!Array.isArray(body.conditionalAnswers)&&Object.keys(body.conditionalAnswers).length){
@@ -947,11 +948,12 @@ export async function POST(request: Request) {
         if(!option||!spec||!arrayOfText(selection,30).includes(option.value))continue;
         const value=text(raw,160).replace(/[<>]/g,"");
         if(!value||spec.kind==="date"&&(!/^\d{4}-\d{2}-\d{2}$/.test(value)||!Number.isFinite(Date.parse(value)))||spec.kind==="number"&&!/^-?\d+(?:\.\d+)?$/.test(value))continue;
+        if(question==="field-start"&&spec.kind==="date")conditionalStartDates.add(value);
         conditionalAnswers[key]=value;
         conditionalDetails.push({question,category:option.label,label:spec.placeholders[locale]||spec.placeholders.es||option.label,value});
       }
     }
-    const startDate=typeof body.startDate==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(body.startDate)&&Number.isFinite(Date.parse(body.startDate))?body.startDate:"";
+    const startDate=typeof body.startDate==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(body.startDate)&&Number.isFinite(Date.parse(body.startDate))?body.startDate:(conditionalStartDates.size===1?[...conditionalStartDates][0]:"");
     const extraData = {
       publicationTitle: body.publicationTitle ?? "",
       ...(sourceMode?{sourceMode}:{}),
