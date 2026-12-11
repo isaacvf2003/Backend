@@ -61,6 +61,25 @@ function load(file) {
   const encoded=key.toString(16).padStart(2,'0')+[...protectedAddress].map(c=>(c.charCodeAt(0)^key).toString(16).padStart(2,'0')).join('');
   assert.equal(singlePublicEmail(`<a href="/cdn-cgi/l/email-protection#${encoded}" data-cfemail="${encoded}">Correo</a>`),protectedAddress);
   assert.equal(singlePublicEmail(`<a data-cfemail="${encoded}f">Correo</a>`),'');
+  assert.equal(singlePublicEmail(`<span data-cfemail="${encoded}">Correo</span><a href="mailto:reservas@hotel.example">Reservas</a>`,'www.hotel.example'),protectedAddress);
+  assert.equal(singlePublicEmail('<p>contacto@other.example info@hotel.example</p>','hotel.example'),'info@hotel.example');
+  const suggestionSource=scrapeSource.slice(scrapeSource.indexOf('      const suggestions:'),scrapeSource.indexOf('      const answered='));
+  const suggestionJs=ts.transpileModule(suggestionSource,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+  const hotelEvidence='El hotel dispone de habitaciones. El desayuno buffet está incluido en la tarifa estándar. El aeropuerto está a 15 minutos.';
+  const hotelQuestions=[
+    {key:'field-activity',options:[{id:'hotel',value:'Hostelería, alojamiento y turismo'}],maxSelections:2},
+    {key:'field-included',options:[{id:'food',value:'Alimentación y supermercado'}],maxSelections:2},
+    {key:'field-excluded',options:[{id:'transport',value:'Transporte y movilidad'}],maxSelections:2},
+    {key:'field-type',options:[{id:'independent',value:'Profesional independiente'}],maxSelections:1},
+  ];
+  const selectSuggestions=new Function('source','questions','result','evidenceKey',suggestionJs+'; return suggestions;');
+  const modelSuggestions={suggestions:[
+    {question:'field-type',id:'independent',evidence:'El hotel dispone de habitaciones.'},
+    {question:'field-excluded',id:'transport',evidence:'El aeropuerto está a 15 minutos.'},
+  ]};
+  const hotelSelections=(source)=>selectSuggestions(source,hotelQuestions,modelSuggestions,s=>s.toLowerCase());
+  assert.deepEqual(hotelSelections(hotelEvidence).map(row=>row.id),['hotel','food']);
+  assert.deepEqual(hotelSelections(hotelEvidence.replace('está incluido','no está incluido')).map(row=>row.id),['hotel']);
   const imageSource=scrapeSource.slice(scrapeSource.indexOf('async function publicPreviewImage('),scrapeSource.indexOf('\nfunction supportedFields('));
   const imageJs=ts.transpileModule(imageSource,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
   let imageFetches=0;
