@@ -80,6 +80,14 @@ function load(file) {
   const hotelSelections=(source)=>selectSuggestions(source,hotelQuestions,modelSuggestions,s=>s.toLowerCase());
   assert.deepEqual(hotelSelections(hotelEvidence).map(row=>row.id),['hotel','food']);
   assert.deepEqual(hotelSelections(hotelEvidence.replace('está incluido','no está incluido')).map(row=>row.id),['hotel']);
+  const {destinationFromDirections,fillWebsiteDestination}=load('app/lib/providerWebsiteDestination');
+  const mapLink='https://www.google.com/maps/dir/?api=1&amp;destination=Hotel+Mendoza%2C+Av.+Espa%C3%B1a+1210%2C+Mendoza%2C+Argentina';
+  const mapAnchor=`<a href="${mapLink}"><span>Cómo llegar</span></a>`;
+  const hotelDestination=destinationFromDirections(mapAnchor,'Av. España 1210, Ciudad de Mendoza');
+  assert.deepEqual(fillWebsiteDestination([],hotelDestination).map(field=>field.value),['Argentina','Mendoza']);
+  assert.equal(destinationFromDirections(mapAnchor,'Av. España 1211, Ciudad de Mendoza'),undefined);
+  const explicitDestinationCountry=[{key:'destinationCountry',value:'Chile',evidence:'Santiago, Chile'}];
+  assert.equal(fillWebsiteDestination(explicitDestinationCountry,hotelDestination),explicitDestinationCountry);
   const extras=load('app/lib/providerWebsiteExtras');
   const sharp=require('sharp');
   const site='https://hotel.example.com/';

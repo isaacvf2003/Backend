@@ -1,3 +1,4 @@
+import { destinationFromDirections, fillWebsiteDestination } from "@/app/lib/providerWebsiteDestination";
 import { providerMediaPages, providerWebsiteContacts, providerWebsiteImages } from "@/app/lib/providerWebsiteExtras";
 import { NextResponse } from "next/server";
 import { ensureSameOriginOrInternal, rateLimitShared, rateLimitSharedGlobal, safeFetchExternalUrl, withConcurrencyLimit, rejectLargeRequest } from "@/app/api/_lib/security";
@@ -306,7 +307,11 @@ export async function POST(req: Request) {
       const passportStatus=(restrictionFromModel||mayRestrictPassports(source))?"restricted":allPassports?"all":"unknown";
       const websiteExtras=await mediaPromise;
       const previewImage=websiteExtras?.images[0]??"";
-      return {fields:supportedFields(result,allowed,source),source:finalUrl,suggestions,allPassports,passportStatus,publicEmail,mapCandidate:uniqueMapsLink(sourcePages),priceQuote:supportedPrice(result.priceQuote,source),previewImage,websiteExtras};
+      const modelFields=supportedFields(result,allowed,source);
+      const destination=allowed.includes("destinationCountry")?destinationFromDirections(html,pageText(html)):undefined;
+      const fields=fillWebsiteDestination(modelFields,destination);
+      const mapCandidate=fields.length>modelFields.length?destination?.mapUrl:uniqueMapsLink(sourcePages);
+      return {fields,source:finalUrl,suggestions,allPassports,passportStatus,publicEmail,mapCandidate,priceQuote:supportedPrice(result.priceQuote,source),previewImage,websiteExtras};
     });
     if (!locked.acquired) return fail("BUSY",429);
     const output = locked.value;
