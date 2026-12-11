@@ -1,10 +1,13 @@
 import { prisma } from "@/app/lib/prisma";
 import { randomUUID } from "crypto";
 
+export type FeaturedPricingOption = "featured_120d" | "featured_alternate";
+export type FeaturedPricePlanType = FeaturedPricingOption | "featured_monthly";
+
 export type FeaturedPlanPriceRule = {
   id: string;
   country: string | null;
-  planType: "featured_120d" | "featured_monthly";
+  planType: FeaturedPricePlanType;
   currency: "ARS" | "USD";
   amount: number;
   checkoutUrl: string | null;
@@ -43,7 +46,7 @@ function mapRule(row: any): FeaturedPlanPriceRule {
   return {
     id: String(row.id),
     country: row.country ? String(row.country) : null,
-    planType: String(row.plan_type ?? "featured_120d").trim().toLowerCase() === "featured_monthly" ? "featured_monthly" : "featured_120d",
+    planType: normalizePricePlanType(row.plan_type),
     currency: String(row.currency).toUpperCase() as "ARS" | "USD",
     amount: Number(row.amount ?? 0),
     checkoutUrl: row.checkout_url ? String(row.checkout_url) : null,
@@ -136,12 +139,23 @@ export async function getFeaturedPlanPriceById(id: string) {
 
 export function normalizePricePlanType(value: string) {
   const normalized = String(value ?? "").trim().toLowerCase();
-  return normalized === "featured_monthly" ? "featured_monthly" : "featured_120d";
+  return normalized === "featured_monthly" ? "featured_monthly" : normalizeFeaturedPricingOption(normalized);
+}
+
+export function normalizeFeaturedPricingOption(value: unknown): FeaturedPricingOption {
+  return value === "featured_alternate" ? "featured_alternate" : "featured_120d";
+}
+
+export function matchesFeaturedQuote(expected: unknown, amount: number, currency: string, durationDays: number) {
+  if (!expected || typeof expected !== "object") return false;
+  const quote = expected as Record<string, unknown>;
+  return typeof quote.amount === "number" && Math.round(quote.amount * 100) === Math.round(amount * 100)
+    && quote.currency === currency && quote.durationDays === durationDays;
 }
 
 export async function createFeaturedPlanPriceRule(input: {
   country?: string | null;
-  planType?: "featured_120d" | "featured_monthly";
+  planType?: FeaturedPricePlanType;
   currency?: "ARS" | "USD";
   amount: number;
   checkoutUrl?: string | null;
@@ -188,7 +202,7 @@ export async function createFeaturedPlanPriceRule(input: {
 export async function updateFeaturedPlanPriceRule(input: {
   id: string;
   country?: string | null;
-  planType?: "featured_120d" | "featured_monthly";
+  planType?: FeaturedPricePlanType;
   currency?: "ARS" | "USD";
   amount?: number;
   checkoutUrl?: string | null;

@@ -3,7 +3,7 @@ import { configuredQuestions } from "@/app/lib/providerFormConfig";
 import { providerLinksAreSafe, normalizeProviderLink } from "@/app/lib/providerLinks";
 import { ensureMailDelivery, queueReceipt, deliverReceipt } from "@/app/api/_lib/mailDelivery";
 import { isVerifiedPartner, setCheckoutAccess, verifiedPortalEmail, verifySubmissionChallengeDetailed } from "@/app/api/_lib/checkoutAccess";
-import { resolveFeaturedPlanPriceByCountry } from "@/app/api/_lib/featuredPlanPricing";
+import { resolveFeaturedPlanPriceByCountry, normalizeFeaturedPricingOption, matchesFeaturedQuote } from "@/app/api/_lib/featuredPlanPricing";
 import { bindPromoReservation, ensurePromoRedemptionsTable, reservePromoRedemption, type PromoCodeRecord } from "@/app/api/_lib/promoCodes";
 import { ensureTravelServicePaymentsTable } from "@/app/api/_lib/travelServiceBilling";
 import { rateLimitShared, rateLimitSharedGlobal, isValidEmail as validSubmissionEmail } from "@/app/api/_lib/security";
@@ -844,7 +844,8 @@ export async function POST(request: Request) {
     }
     if (/monthly/i.test(requestKind)) return NextResponse.json({ ok: false, error: "Los planes mensuales no están disponibles." }, { status: 400 });
     const billingCountry = String(body.country ?? body.destinationCountry ?? "").trim();
-    const rule = publicationPlan === "featured" ? await resolveFeaturedPlanPriceByCountry(billingCountry, "featured_120d") : null;
+    const pricingOption = normalizeFeaturedPricingOption(body.pricingOption);
+    const rule = publicationPlan === "featured" ? await resolveFeaturedPlanPriceByCountry(billingCountry, pricingOption) : null;
     if (rule && (rule.id === "fallback" || !Number.isFinite(rule.amount) || rule.amount <= 0)) return NextResponse.json({ ok: false, error: "El destacado no tiene un precio activo para este país." }, { status: 409 });
     const planAmount = rule?.amount ?? 0;
     const planCurrency = rule?.currency ?? "USD";
@@ -917,6 +918,18 @@ export async function POST(request: Request) {
       };
     }
 
+    if (rule && (!Number.isSafeInteger(effectivePlanDurationDays) || effectivePlanDurationDays < 1 || effectivePlanDurationDays > 36500)) {
+      return NextResponse.json({ ok: false, error: "La duración del destacado no es válida." }, { status: 409 });
+    }
+    const featuredQuote = rule ? {
+      amount: promoMeta ? Number(promoMeta.finalAmount) : planAmount,
+      currency: planCurrency,
+      durationDays: effectivePlanDurationDays,
+    } : null;
+    if (featuredQuote && body.featuredQuote !== undefined &&
+      !matchesFeaturedQuote(body.featuredQuote, featuredQuote.amount, featuredQuote.currency, featuredQuote.durationDays)) {
+      return NextResponse.json({ ok: false, errorCode: "featured_quote_changed", error: "El precio o la duración cambiaron. Volvé a elegir una opción." }, { status: 409 });
+    }
     const isPaidPlanNeedingCheckout =
       (publicationPlan === "featured" || publicationPlan === "monthly") &&
       !isFreePromo;
@@ -1009,6 +1022,7 @@ export async function POST(request: Request) {
       category: body.category ?? [],
       typeProfile: body.typeProfile ?? [],
       publicationPlan,
+      ...(featuredQuote ? {pricingOption,featuredQuote} : {}),
       planDurationDays: effectivePlanDurationDays,
       paymentStatus: isFreePromo ? "paid" : (isPaidPlanNeedingCheckout ? "pending" : (publicationPlan === "basic_free" ? "not_applicable" : "pending")),
       paymentType: publicationPlan === "monthly" ? "monthly" : (publicationPlan === "featured" ? "one_time" : ""),

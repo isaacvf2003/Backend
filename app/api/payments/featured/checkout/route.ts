@@ -1,6 +1,6 @@
 import { ensureMailDelivery, queueReceipt, deliverReceipt } from "@/app/api/_lib/mailDelivery";
 import { NextResponse } from "next/server";
-import { resolveFeaturedPlanPriceByCountry } from "@/app/api/_lib/featuredPlanPricing";
+import { resolveFeaturedPlanPriceByCountry, normalizeFeaturedPricingOption, matchesFeaturedQuote } from "@/app/api/_lib/featuredPlanPricing";
 import { createDlocalGoFeaturedCheckout, DlocalGoApiError } from "@/app/api/_lib/dlocalgo";
 import { createPendingTravelServicePayment, createCompletedTravelServicePayment, updateTravelServicePaymentByReference, ensureTravelServicePaymentsTable } from "../../../_lib/travelServiceBilling";
 import { checkPromoCodeValidity, bindPromoReservation, ensurePromoRedemptionsTable, normalizePromoCode, releasePromoReservation, reservePromoRedemption, type PromoCodeRecord } from "@/app/api/_lib/promoCodes";
@@ -107,7 +107,7 @@ export async function POST(req: Request) {
     if (existing.length) return NextResponse.json({ ok: false, error: "El pago ya está en preparación o necesita revisión. No se ha generado un nuevo cobro." }, { status: 409 });
     if (!["pendiente_pago", "pago_cancelado", "pago_fallido"].includes(String(service.whatStop || service.status || "").trim().toLowerCase())) return NextResponse.json({ ok: false, error: "La solicitud no está pendiente de pago." }, { status: 409 });
 
-    const rule = await resolveFeaturedPlanPriceByCountry(country, "featured_120d");
+    const rule = await resolveFeaturedPlanPriceByCountry(country, normalizeFeaturedPricingOption(extra.pricingOption));
     if (rule.id === "fallback" || !Number.isFinite(rule.amount) || rule.amount <= 0) return NextResponse.json({ ok: false, error: "El destacado no tiene un precio activo." }, { status: 409 });
     const promoCode = normalizePromoCode(String(body.promoCode ?? extra.promoCode ?? ""));
     let promo: PromoCodeRecord | null = null;
@@ -121,10 +121,13 @@ export async function POST(req: Request) {
     }
     const baseAmount = promo?.customPrice ?? rule.amount;
     const discount = promo?.discountPercent ?? 0;
-    const finalAmount = Math.round(baseAmount * (100 - discount)) / 100;
+    const finalAmount = Number((baseAmount * (1 - discount / 100)).toFixed(2));
     const durationDays = promo?.durationDays ?? rule.durationDays;
     const currency = rule.currency;
-    if (!Number.isFinite(finalAmount) || finalAmount < 0 || !Number.isSafeInteger(durationDays) || durationDays <= 0 || (!promo && finalAmount === 0)) return NextResponse.json({ ok: false, error: "Configuración del destacado inválida." }, { status: 409 });
+    if (!Number.isFinite(finalAmount) || finalAmount < 0 || !Number.isSafeInteger(durationDays) || durationDays <= 0 || durationDays > 36500 || (!promo && finalAmount === 0)) return NextResponse.json({ ok: false, error: "Configuración del destacado inválida." }, { status: 409 });
+    if (extra.featuredQuote && !matchesFeaturedQuote(extra.featuredQuote, finalAmount, currency, durationDays)) {
+      return NextResponse.json({ ok: false, errorCode: "featured_quote_changed", error: "El precio o la duración cambiaron. Volvé a elegir una opción y revisá el importe actualizado." }, { status: 409 });
+    }
     const paymentInput = { serviceId, payerEmail: email, amount: finalAmount, currency, promoCode, paymentType: "one_time" as const, planType: "featured_120d" as const, requestKind: String(extra.requestKind ?? ""), previousPlan: String(extra.previousPlan ?? ""), requestedPlan: "featured_120d", sourceServiceId };
     await ensureMailDelivery();
     const pending = await prisma.$transaction(async tx => {

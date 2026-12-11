@@ -32,8 +32,7 @@ function normalizeCountryInput(value: string) {
 
 function normalizeDurationDays(value: unknown) {
   const parsed = Number(value ?? 120);
-  if (!Number.isFinite(parsed) || parsed < 1) return 120;
-  return Math.round(parsed);
+  return Number.isSafeInteger(parsed) && parsed > 0 && parsed <= 36500 ? parsed : null;
 }
 
 export async function GET() {
@@ -64,7 +63,8 @@ export async function POST(req: Request) {
     const isDefault = body?.isDefault === true || !country;
     const isActive = body?.isActive !== false;
 
-    if (!Number.isFinite(amount) || amount <= 0) {
+    if (durationDays === null) return NextResponse.json({ ok: false, error: "La duración debe ser un número entero entre 1 y 36500 días." }, { status: 400 });
+    if (!Number.isFinite(amount) || Math.round(amount * 100) <= 0) {
       return NextResponse.json({ ok: false, error: "El precio debe ser mayor a 0." }, { status: 400 });
     }
 
@@ -122,7 +122,8 @@ export async function PUT(req: Request) {
     const isDefault = body?.isDefault === true || !country;
     const isActive = body?.isActive !== false;
 
-    if (!Number.isFinite(amount) || amount <= 0) {
+    if (durationDays === null) return NextResponse.json({ ok: false, error: "La duración debe ser un número entero entre 1 y 36500 días." }, { status: 400 });
+    if (!Number.isFinite(amount) || Math.round(amount * 100) <= 0) {
       return NextResponse.json({ ok: false, error: "El precio debe ser mayor a 0." }, { status: 400 });
     }
 

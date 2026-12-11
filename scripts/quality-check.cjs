@@ -555,6 +555,26 @@ function load(file) {
   assert.equal(await runMigrations({run:()=>{migrationAttempts++;return {status:1,stderr:'Error: P1001'};},wait:async()=>{},log:()=>{}}),1);
   assert.equal(migrationAttempts,3);
   console.log('PASS: Neon migrations use a direct connection with bounded retries without disabling locks');
+  const pricingApi = load('app/api/_lib/featuredPlanPricing');
+  const pricingSource = fs.readFileSync(path.join(root,'app/api/_lib/featuredPlanPricing.ts'),'utf8');
+  const resolverBody=pricingSource.slice(pricingSource.indexOf('export async function resolveFeaturedPlanPriceByCountry')).replace(/^export /,'');
+  const resolverJs=ts.transpileModule(resolverBody,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
+  const priceRules=[
+    {id:'base',country:null,planType:'featured_120d',amount:19,durationDays:120,currency:'USD',isDefault:true,isActive:true},
+    {id:'second',country:null,planType:'featured_alternate',amount:9,durationDays:30,currency:'USD',isDefault:true,isActive:true},
+    {id:'ar-second',country:'Argentina',planType:'featured_alternate',amount:2500,durationDays:45,currency:'ARS',isDefault:false,isActive:true},
+  ];
+  const resolvePrice=new Function('listFeaturedPlanPrices','normalizePricePlanType','normalizeCountry','isGenericCountry',resolverJs+'; return resolveFeaturedPlanPriceByCountry;')(
+    async()=>priceRules,pricingApi.normalizePricePlanType,pricingApi.normalizeCountry,value=>!value);
+  assert.equal((await resolvePrice('Argentina')).id,'base');
+  const arAlternate=await resolvePrice('Argentina','featured_alternate');
+  assert.equal(arAlternate.id,'ar-second');
+  assert.equal((await resolvePrice('Chile','featured_alternate')).id,'second');
+  priceRules.splice(1);
+  assert.equal((await resolvePrice('Argentina','featured_alternate')).id,'fallback');
+  assert.equal(pricingApi.matchesFeaturedQuote({amount:2500,currency:'ARS',durationDays:45},arAlternate.amount,arAlternate.currency,arAlternate.durationDays),true);
+  assert.equal(pricingApi.matchesFeaturedQuote({amount:2500,currency:'ARS',durationDays:30},arAlternate.amount,arAlternate.currency,arAlternate.durationDays),false);
+  assert.equal(pricingApi.matchesFeaturedQuote({amount:19,currency:'USD',durationDays:120},arAlternate.amount,arAlternate.currency,arAlternate.durationDays),false);
   const promo = load('app/api/_lib/promoCodes');
   const valid = { id: 'test-promo', code: 'TEST', discountPercent: 100, customPrice: null, durationDays: 180, isActive: true, scope: 'all', expiresAt: null, maxUses: 1, usedCount: 0 };
   assert.equal(promo.promoCodeStatus(valid).valid, true);

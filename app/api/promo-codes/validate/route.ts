@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { checkPromoCodeValidity, normalizePromoCode } from "@/app/api/_lib/promoCodes";
 import { rateLimitShared, rateLimitSharedGlobal, rejectLargeRequest } from "@/app/api/_lib/security";
-import { resolveFeaturedPlanPriceByCountry } from "@/app/api/_lib/featuredPlanPricing";
+import { resolveFeaturedPlanPriceByCountry, normalizeFeaturedPricingOption } from "@/app/api/_lib/featuredPlanPricing";
 import { isVerifiedPartner, verifiedPortalEmail } from "@/app/api/_lib/checkoutAccess";
 
 export const dynamic = "force-dynamic";
@@ -19,7 +19,7 @@ export async function POST(req: Request) {
     const code = normalizePromoCode(String(body?.code ?? ""));
     const email = await verifiedPortalEmail();
     const isPartner = email ? await isVerifiedPartner(email) : false;
-    const rule = await resolveFeaturedPlanPriceByCountry(String(body?.country ?? "").trim(), "featured_120d");
+    const rule = await resolveFeaturedPlanPriceByCountry(String(body?.country ?? "").trim(), normalizeFeaturedPricingOption(body?.pricingOption));
     if (rule.id === "fallback" || !Number.isFinite(rule.amount) || rule.amount <= 0) return NextResponse.json({ ok: false, error: "No hay precio activo para el destacado." }, { status: 409 });
     const planAmount = rule.amount;
 
