@@ -823,6 +823,7 @@ export async function POST(request: Request) {
     const sourceServiceId = String(body.sourceServiceId ?? "").trim();
     const sourcePublicationId = String(body.sourcePublicationId ?? "").trim();
     const requestKind = String(body.requestKind ?? "new_publication").trim() || "new_publication";
+    const isNewFreePublication = publicationPlan === "basic_free" && requestKind === "new_publication";
     const sourceMode = body.sourceMode === "manual" ? "manual" : body.sourceMode === "web" ? "web" : "";
     if (requestKind==="new_publication"&&sourceMode) {
       if(sourceMode==="manual"&&(!text(body.name,120)||!text(body.contanos,500)||!text(body.website,700)||!Array.isArray(body.images)||!body.images.some((image:unknown)=>typeof image==="string"&&image.trim())))return NextResponse.json({ok:false,errorCode:"manual_offer_incomplete",error:"La oferta sin web necesita nombre, descripción, contacto público y una foto."},{status:400});
@@ -984,18 +985,18 @@ export async function POST(request: Request) {
       languages: body.languages ?? [],
       receivingCountriesMode: body.receivingCountriesMode ?? "all",
       receivingCountries: body.receivingCountries ?? [],
-      venues: body.venues ?? [],
-      images: body.images ?? [],
-      imageAssets: body.imageAssets ?? [],
+      venues: isNewFreePublication ? arrayOfObjects(body.venues, 1) : (body.venues ?? []),
+      images: isNewFreePublication ? (Array.isArray(body.images) ? body.images.slice(0,1) : []) : (body.images ?? []),
+      imageAssets: isNewFreePublication ? arrayOfObjects(body.imageAssets, 1) : (body.imageAssets ?? []),
       providerLogo: publicationPlan==="basic_free"&&requestKind==="new_publication"?"":body.providerLogo ?? "",
       providerLogoAsset: publicationPlan==="basic_free"&&requestKind==="new_publication"?null:body.providerLogoAsset ?? null,
       included: body.included ?? "",
       notIncluded: body.notIncluded ?? "",
-      professionalLink: body.professionalLink ?? "",
-      whatsappLink: body.whatsappLink ?? "",
-      travelerContactLink: body.travelerContactLink ?? "",
-      socialLinks: body.socialLinks ?? [],
-      socialLinksDetailed: body.socialLinksDetailed ?? [],
+      professionalLink: isNewFreePublication ? "" : (body.professionalLink ?? ""),
+      whatsappLink: isNewFreePublication ? "" : (body.whatsappLink ?? ""),
+      travelerContactLink: isNewFreePublication ? "" : (body.travelerContactLink ?? ""),
+      socialLinks: isNewFreePublication ? [] : (body.socialLinks ?? []),
+      socialLinksDetailed: isNewFreePublication ? [] : (body.socialLinksDetailed ?? []),
       price: body.price ?? "",
       currency: body.currency ?? "",
       priceByCurrency: body.priceByCurrency ?? [],

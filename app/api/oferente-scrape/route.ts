@@ -1,3 +1,4 @@
+import { providerMediaPages, providerWebsiteContacts, providerWebsiteImages } from "@/app/lib/providerWebsiteExtras";
 import { NextResponse } from "next/server";
 import { ensureSameOriginOrInternal, rateLimitShared, rateLimitSharedGlobal, safeFetchExternalUrl, withConcurrencyLimit, rejectLargeRequest } from "@/app/api/_lib/security";
 import { verifySubmissionChallengeDetailed } from "@/app/api/_lib/checkoutAccess";
@@ -99,26 +100,6 @@ function publicSource(raw: unknown): string | null {
   } catch { return null; }
 }
 
-async function publicPreviewImage(html:string,base:string):Promise<string> {
-  try {
-    const tags=html.match(/<meta\b[^>]{1,2000}>/gi)??[];
-    const tag=tags.find(value=>/\b(?:property|name)\s*=\s*["'](?:og:image|twitter:image)["']/i.test(value));
-    const raw=tag?.match(/\bcontent\s*=\s*["']([^"']+)["']/i)?.[1];
-    if(!raw)return "";
-    const url=publicSource(new URL(decodeHtmlEntities(raw),base).href);
-    if(!url)return "";
-    const response=await safeFetchExternalUrl(url,{headers:{Accept:"image/png,image/jpeg,image/webp","User-Agent":"TravelGrin provider website import"}},4000,2);
-    if(!response.ok||!publicSource(response.url||url))return "";
-    const data=Buffer.from(await response.arrayBuffer());
-    if(data.length<12||data.length>512*1024)return "";
-    const png=data.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
-    const jpeg=data[0]===0xff&&data[1]===0xd8&&data[2]===0xff;
-    const webp=data.subarray(0,4).toString("ascii")==="RIFF"&&data.subarray(8,12).toString("ascii")==="WEBP";
-    const type=png?"png":jpeg?"jpeg":webp?"webp":"";
-    return type?`data:image/${type};base64,${data.toString("base64")}`:"";
-  } catch { return ""; }
-}
-
 function supportedFields(value: any, allowed: Field[], source: string) {
   if (!Array.isArray(value?.fields)) return [];
   const seen = new Set<Field>();
@@ -178,6 +159,7 @@ export async function POST(req: Request) {
       let publicEmail = "";
       let html = "";
       const sourcePages:string[]=[];
+      const officialPages: { html: string; url: string }[] = [];
       try {
         const res = await safeFetchExternalUrl(url,{headers:{"Accept":"text/html,application/xhtml+xml","User-Agent":"TravelGrin provider website import"}},7000,3);
         if (!res.ok || !/^(?:text\/html|application\/xhtml\+xml)\b/i.test(res.headers.get("content-type") || "")) return {error:"SOURCE" as const};
@@ -186,6 +168,7 @@ export async function POST(req: Request) {
         finalUrl = safeFinal;
         html=await decodeResponseHtml(res);
         sourcePages.push(html);
+        officialPages.push({html,url:finalUrl});
         source = (pageText(html)+" "+structuredText(html)).slice(0,32000);
         publicEmail = singlePublicEmail(html,new URL(finalUrl).hostname);
         for(const link of relatedLinks(html,finalUrl)){
@@ -194,6 +177,7 @@ export async function POST(req: Request) {
             if(!related.ok||new URL(related.url||link).origin!==new URL(finalUrl).origin||!/^(?:text\/html|application\/xhtml\+xml)\b/i.test(related.headers.get("content-type")||""))continue;
             const relatedHtml=await decodeResponseHtml(related);
             sourcePages.push(relatedHtml);
+            officialPages.push({html:relatedHtml,url:related.url||link});
             source+=" RELATED OFFICIAL PAGE: "+(pageText(relatedHtml)+" "+structuredText(relatedHtml)).slice(0,10000);
             const email=singlePublicEmail(relatedHtml,new URL(finalUrl).hostname);
             const isContactPage=/(?:^|\/)(?:contacto|contact)(?:\/|$)/i.test(new URL(link).pathname);
@@ -202,6 +186,21 @@ export async function POST(req: Request) {
         }
       } catch { return {error:"SOURCE" as const}; }
       if (source.length < 80) return {error:"SOURCE" as const};
+
+      const mediaPromise = body.step==="all" ? (async () => {
+        const galleries = (await Promise.all(providerMediaPages(html, finalUrl, publicSource).map(async url => {
+          try {
+            const page = await safeFetchExternalUrl(url,{headers:{Accept:"text/html"}},3500,2);
+            const resolved = page.url || url;
+            if (!page.ok || new URL(resolved).origin !== new URL(finalUrl).origin || !/^text\/html\b/i.test(page.headers.get("content-type") || "")) return null;
+            return { html: await decodeResponseHtml(page), url: resolved };
+          } catch { return null; }
+        }))).filter(page => page !== null);
+        const media = await providerWebsiteImages({html,url:finalUrl},galleries,publicSource,url=>safeFetchExternalUrl(
+          url,{headers:{Accept:"image/webp,image/png,image/jpeg,image/avif", "User-Agent":"TravelGrin provider website import"}},3000,2
+        ));
+        return { ...media, contacts: providerWebsiteContacts([...officialPages,...galleries],finalUrl,publicEmail) };
+      })().catch(() => ({images:[],logo:"",contacts:providerWebsiteContacts(officialPages,finalUrl,publicEmail)})) : null;
 
       const questions = body.step==="all" ? await (async()=>{
         const [categories,blocks,settings]=await Promise.all([prisma.category.findMany(),prisma.filterGroup.findMany(),readProviderFormSettings()]);
@@ -305,13 +304,14 @@ export async function POST(req: Request) {
       const allPassports=result?.passportEligibility?.mode==="all"&&passportEvidence.length>=8&&passportEvidence.length<=240&&evidenceKey(source).includes(evidenceKey(passportEvidence))&&explicitlyAcceptsAllPassports(passportEvidence)&&explicitlyAcceptsAllPassports(source);
       const restrictionFromModel=result?.passportEligibility?.mode==="restricted"&&passportEvidence.length>=8&&passportEvidence.length<=240&&evidenceKey(source).includes(evidenceKey(passportEvidence));
       const passportStatus=(restrictionFromModel||mayRestrictPassports(source))?"restricted":allPassports?"all":"unknown";
-      const previewImage=body.step==="all"?await publicPreviewImage(html,finalUrl):"";
-      return {fields:supportedFields(result,allowed,source),source:finalUrl,suggestions,allPassports,passportStatus,publicEmail,mapCandidate:uniqueMapsLink(sourcePages),priceQuote:supportedPrice(result.priceQuote,source),previewImage};
+      const websiteExtras=await mediaPromise;
+      const previewImage=websiteExtras?.images[0]??"";
+      return {fields:supportedFields(result,allowed,source),source:finalUrl,suggestions,allPassports,passportStatus,publicEmail,mapCandidate:uniqueMapsLink(sourcePages),priceQuote:supportedPrice(result.priceQuote,source),previewImage,websiteExtras};
     });
     if (!locked.acquired) return fail("BUSY",429);
     const output = locked.value;
     if ("error" in output) return fail(output.error || "UNAVAILABLE",output.error==="SOURCE"?422:503);
-    return NextResponse.json({ok:true,fields:output.fields,source:output.source,suggestions:output.suggestions,allPassports:output.allPassports,passportStatus:output.passportStatus,publicEmail:output.publicEmail,mapCandidate:output.mapCandidate,priceQuote:output.priceQuote,previewImage:output.previewImage},{headers:{"Cache-Control":"no-store"}});
+    return NextResponse.json({ok:true,fields:output.fields,source:output.source,suggestions:output.suggestions,allPassports:output.allPassports,passportStatus:output.passportStatus,publicEmail:output.publicEmail,mapCandidate:output.mapCandidate,priceQuote:output.priceQuote,previewImage:output.previewImage,websiteExtras:output.websiteExtras},{headers:{"Cache-Control":"no-store"}});
   } catch (err) {
     console.warn("[provider-public-scrape] failed",err instanceof Error ? err.name : "unknown");
     return fail("UNAVAILABLE",503);

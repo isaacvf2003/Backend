@@ -80,14 +80,25 @@ function load(file) {
   const hotelSelections=(source)=>selectSuggestions(source,hotelQuestions,modelSuggestions,s=>s.toLowerCase());
   assert.deepEqual(hotelSelections(hotelEvidence).map(row=>row.id),['hotel','food']);
   assert.deepEqual(hotelSelections(hotelEvidence.replace('está incluido','no está incluido')).map(row=>row.id),['hotel']);
-  const imageSource=scrapeSource.slice(scrapeSource.indexOf('async function publicPreviewImage('),scrapeSource.indexOf('\nfunction supportedFields('));
-  const imageJs=ts.transpileModule(imageSource,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
-  let imageFetches=0;
-  const publicPreviewImage=new Function('publicSource','decodeHtmlEntities','safeFetchExternalUrl','Buffer',imageJs+'; return publicPreviewImage;')(
-    url=>url.startsWith('https://example.com/')?url:null,x=>x,async()=>{imageFetches++;return new Response(Buffer.from([137,80,78,71,13,10,26,10,0,0,0,0]));},Buffer);
-  assert.match(await publicPreviewImage('<meta property="og:image" content="/photo.png">','https://example.com/'),/^data:image\/png;base64,/);
-  assert.equal(await publicPreviewImage('<meta property="og:image" content="http://127.0.0.1/photo.png">','https://example.com/'),'');
-  assert.equal(imageFetches,1);
+  const extras=load('app/lib/providerWebsiteExtras');
+  const sharp=require('sharp');
+  const site='https://hotel.example.com/';
+  const home={url:site,html:`<img alt="Logo Hotel" src="/logo.png"><meta property="og:image" content="/cover.png"><a href="/galeria">Fotos</a><a href="https://instagram.com/hotel">Instagram</a><a href="https://instagram.com/p/not-profile">Post</a><a href="https://wa.me/5492615555555">WhatsApp</a>`};
+  const publicUrl=url=>url.startsWith(site)?url:null;
+  assert.deepEqual(extras.providerMediaPages(home.html,site,publicUrl),[site+'galeria']);
+  assert.deepEqual(extras.providerWebsiteContacts([home],site,'hola@hotel.example.com').map(c=>c.kind),['web','email','instagram','whatsapp']);
+  const gallery={url:site+'galeria',html:Array.from({length:6},(_,i)=>`<img alt="Habitación ${i}" src="/room${i}.png">`).join('')};
+  const fetched=[];
+  const scrapedMedia=await extras.providerWebsiteImages(home,[gallery],publicUrl,async url=>{
+    fetched.push(url);
+    const red=url.includes('room')?Number(url.match(/room(\d)/)[1])*30+35: url.includes('logo')?210:12;
+    const photo=await sharp({create:{width:420,height:340,channels:3,background:{r:red,g:40,b:60}}}).png().toBuffer();
+    return new Response(photo);
+  });
+  assert.equal(scrapedMedia.images.length,5);
+  assert.match(scrapedMedia.logo,/^data:image\/webp;base64,/);
+  assert.ok(!scrapedMedia.images.includes(scrapedMedia.logo));
+  assert.equal(fetched.filter(url=>url.endsWith('logo.png')).length,1);
   const supportedSource=scrapeSource.slice(scrapeSource.indexOf('function supportedFields('),scrapeSource.indexOf('\nexport async function POST'));
   const supportedJs=ts.transpileModule(supportedSource,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
   const validateScrapedFields=new Function('LIMITS','evidenceKey','plain',supportedJs+'; return supportedFields;')({name:160,description:4000},s=>s.normalize('NFKC').replace(/\s+/g,' ').trim().toLowerCase(),s=>s.replace(/\s+/g,' ').trim());
