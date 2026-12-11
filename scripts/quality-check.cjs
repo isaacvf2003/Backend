@@ -56,6 +56,11 @@ function load(file) {
   const singlePublicEmail=new Function('decodeHtmlEntities',emailJs+'; return singlePublicEmail;')(x=>x);
   assert.equal(singlePublicEmail('<a href="mailto:hola@ejemplo.com">Contacto</a><script>"other@test.com"</script>'),'hola@ejemplo.com');
   assert.equal(singlePublicEmail('<p>uno@ejemplo.com dos@ejemplo.com</p>'),'');
+  const protectedAddress='contacto@hotel.example';
+  const key=42;
+  const encoded=key.toString(16).padStart(2,'0')+[...protectedAddress].map(c=>(c.charCodeAt(0)^key).toString(16).padStart(2,'0')).join('');
+  assert.equal(singlePublicEmail(`<a href="/cdn-cgi/l/email-protection#${encoded}" data-cfemail="${encoded}">Correo</a>`),protectedAddress);
+  assert.equal(singlePublicEmail(`<a data-cfemail="${encoded}f">Correo</a>`),'');
   const imageSource=scrapeSource.slice(scrapeSource.indexOf('async function publicPreviewImage('),scrapeSource.indexOf('\nfunction supportedFields('));
   const imageJs=ts.transpileModule(imageSource,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText;
   let imageFetches=0;

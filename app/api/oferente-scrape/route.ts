@@ -38,7 +38,15 @@ function pageText(html: string): string {
 
 function singlePublicEmail(html: string): string {
   const visible = decodeHtmlEntities(html.replace(/<!--[\s\S]*?-->/g," ").replace(/<(script|style|noscript|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi," "));
-  const emails = [...new Set((visible.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi)??[]).map(value=>value.toLowerCase()).filter(value=>!/(?:^|[._-])(?:noreply|no-reply|example|test)@|\.(?:png|jpg|jpeg|webp|svg)$/i.test(value)))];
+  // Cloudflare email protection stores public addresses as hex-encoded data.
+  // Decode only values explicitly carried by its markup, never script content.
+  const protectedEmails=[...visible.matchAll(/(?:data-cfemail\s*=\s*["']|\/cdn-cgi\/l\/email-protection#)([0-9a-f]{6,512})/gi)].flatMap(match=>{
+    const hex=match[1];if(hex.length%2)return [];
+    const key=parseInt(hex.slice(0,2),16);let email="";
+    for(let i=2;i<hex.length;i+=2)email+=String.fromCharCode(parseInt(hex.slice(i,i+2),16)^key);
+    return /^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i.test(email)?[email]:[];
+  });
+  const emails = [...new Set([...(visible.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi)??[]),...protectedEmails].map(value=>value.toLowerCase()).filter(value=>!/(?:^|[._-])(?:noreply|no-reply|example|test)@|\.(?:png|jpg|jpeg|webp|svg)$/i.test(value)))];
   if(emails.length===1&&emails[0].length<=254)return emails[0];
   const contactEmails=[...new Set([...visible.matchAll(/href\s*=\s*["']mailto:([^"'?\s]+)(?:\?[^"']*)?["']/gi)].map(m=>m[1].toLowerCase()).filter(v=>emails.includes(v)))];
   return contactEmails.length===1?contactEmails[0]:"";
